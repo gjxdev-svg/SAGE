@@ -10,13 +10,15 @@
 					"jsonFile" : "directory-.-Debug-b23a0b23c080df4d29ba.json",
 					"minimumCMakeVersion" : 
 					{
-						"string" : "3.16"
+						"string" : "3.20"
 					},
 					"projectIndex" : 0,
 					"source" : ".",
 					"targetIndexes" : 
 					[
-						0
+						0,
+						1,
+						2
 					]
 				}
 			],
@@ -31,7 +33,9 @@
 					"name" : "MyEngine",
 					"targetIndexes" : 
 					[
-						0
+						0,
+						1,
+						2
 					]
 				}
 			],
@@ -40,8 +44,22 @@
 				{
 					"directoryIndex" : 0,
 					"id" : "MyEngine::@6890427a1f51a3e7e1df",
-					"jsonFile" : "target-MyEngine-Debug-294d9831605d8222cbe1.json",
+					"jsonFile" : "target-MyEngine-Debug-0b6e69ffa97530e77620.json",
 					"name" : "MyEngine",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "SageShaders::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-SageShaders-Debug-1ab6a246dce3ec8cac68.json",
+					"name" : "SageShaders",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "volk::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-volk-Debug-bc28416bcb5655cb2b24.json",
+					"name" : "volk",
 					"projectIndex" : 0
 				}
 			]

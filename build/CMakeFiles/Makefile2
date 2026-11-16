@@ -63,10 +63,12 @@ CMAKE_BINARY_DIR = /Users/gjx/Documents/GitHub/SAGE/build
 # Directory level rules for the build root directory
 
 # The main recursive "all" target.
+all: CMakeFiles/volk.dir/all
 all: CMakeFiles/MyEngine.dir/all
 .PHONY : all
 
 # The main recursive "codegen" target.
+codegen: CMakeFiles/volk.dir/codegen
 codegen: CMakeFiles/MyEngine.dir/codegen
 .PHONY : codegen
 
@@ -75,14 +77,49 @@ preinstall:
 .PHONY : preinstall
 
 # The main recursive "clean" target.
+clean: CMakeFiles/volk.dir/clean
 clean: CMakeFiles/MyEngine.dir/clean
+clean: CMakeFiles/SageShaders.dir/clean
 .PHONY : clean
+
+#=============================================================================
+# Target rules for target CMakeFiles/volk.dir
+
+# All Build rule for target.
+CMakeFiles/volk.dir/all:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/depend
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/build
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=5,6 "Built target volk"
+.PHONY : CMakeFiles/volk.dir/all
+
+# Build rule for subdir invocation for target.
+CMakeFiles/volk.dir/rule: cmake_check_build_system
+	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 2
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 CMakeFiles/volk.dir/all
+	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 0
+.PHONY : CMakeFiles/volk.dir/rule
+
+# Convenience name for target.
+volk: CMakeFiles/volk.dir/rule
+.PHONY : volk
+
+# codegen rule for target.
+CMakeFiles/volk.dir/codegen:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/codegen
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=5,6 "Finished codegen for target volk"
+.PHONY : CMakeFiles/volk.dir/codegen
+
+# clean rule for target.
+CMakeFiles/volk.dir/clean:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/clean
+.PHONY : CMakeFiles/volk.dir/clean
 
 #=============================================================================
 # Target rules for target CMakeFiles/MyEngine.dir
 
 # All Build rule for target.
-CMakeFiles/MyEngine.dir/all:
+CMakeFiles/MyEngine.dir/all: CMakeFiles/volk.dir/all
+CMakeFiles/MyEngine.dir/all: CMakeFiles/SageShaders.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/build
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=1,2,3,4 "Built target MyEngine"
@@ -90,7 +127,7 @@ CMakeFiles/MyEngine.dir/all:
 
 # Build rule for subdir invocation for target.
 CMakeFiles/MyEngine.dir/rule: cmake_check_build_system
-	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 4
+	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 6
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 CMakeFiles/MyEngine.dir/all
 	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 0
 .PHONY : CMakeFiles/MyEngine.dir/rule
@@ -100,7 +137,7 @@ MyEngine: CMakeFiles/MyEngine.dir/rule
 .PHONY : MyEngine
 
 # codegen rule for target.
-CMakeFiles/MyEngine.dir/codegen:
+CMakeFiles/MyEngine.dir/codegen: CMakeFiles/SageShaders.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/codegen
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=1,2,3,4 "Finished codegen for target MyEngine"
 .PHONY : CMakeFiles/MyEngine.dir/codegen
@@ -111,12 +148,45 @@ CMakeFiles/MyEngine.dir/clean:
 .PHONY : CMakeFiles/MyEngine.dir/clean
 
 #=============================================================================
+# Target rules for target CMakeFiles/SageShaders.dir
+
+# All Build rule for target.
+CMakeFiles/SageShaders.dir/all:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/SageShaders.dir/build.make CMakeFiles/SageShaders.dir/depend
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/SageShaders.dir/build.make CMakeFiles/SageShaders.dir/build
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num= "Built target SageShaders"
+.PHONY : CMakeFiles/SageShaders.dir/all
+
+# Build rule for subdir invocation for target.
+CMakeFiles/SageShaders.dir/rule: cmake_check_build_system
+	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 0
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 CMakeFiles/SageShaders.dir/all
+	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 0
+.PHONY : CMakeFiles/SageShaders.dir/rule
+
+# Convenience name for target.
+SageShaders: CMakeFiles/SageShaders.dir/rule
+.PHONY : SageShaders
+
+# codegen rule for target.
+CMakeFiles/SageShaders.dir/codegen:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/SageShaders.dir/build.make CMakeFiles/SageShaders.dir/codegen
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num= "Finished codegen for target SageShaders"
+.PHONY : CMakeFiles/SageShaders.dir/codegen
+
+# clean rule for target.
+CMakeFiles/SageShaders.dir/clean:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/SageShaders.dir/build.make CMakeFiles/SageShaders.dir/clean
+.PHONY : CMakeFiles/SageShaders.dir/clean
+
+#=============================================================================
 # Special targets to cleanup operation of make.
 
 # Special rule to run CMake to check the build system integrity.
 # No rule that depends on this can have commands that come from listfiles
 # because they might be regenerated.
 cmake_check_build_system:
+	$(CMAKE_COMMAND) -P /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/VerifyGlobs.cmake
 	$(CMAKE_COMMAND) -S$(CMAKE_SOURCE_DIR) -B$(CMAKE_BINARY_DIR) --check-build-system CMakeFiles/Makefile.cmake 0
 .PHONY : cmake_check_build_system
 

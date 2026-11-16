@@ -113,8 +113,22 @@ preinstall/fast:
 
 # clear depends
 depend:
+	$(CMAKE_COMMAND) -P /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/VerifyGlobs.cmake
 	$(CMAKE_COMMAND) -S$(CMAKE_SOURCE_DIR) -B$(CMAKE_BINARY_DIR) --check-build-system CMakeFiles/Makefile.cmake 1
 .PHONY : depend
+
+#=============================================================================
+# Target rules for targets named volk
+
+# Build rule for target.
+volk: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 volk
+.PHONY : volk
+
+# fast build rule for target.
+volk/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/build
+.PHONY : volk/fast
 
 #=============================================================================
 # Target rules for targets named MyEngine
@@ -128,6 +142,19 @@ MyEngine: cmake_check_build_system
 MyEngine/fast:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/build
 .PHONY : MyEngine/fast
+
+#=============================================================================
+# Target rules for targets named SageShaders
+
+# Build rule for target.
+SageShaders: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 SageShaders
+.PHONY : SageShaders
+
+# fast build rule for target.
+SageShaders/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/SageShaders.dir/build.make CMakeFiles/SageShaders.dir/build
+.PHONY : SageShaders/fast
 
 Application.o: Application.cpp.o
 .PHONY : Application.o
@@ -177,6 +204,30 @@ InputManager.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/InputManager.cpp.s
 .PHONY : InputManager.cpp.s
 
+Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.o: Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.o
+
+# target to build an object file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.i: Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.i
+
+# target to preprocess a source file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.i
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.s: Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.s
+
+# target to generate assembly for a file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.s
+
 main.o: main.cpp.o
 .PHONY : main.o
 
@@ -209,13 +260,18 @@ help:
 	@echo "... depend"
 	@echo "... edit_cache"
 	@echo "... rebuild_cache"
+	@echo "... SageShaders"
 	@echo "... MyEngine"
+	@echo "... volk"
 	@echo "... Application.o"
 	@echo "... Application.i"
 	@echo "... Application.s"
 	@echo "... InputManager.o"
 	@echo "... InputManager.i"
 	@echo "... InputManager.s"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.o"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.i"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.s"
 	@echo "... main.o"
 	@echo "... main.i"
 	@echo "... main.s"
@@ -230,6 +286,7 @@ help:
 # No rule that depends on this can have commands that come from listfiles
 # because they might be regenerated.
 cmake_check_build_system:
+	$(CMAKE_COMMAND) -P /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/VerifyGlobs.cmake
 	$(CMAKE_COMMAND) -S$(CMAKE_SOURCE_DIR) -B$(CMAKE_BINARY_DIR) --check-build-system CMakeFiles/Makefile.cmake 0
 .PHONY : cmake_check_build_system
 
