@@ -1,0 +1,4 @@
+#pragma once
+
+#define SAGE_VERSION "@PROJECT_VERSION@"
+#define CMAKE_BUILD_CONFIG "@CMAKE_BUILD_TYPE@"

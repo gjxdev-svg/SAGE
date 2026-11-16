@@ -1,0 +1,20 @@
+[
+{
+  "directory": "/Users/gjx/Documents/GitHub/SAGE/build",
+  "command": "/usr/bin/clang++  -I/Users/gjx/Documents/GitHub/SAGE/build -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Headers -F/Users/gjx/Documents/GitHub/SAGE/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -g -std=gnu++17 -arch arm64 -F/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -o CMakeFiles/MyEngine.dir/main.cpp.o -c /Users/gjx/Documents/GitHub/SAGE/Editor/main.cpp",
+  "file": "/Users/gjx/Documents/GitHub/SAGE/Editor/main.cpp",
+  "output": "CMakeFiles/MyEngine.dir/main.cpp.o"
+},
+{
+  "directory": "/Users/gjx/Documents/GitHub/SAGE/build",
+  "command": "/usr/bin/clang++  -I/Users/gjx/Documents/GitHub/SAGE/build -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Headers -F/Users/gjx/Documents/GitHub/SAGE/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -g -std=gnu++17 -arch arm64 -F/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -o CMakeFiles/MyEngine.dir/InputManager.cpp.o -c /Users/gjx/Documents/GitHub/SAGE/Editor/InputManager.cpp",
+  "file": "/Users/gjx/Documents/GitHub/SAGE/Editor/InputManager.cpp",
+  "output": "CMakeFiles/MyEngine.dir/InputManager.cpp.o"
+},
+{
+  "directory": "/Users/gjx/Documents/GitHub/SAGE/build",
+  "command": "/usr/bin/clang++  -I/Users/gjx/Documents/GitHub/SAGE/build -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Headers -F/Users/gjx/Documents/GitHub/SAGE/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -g -std=gnu++17 -arch arm64 -F/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -o CMakeFiles/MyEngine.dir/Application.cpp.o -c /Users/gjx/Documents/GitHub/SAGE/Editor/Application.cpp",
+  "file": "/Users/gjx/Documents/GitHub/SAGE/Editor/Application.cpp",
+  "output": "CMakeFiles/MyEngine.dir/Application.cpp.o"
+}
+]

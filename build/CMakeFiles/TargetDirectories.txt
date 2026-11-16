@@ -1,0 +1,3 @@
+/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/MyEngine.dir
+/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/edit_cache.dir
+/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/rebuild_cache.dir
