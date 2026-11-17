@@ -1,6 +1,11 @@
 #include "Application.h"
+#include "Config.h"
 
 #include <algorithm>
+
+#ifndef SAGE_SHADER_DIR
+#define SAGE_SHADER_DIR "Shaders"
+#endif
 
 Application::Application(ApplicationConfig config) : m_config(std::move(config)) {
     m_time.fixedStep = m_config.fixedStep;
@@ -22,7 +27,17 @@ bool Application::Init() {
         return false;
     }
 
-    m_window = SDL_CreateWindow(m_config.title.c_str(), m_config.width, m_config.height, m_config.windowFlags);
+    // Backend setup must happen before the window exists (loads the Vulkan loader, picks window flags).
+    uint64_t backendFlags = 0;
+    if (!RHI::PrepareBackend(m_config.graphicsAPI, backendFlags)) {
+        SDL_Log("RHI: %s backend is not available", RHI::BackendName(m_config.graphicsAPI));
+        SDL_Quit();
+        return false;
+    }
+
+    const SDL_WindowFlags flags = m_config.windowFlags | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                  static_cast<SDL_WindowFlags>(backendFlags);
+    m_window = SDL_CreateWindow(m_config.title.c_str(), m_config.width, m_config.height, flags);
     if (!m_window) {
         SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
         SDL_Quit();
@@ -31,6 +46,23 @@ bool Application::Init() {
 
     m_input = std::make_unique<InputManager>();
     if (m_config.captureMouse) m_input->AttachWindow(m_window);
+
+    RHI::DeviceDesc deviceDesc;
+    deviceDesc.window          = m_window;
+    deviceDesc.backend         = m_config.graphicsAPI;
+    deviceDesc.vsync           = m_config.vsync;
+    deviceDesc.validation      = m_config.gpuValidation;
+    deviceDesc.shaderDirectory = m_config.shaderDirectory.empty() ? std::string(SAGE_SHADER_DIR) : m_config.shaderDirectory;
+    deviceDesc.appName         = m_config.title;
+    m_device = RHI::CreateDevice(deviceDesc);
+    if (!m_device) {
+        SDL_Log("RHI: failed to create the %s device", RHI::BackendName(m_config.graphicsAPI));
+        m_input.reset();
+        SDL_DestroyWindow(m_window);
+        m_window = nullptr;
+        SDL_Quit();
+        return false;
+    }
 
     m_initialized = true;   // set before OnInit so layers pushed from it attach immediately
 
@@ -45,16 +77,21 @@ bool Application::Init() {
 void Application::Shutdown() {
     if (!m_initialized) return;
 
+    if (m_device) m_device->WaitIdle();   // nothing may be in flight while layers free GPU resources
+
     // Top layer first, so overlays go away before the layers they sit on.
     m_inFrame = true;
     for (auto it = m_layers.rbegin(); it != m_layers.rend(); ++it) (*it)->OnDetach();
-    m_layers.clear();
+    m_layers.clear();            // layers own their RHI resources: they die here, before the device
     m_pendingAdds.clear();
     m_pendingRemovals.clear();
     m_overlayStart = 0;
     m_inFrame = false;
 
     OnShutdown();
+
+    m_frameCmd = nullptr;
+    m_device.reset();   // after every GPU resource is gone, before the window
 
     m_input.reset();   // closes gamepads while SDL is still alive
     SDL_DestroyWindow(m_window);
@@ -80,6 +117,7 @@ void Application::ApplyPendingLayerChanges() {
         if (it == m_layers.end()) continue;
 
         const size_t index = static_cast<size_t>(it - m_layers.begin());
+        if (m_device) m_device->WaitIdle();   // the layer may free GPU resources in OnDetach / its destructor
         (*it)->OnDetach();
         m_layers.erase(it);
         if (index < m_overlayStart) --m_overlayStart;
@@ -210,7 +248,9 @@ int Application::Run() {
             if (layer->IsEnabled()) layer->OnUpdate(static_cast<float>(frameTime));
         }
 
-        // 4. World render, then 5. UI on top
+        // 4. World render, then 5. UI on top. The device may skip the frame (resize, minimized):
+        //    GetCommandList() is then nullptr and layers must not record.
+        m_frameCmd = m_device->BeginFrame();
         BeginRender();
         for (auto& layer : m_layers) {
             if (layer->IsEnabled()) layer->OnRender(m_time.alpha);
@@ -222,6 +262,8 @@ int Application::Run() {
         }
         EndUI();
         EndRender();
+        m_device->EndFrame();   // submit + present (no-op if the frame was skipped)
+        m_frameCmd = nullptr;
 
         m_inFrame = false;
 

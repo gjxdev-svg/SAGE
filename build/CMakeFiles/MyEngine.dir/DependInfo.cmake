@@ -10,6 +10,9 @@ set(CMAKE_DEPENDS_LANGUAGES
 set(CMAKE_DEPENDS_DEPENDENCY_FILES
   "/Users/gjx/Documents/GitHub/SAGE/Editor/Application.cpp" "CMakeFiles/MyEngine.dir/Application.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/Application.cpp.o.d"
   "/Users/gjx/Documents/GitHub/SAGE/Editor/InputManager.cpp" "CMakeFiles/MyEngine.dir/InputManager.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/InputManager.cpp.o.d"
+  "/Users/gjx/Documents/GitHub/SAGE/Editor/RHI/MetalDevice.cpp" "CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o.d"
+  "/Users/gjx/Documents/GitHub/SAGE/Editor/RHI/RHI.cpp" "CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o.d"
+  "/Users/gjx/Documents/GitHub/SAGE/Editor/RHI/VulkanDevice.cpp" "CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o.d"
   "/Users/gjx/Documents/GitHub/SAGE/Editor/main.cpp" "CMakeFiles/MyEngine.dir/main.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/main.cpp.o.d"
   )
 

@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "Config.h"
+#include "RHIDemoLayer.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -119,15 +120,20 @@ public:
 };
 
 int main(int argc, char* argv[]) {
-    (void)argc; (void)argv;
 
     ApplicationConfig config;
     config.title = std::string("SAGE Editor v") + SAGE_VERSION + " [" + CMAKE_BUILD_CONFIG + "] HelloWorld";
     config.width  = 800;
     config.height = 600;
 
+    config.graphicsAPI = RHI::Backend::Metal;
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--vulkan") config.graphicsAPI = RHI::Backend::Vulkan;
+    config.title += std::string(" [") + RHI::BackendName(config.graphicsAPI) + "]";
+
     Application app(config);
     app.PushLayer<GameLayer>();
     app.PushOverlay<InputConsoleLayer>();
+    app.PushLayer<RHIDemoLayer>();
     return app.Run();
 }

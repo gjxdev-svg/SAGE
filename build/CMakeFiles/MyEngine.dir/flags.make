@@ -6,7 +6,7 @@ CXX_DEFINES = -DSAGE_DEBUG -DSAGE_SHADER_DIR=\"/Users/gjx/Documents/GitHub/SAGE/
 
 CXX_INCLUDES = -I/Users/gjx/Documents/GitHub/SAGE/build -I/Users/gjx/Documents/GitHub/SAGE/Editor -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Headers -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Include -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Include/metal-cpp-main -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Include/vma -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Include/volk -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Include/vulkan -F/Users/gjx/Documents/GitHub/SAGE/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -F/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks
 
-CXX_FLAGSarm64 = -g -std=c++20 -arch arm64 -F/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -Wall -Wextra -Wno-unused-parameter
+CXX_FLAGSarm64 = -g -std=c++20 -arch arm64 -mmacosx-version-min=12.0 -F/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-reorder-ctor
 
-CXX_FLAGS = -g -std=c++20 -arch arm64 -F/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -Wall -Wextra -Wno-unused-parameter
+CXX_FLAGS = -g -std=c++20 -arch arm64 -mmacosx-version-min=12.0 -F/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-reorder-ctor
 

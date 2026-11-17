@@ -121,6 +121,8 @@ target_compile_options(MyEngine PRIVATE
     "-F${SDL3_FRAMEWORK_DIR}"
     -Wall -Wextra
     -Wno-unused-parameter
+    -Wno-missing-field-initializers   # Vulkan structs: VkFoo x{ sType } is intentional
+    -Wno-reorder-ctor                 # harmless member init order in the Vulkan resource classes
 )
 
 # metal-cpp requires these frameworks

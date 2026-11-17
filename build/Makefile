@@ -204,6 +204,78 @@ InputManager.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/InputManager.cpp.s
 .PHONY : InputManager.cpp.s
 
+RHI/MetalDevice.o: RHI/MetalDevice.cpp.o
+.PHONY : RHI/MetalDevice.o
+
+# target to build an object file
+RHI/MetalDevice.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o
+.PHONY : RHI/MetalDevice.cpp.o
+
+RHI/MetalDevice.i: RHI/MetalDevice.cpp.i
+.PHONY : RHI/MetalDevice.i
+
+# target to preprocess a source file
+RHI/MetalDevice.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.i
+.PHONY : RHI/MetalDevice.cpp.i
+
+RHI/MetalDevice.s: RHI/MetalDevice.cpp.s
+.PHONY : RHI/MetalDevice.s
+
+# target to generate assembly for a file
+RHI/MetalDevice.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.s
+.PHONY : RHI/MetalDevice.cpp.s
+
+RHI/RHI.o: RHI/RHI.cpp.o
+.PHONY : RHI/RHI.o
+
+# target to build an object file
+RHI/RHI.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o
+.PHONY : RHI/RHI.cpp.o
+
+RHI/RHI.i: RHI/RHI.cpp.i
+.PHONY : RHI/RHI.i
+
+# target to preprocess a source file
+RHI/RHI.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/RHI/RHI.cpp.i
+.PHONY : RHI/RHI.cpp.i
+
+RHI/RHI.s: RHI/RHI.cpp.s
+.PHONY : RHI/RHI.s
+
+# target to generate assembly for a file
+RHI/RHI.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/RHI/RHI.cpp.s
+.PHONY : RHI/RHI.cpp.s
+
+RHI/VulkanDevice.o: RHI/VulkanDevice.cpp.o
+.PHONY : RHI/VulkanDevice.o
+
+# target to build an object file
+RHI/VulkanDevice.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o
+.PHONY : RHI/VulkanDevice.cpp.o
+
+RHI/VulkanDevice.i: RHI/VulkanDevice.cpp.i
+.PHONY : RHI/VulkanDevice.i
+
+# target to preprocess a source file
+RHI/VulkanDevice.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.i
+.PHONY : RHI/VulkanDevice.cpp.i
+
+RHI/VulkanDevice.s: RHI/VulkanDevice.cpp.s
+.PHONY : RHI/VulkanDevice.s
+
+# target to generate assembly for a file
+RHI/VulkanDevice.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.s
+.PHONY : RHI/VulkanDevice.cpp.s
+
 Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.o: Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o
 .PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.o
 
@@ -269,6 +341,15 @@ help:
 	@echo "... InputManager.o"
 	@echo "... InputManager.i"
 	@echo "... InputManager.s"
+	@echo "... RHI/MetalDevice.o"
+	@echo "... RHI/MetalDevice.i"
+	@echo "... RHI/MetalDevice.s"
+	@echo "... RHI/RHI.o"
+	@echo "... RHI/RHI.i"
+	@echo "... RHI/RHI.s"
+	@echo "... RHI/VulkanDevice.o"
+	@echo "... RHI/VulkanDevice.i"
+	@echo "... RHI/VulkanDevice.s"
 	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.o"
 	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.i"
 	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.s"

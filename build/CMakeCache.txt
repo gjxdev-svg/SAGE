@@ -48,8 +48,10 @@ CMAKE_CXX_FLAGS_RELEASE:STRING=-O3 -DNDEBUG
 //Flags used by the CXX compiler during RELWITHDEBINFO builds.
 CMAKE_CXX_FLAGS_RELWITHDEBINFO:STRING=-O2 -g -DNDEBUG
 
-//C compiler
-CMAKE_C_COMPILER:STRING=/usr/bin/clang
+//Full path to the compiler used for language <LANG>. Set by CMake
+// during compiler detection on the first configure; users may
+// override on the command line to select a specific toolchain.
+CMAKE_C_COMPILER:FILEPATH=/usr/bin/clang
 
 //Flags used by the C compiler during all build types.
 CMAKE_C_FLAGS:STRING=
@@ -136,9 +138,10 @@ CMAKE_OBJDUMP:FILEPATH=/usr/bin/objdump
 //Build architectures for OSX
 CMAKE_OSX_ARCHITECTURES:STRING=
 
-//Minimum OS X version to target for deployment (at runtime); newer
-// APIs weak linked. Set to empty string for default value.
-CMAKE_OSX_DEPLOYMENT_TARGET:STRING=
+//Minimum macOS or iOS version on which the built binaries are
+// to be deployed. Initialized from the MACOSX_DEPLOYMENT_TARGET
+// environment variable when not set explicitly.
+CMAKE_OSX_DEPLOYMENT_TARGET:UNINITIALIZED=12.0
 
 //The product will be built against the headers and libraries located
 // inside the indicated SDK.

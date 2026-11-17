@@ -2,6 +2,7 @@
 
 #include "InputManager.h"
 #include "Layer.h"
+#include "RHI/RHI.h"
 
 #include <SDL3/SDL.h>
 
@@ -16,9 +17,19 @@ struct ApplicationConfig {
     std::string title  = "SAGE";
     int         width  = 1280;
     int         height = 720;
-    SDL_WindowFlags windowFlags = SDL_WINDOW_RESIZABLE;
+    SDL_WindowFlags windowFlags = SDL_WINDOW_RESIZABLE;   // the backend flag and high-DPI are added automatically
 
     bool   captureMouse    = true;        // confine the visible mouse to the window (Escape frees it, click re-grabs)
+
+    // Graphics
+    RHI::Backend graphicsAPI = RHI::Backend::Metal;   // Metal (macOS) or Vulkan
+    bool         vsync       = true;
+#if defined(NDEBUG)
+    bool         gpuValidation = false;
+#else
+    bool         gpuValidation = true;    // Vulkan validation layer / Metal debug layer
+#endif
+    std::string  shaderDirectory;         // empty = SAGE_SHADER_DIR (build/Shaders)
 
     double fixedStep       = 1.0 / 60.0;  // simulation step in seconds
     double maxFrameTime    = 0.25;        // longer frames (debugger, window drag) are clamped to this
@@ -39,7 +50,7 @@ struct FrameTime {
 };
 
 // ============================================================================
-//  Application: owns SDL, the window, the InputManager and the main loop.
+//  Application: owns SDL, the window, the InputManager, the RHI device and the main loop.
 //
 //      ApplicationConfig cfg; cfg.title = "My Editor";
 //      Application app(cfg);
@@ -47,8 +58,9 @@ struct FrameTime {
 //      app.PushOverlay<DebugLayer>();
 //      return app.Run();
 //
-//  Subclass it to plug in a renderer / UI backend through the protected hooks
-//  (create the device in OnInit, new ImGui frame in BeginUI, draw + present in EndRender, ...).
+//  Rendering: Run() calls Device::BeginFrame() before the layers' OnRender and EndFrame() after
+//  OnUI. Layers record into GetCommandList() (nullptr when the frame is skipped, e.g. resizing).
+//  Subclass it to plug in more through the protected hooks.
 // ============================================================================
 class Application {
 public:
@@ -71,6 +83,8 @@ public:
     void PopLayer(Layer* layer);
 
     InputManager&            GetInput()  { return *m_input; }
+    RHI::Device&             GetDevice() { return *m_device; }
+    RHI::CommandList*        GetCommandList() const { return m_frameCmd; }   // valid in OnRender / OnUI
     SDL_Window*              GetWindow() const { return m_window; }
     const FrameTime&         GetTime() const { return m_time; }
     const ApplicationConfig& GetConfig() const { return m_config; }
@@ -78,12 +92,12 @@ public:
 
 protected:
     // Hooks for a renderer / UI backend. All optional.
-    virtual bool OnInit()       { return true; }   // after SDL, window and input exist
-    virtual void OnShutdown()   {}                 // after layers detached, before window destroyed
-    virtual void BeginRender()  {}                 // before the layers' OnRender (clear, begin command buffer)
+    virtual bool OnInit()       { return true; }   // after SDL, window, input and device exist
+    virtual void OnShutdown()   {}                 // after layers detached, before the device is destroyed
+    virtual void BeginRender()  {}                 // after Device::BeginFrame, before the layers' OnRender
     virtual void BeginUI()      {}                 // before the layers' OnUI    (e.g. ImGui::NewFrame)
     virtual void EndUI()        {}                 // after  the layers' OnUI    (e.g. ImGui::Render)
-    virtual void EndRender()    {}                 // present / swap
+    virtual void EndRender()    {}                 // before Device::EndFrame (present)
 
 private:
     struct PendingAdd { std::unique_ptr<Layer> layer; bool overlay; };
@@ -107,6 +121,8 @@ private:
     ApplicationConfig m_config;
     SDL_Window*       m_window = nullptr;
     std::unique_ptr<InputManager> m_input;
+    std::unique_ptr<RHI::Device>  m_device;
+    RHI::CommandList*             m_frameCmd = nullptr;
 
     // Bottom -> top. Indices [0, m_overlayStart) are layers, the rest are overlays.
     std::vector<std::unique_ptr<Layer>> m_layers;

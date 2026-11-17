@@ -89,7 +89,7 @@ clean: CMakeFiles/SageShaders.dir/clean
 CMakeFiles/volk.dir/all:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=5,6 "Built target volk"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=12,13 "Built target volk"
 .PHONY : CMakeFiles/volk.dir/all
 
 # Build rule for subdir invocation for target.
@@ -106,7 +106,7 @@ volk: CMakeFiles/volk.dir/rule
 # codegen rule for target.
 CMakeFiles/volk.dir/codegen:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/volk.dir/build.make CMakeFiles/volk.dir/codegen
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=5,6 "Finished codegen for target volk"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=12,13 "Finished codegen for target volk"
 .PHONY : CMakeFiles/volk.dir/codegen
 
 # clean rule for target.
@@ -118,16 +118,16 @@ CMakeFiles/volk.dir/clean:
 # Target rules for target CMakeFiles/MyEngine.dir
 
 # All Build rule for target.
-CMakeFiles/MyEngine.dir/all: CMakeFiles/volk.dir/all
 CMakeFiles/MyEngine.dir/all: CMakeFiles/SageShaders.dir/all
+CMakeFiles/MyEngine.dir/all: CMakeFiles/volk.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=1,2,3,4 "Built target MyEngine"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=1,2,3,4,5,6,7 "Built target MyEngine"
 .PHONY : CMakeFiles/MyEngine.dir/all
 
 # Build rule for subdir invocation for target.
 CMakeFiles/MyEngine.dir/rule: cmake_check_build_system
-	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 6
+	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 13
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 CMakeFiles/MyEngine.dir/all
 	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 0
 .PHONY : CMakeFiles/MyEngine.dir/rule
@@ -139,7 +139,7 @@ MyEngine: CMakeFiles/MyEngine.dir/rule
 # codegen rule for target.
 CMakeFiles/MyEngine.dir/codegen: CMakeFiles/SageShaders.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/codegen
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=1,2,3,4 "Finished codegen for target MyEngine"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=1,2,3,4,5,6,7 "Finished codegen for target MyEngine"
 .PHONY : CMakeFiles/MyEngine.dir/codegen
 
 # clean rule for target.
@@ -154,12 +154,12 @@ CMakeFiles/MyEngine.dir/clean:
 CMakeFiles/SageShaders.dir/all:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/SageShaders.dir/build.make CMakeFiles/SageShaders.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/SageShaders.dir/build.make CMakeFiles/SageShaders.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num= "Built target SageShaders"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=8,9,10,11 "Built target SageShaders"
 .PHONY : CMakeFiles/SageShaders.dir/all
 
 # Build rule for subdir invocation for target.
 CMakeFiles/SageShaders.dir/rule: cmake_check_build_system
-	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 0
+	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 4
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 CMakeFiles/SageShaders.dir/all
 	$(CMAKE_COMMAND) -E cmake_progress_start /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles 0
 .PHONY : CMakeFiles/SageShaders.dir/rule
@@ -171,7 +171,7 @@ SageShaders: CMakeFiles/SageShaders.dir/rule
 # codegen rule for target.
 CMakeFiles/SageShaders.dir/codegen:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/SageShaders.dir/build.make CMakeFiles/SageShaders.dir/codegen
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num= "Finished codegen for target SageShaders"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=8,9,10,11 "Finished codegen for target SageShaders"
 .PHONY : CMakeFiles/SageShaders.dir/codegen
 
 # clean rule for target.

@@ -114,11 +114,56 @@ CMakeFiles/MyEngine.dir/Application.cpp.s: cmake_force
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/MyEngine.dir/Application.cpp.s"
 	/usr/bin/clang++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /Users/gjx/Documents/GitHub/SAGE/Editor/Application.cpp -o CMakeFiles/MyEngine.dir/Application.cpp.s
 
+CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o: CMakeFiles/MyEngine.dir/flags.make
+CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o: /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/MetalDevice.cpp
+CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o: CMakeFiles/MyEngine.dir/compiler_depend.ts
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_4) "Building CXX object CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o"
+	/usr/bin/clang++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o -MF CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o.d -o CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o -c /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/MetalDevice.cpp
+
+CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.i: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing CXX source to CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.i"
+	/usr/bin/clang++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -E /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/MetalDevice.cpp > CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.i
+
+CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.s: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.s"
+	/usr/bin/clang++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/MetalDevice.cpp -o CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.s
+
+CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o: CMakeFiles/MyEngine.dir/flags.make
+CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o: /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/RHI.cpp
+CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o: CMakeFiles/MyEngine.dir/compiler_depend.ts
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_5) "Building CXX object CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o"
+	/usr/bin/clang++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o -MF CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o.d -o CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o -c /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/RHI.cpp
+
+CMakeFiles/MyEngine.dir/RHI/RHI.cpp.i: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing CXX source to CMakeFiles/MyEngine.dir/RHI/RHI.cpp.i"
+	/usr/bin/clang++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -E /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/RHI.cpp > CMakeFiles/MyEngine.dir/RHI/RHI.cpp.i
+
+CMakeFiles/MyEngine.dir/RHI/RHI.cpp.s: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/MyEngine.dir/RHI/RHI.cpp.s"
+	/usr/bin/clang++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/RHI.cpp -o CMakeFiles/MyEngine.dir/RHI/RHI.cpp.s
+
+CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o: CMakeFiles/MyEngine.dir/flags.make
+CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o: /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/VulkanDevice.cpp
+CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o: CMakeFiles/MyEngine.dir/compiler_depend.ts
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_6) "Building CXX object CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o"
+	/usr/bin/clang++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o -MF CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o.d -o CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o -c /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/VulkanDevice.cpp
+
+CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.i: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing CXX source to CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.i"
+	/usr/bin/clang++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -E /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/VulkanDevice.cpp > CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.i
+
+CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.s: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.s"
+	/usr/bin/clang++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/VulkanDevice.cpp -o CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.s
+
 # Object files for target MyEngine
 MyEngine_OBJECTS = \
 "CMakeFiles/MyEngine.dir/main.cpp.o" \
 "CMakeFiles/MyEngine.dir/InputManager.cpp.o" \
-"CMakeFiles/MyEngine.dir/Application.cpp.o"
+"CMakeFiles/MyEngine.dir/Application.cpp.o" \
+"CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o" \
+"CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o" \
+"CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o"
 
 # External object files for target MyEngine
 MyEngine_EXTERNAL_OBJECTS =
@@ -126,10 +171,13 @@ MyEngine_EXTERNAL_OBJECTS =
 MyEngine: CMakeFiles/MyEngine.dir/main.cpp.o
 MyEngine: CMakeFiles/MyEngine.dir/InputManager.cpp.o
 MyEngine: CMakeFiles/MyEngine.dir/Application.cpp.o
+MyEngine: CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o
+MyEngine: CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o
+MyEngine: CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o
 MyEngine: CMakeFiles/MyEngine.dir/build.make
 MyEngine: libvolk.a
 MyEngine: CMakeFiles/MyEngine.dir/link.txt
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_4) "Linking CXX executable MyEngine"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_7) "Linking CXX executable MyEngine"
 	$(CMAKE_COMMAND) -E cmake_link_script CMakeFiles/MyEngine.dir/link.txt --verbose=$(VERBOSE)
 	/opt/homebrew/bin/cmake -E copy_if_different /Users/gjx/VulkanSDK/1.4.363.1/macOS/lib/libMoltenVK.dylib /Users/gjx/Documents/GitHub/SAGE/build
 

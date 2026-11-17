@@ -6,7 +6,7 @@ C_DEFINES = -DVK_USE_PLATFORM_METAL_EXT
 
 C_INCLUDES = -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Include/volk -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Include/vulkan -I/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Include
 
-C_FLAGSarm64 = -g -arch arm64
+C_FLAGSarm64 = -g -arch arm64 -mmacosx-version-min=12.0
 
-C_FLAGS = -g -arch arm64
+C_FLAGS = -g -arch arm64 -mmacosx-version-min=12.0
 

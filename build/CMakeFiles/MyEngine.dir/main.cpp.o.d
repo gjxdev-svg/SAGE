@@ -1011,5 +1011,7 @@ CMakeFiles/MyEngine.dir/main.cpp.o: \
   /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/__locale_dir/wstring_convert.h \
   /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/c++/v1/cstdarg \
   /Users/gjx/Documents/GitHub/SAGE/Editor/Layer.h \
+  /Users/gjx/Documents/GitHub/SAGE/Editor/RHI/RHI.h \
   /Users/gjx/Documents/GitHub/SAGE/build/Config.h \
+  /Users/gjx/Documents/GitHub/SAGE/Editor/RHIDemoLayer.h \
   /Users/gjx/Documents/GitHub/SAGE/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Headers/SDL_main.h

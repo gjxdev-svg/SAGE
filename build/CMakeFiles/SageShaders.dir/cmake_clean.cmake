@@ -1,3 +1,10 @@
+file(REMOVE_RECURSE
+  "CMakeFiles/SageShaders"
+  "Shaders/Textured.metallib"
+  "Shaders/Textured.spv"
+  "Shaders/Triangle.metallib"
+  "Shaders/Triangle.spv"
+)
 
 # Per-language clean rules from dependency scanning.
 foreach(lang )
