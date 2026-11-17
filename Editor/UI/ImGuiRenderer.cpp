@@ -14,7 +14,7 @@ namespace {
 struct Params { float scale[2]; float translate[2]; };   // matches Params in ImGui.slang
 }
 
-ImGuiRenderer::ImGuiRenderer(SDL_Window* window, RHI::Device& device) : m_window(window), m_device(device) {
+ImGuiRenderer::ImGuiRenderer(SDL_Window* window, RHI::Device& device) : m_device(device) {
     // ---- RHI resources first, so a failure leaves ImGui untouched ----------------------------
     m_shader = device.CreateShader("ImGui");
     if (!m_shader) { SDL_Log("ImGui: ImGui.spv/.metallib not found (did the shaders build?)"); return; }

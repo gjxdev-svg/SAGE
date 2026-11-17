@@ -8,6 +8,21 @@
 #define SAGE_SHADER_DIR "Shaders"
 #endif
 
+namespace {
+
+// <executable folder>/Shaders when it exists (packaged builds), otherwise the build-tree path baked in by CMake.
+std::string ResolveShaderDirectory(const std::string& configured) {
+    if (!configured.empty()) return configured;
+    if (const char* base = SDL_GetBasePath()) {
+        const std::string local = std::string(base) + "Shaders";
+        SDL_PathInfo info;
+        if (SDL_GetPathInfo(local.c_str(), &info) && info.type == SDL_PATHTYPE_DIRECTORY) return local;
+    }
+    return SAGE_SHADER_DIR;
+}
+
+} // namespace
+
 Application::Application(ApplicationConfig config) : m_config(std::move(config)) {
     m_time.fixedStep = m_config.fixedStep;
 }
@@ -53,7 +68,7 @@ bool Application::Init() {
     deviceDesc.backend         = m_config.graphicsAPI;
     deviceDesc.vsync           = m_config.vsync;
     deviceDesc.validation      = m_config.gpuValidation;
-    deviceDesc.shaderDirectory = m_config.shaderDirectory.empty() ? std::string(SAGE_SHADER_DIR) : m_config.shaderDirectory;
+    deviceDesc.shaderDirectory = ResolveShaderDirectory(m_config.shaderDirectory);
     deviceDesc.appName         = m_config.title;
     m_device = RHI::CreateDevice(deviceDesc);
     if (!m_device) {

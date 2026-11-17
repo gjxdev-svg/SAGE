@@ -47,7 +47,6 @@ private:
     static void EnsureBuffer(RHI::Device& device, RHI::BufferPtr& buffer, uint64_t& capacity,
                              uint64_t needed, RHI::BufferUsage usage, const char* name);
 
-    SDL_Window*  m_window;
     RHI::Device& m_device;
     bool         m_valid = false;
 

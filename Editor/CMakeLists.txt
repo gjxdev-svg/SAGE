@@ -201,7 +201,7 @@ if(SAGE_VULKAN_SDK)
     target_compile_definitions(MyEngine PRIVATE SAGE_VULKAN_SDK_DIR="${SAGE_VULKAN_SDK}")
 endif()
 
-target_compile_options(MyEngine PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_compile_options(MyEngine PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 
 target_link_libraries(MyEngine PRIVATE SageSDL3 volk imgui)
 if(SAGE_HAS_TRACY)

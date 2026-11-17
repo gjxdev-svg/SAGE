@@ -1,5 +1,5 @@
 /build
-/Library/Frameworks/
-/Library/Tools//build
 build.log
 imgui.ini
+/Library/Frameworks/
+/Library/Tools/
