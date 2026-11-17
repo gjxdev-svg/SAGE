@@ -1,2 +1,0 @@
-/usr/bin/ar qc libvolk.a CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o
-/usr/bin/ranlib libvolk.a
