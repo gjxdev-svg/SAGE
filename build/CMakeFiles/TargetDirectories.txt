@@ -1,4 +1,6 @@
 /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/volk.dir
+/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/imgui.dir
+/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/TracyClient.dir
 /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/MyEngine.dir
 /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/SageShaders.dir
 /Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles/edit_cache.dir

@@ -7,8 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Default to Debug if no build type was explicitly set
-if(NOT CMAKE_BUILD_TYPE)
+# Default to Debug for single-config generators
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE "Debug")
 endif()
 
@@ -18,6 +18,9 @@ configure_file(
     "${CMAKE_CURRENT_BINARY_DIR}/Config.h"
 )
 
+option(SAGE_ENABLE_TRACY "Compile Tracy profiler zones in (needs Library/Include/tracy)" ON)
+set(SAGE_SDL3_TAG "release-3.4.20" CACHE STRING "SDL3 tag fetched when no local SDL3.xcframework is present")
+
 # ============================================================================
 #  Paths
 # ============================================================================
@@ -26,37 +29,65 @@ set(SAGE_LIBRARY_DIR "${SAGE_ROOT}/Library")
 set(SAGE_INCLUDE_DIR "${SAGE_LIBRARY_DIR}/Include")
 
 # ============================================================================
-#  SDL3
+#  SDL3: local xcframework on a dev Mac, otherwise built from a pinned tag (CI, Windows, Linux)
 # ============================================================================
-set(SDL3_FRAMEWORK_DIR "${SAGE_LIBRARY_DIR}/Frameworks/SDL3.xcframework/macos-arm64_x86_64")
-set(CMAKE_FRAMEWORK_PATH "${SDL3_FRAMEWORK_DIR}")
-find_library(SDL3_FRAMEWORK SDL3 REQUIRED)
+set(SAGE_SDL3_FRAMEWORK_DIR "${SAGE_LIBRARY_DIR}/Frameworks/SDL3.xcframework/macos-arm64_x86_64")
+set(SAGE_USE_SDL3_FRAMEWORK OFF)
+add_library(SageSDL3 INTERFACE)
 
-# ============================================================================
-#  Vulkan runtime (LunarG SDK / MoltenVK)
-# ============================================================================
-if(DEFINED ENV{VULKAN_SDK} AND EXISTS "$ENV{VULKAN_SDK}/lib")
-    set(SAGE_VULKAN_SDK "$ENV{VULKAN_SDK}")
+if(APPLE AND EXISTS "${SAGE_SDL3_FRAMEWORK_DIR}/SDL3.framework")
+    set(SAGE_USE_SDL3_FRAMEWORK ON)
+    set(CMAKE_FRAMEWORK_PATH "${SAGE_SDL3_FRAMEWORK_DIR}")
+    find_library(SDL3_FRAMEWORK SDL3 REQUIRED)
+    target_include_directories(SageSDL3 INTERFACE "${SAGE_SDL3_FRAMEWORK_DIR}/SDL3.framework/Headers")
+    target_compile_options(SageSDL3 INTERFACE "-F${SAGE_SDL3_FRAMEWORK_DIR}")
+    target_link_libraries(SageSDL3 INTERFACE "${SDL3_FRAMEWORK}")
+    message(STATUS "SDL3: local xcframework")
 else()
-    file(GLOB _vk_sdks LIST_DIRECTORIES true "$ENV{HOME}/VulkanSDK/*/macOS")
-    if(NOT _vk_sdks)
-        message(FATAL_ERROR "Vulkan SDK not found. Install it from lunarg.com or set VULKAN_SDK.")
-    endif()
-    list(SORT _vk_sdks COMPARE NATURAL ORDER DESCENDING)
-    list(GET _vk_sdks 0 SAGE_VULKAN_SDK)
+    include(FetchContent)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON  CACHE BOOL "" FORCE)
+    set(SDL_TESTS  OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(SDL3
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+        GIT_TAG        ${SAGE_SDL3_TAG}
+        GIT_SHALLOW    TRUE)
+    FetchContent_MakeAvailable(SDL3)
+    target_link_libraries(SageSDL3 INTERFACE SDL3::SDL3-static)
+    message(STATUS "SDL3: built from ${SAGE_SDL3_TAG}")
 endif()
 
-foreach(_f lib/libMoltenVK.dylib lib/libvulkan.1.dylib share/vulkan/icd.d/MoltenVK_icd.json)
-    if(NOT EXISTS "${SAGE_VULKAN_SDK}/${_f}")
-        message(FATAL_ERROR "Vulkan SDK is missing ${_f} (looked in ${SAGE_VULKAN_SDK})")
+# ============================================================================
+#  Vulkan runtime on macOS (LunarG SDK / MoltenVK). Other platforms use the system loader.
+# ============================================================================
+set(SAGE_VULKAN_SDK "")
+if(APPLE)
+    if(DEFINED ENV{VULKAN_SDK} AND EXISTS "$ENV{VULKAN_SDK}/lib")
+        set(SAGE_VULKAN_SDK "$ENV{VULKAN_SDK}")
+    else()
+        file(GLOB _vk_sdks LIST_DIRECTORIES true "$ENV{HOME}/VulkanSDK/*/macOS")
+        if(_vk_sdks)
+            list(SORT _vk_sdks COMPARE NATURAL ORDER DESCENDING)
+            list(GET _vk_sdks 0 SAGE_VULKAN_SDK)
+        endif()
     endif()
-endforeach()
-message(STATUS "Vulkan SDK: ${SAGE_VULKAN_SDK}")
+
+    if(SAGE_VULKAN_SDK AND EXISTS "${SAGE_VULKAN_SDK}/lib/libMoltenVK.dylib")
+        message(STATUS "Vulkan SDK: ${SAGE_VULKAN_SDK}")
+    else()
+        set(SAGE_VULKAN_SDK "")
+        message(STATUS "Vulkan SDK not found: the Vulkan backend on macOS (MoltenVK) will not run here")
+    endif()
+endif()
 
 # ============================================================================
 #  Slang compiler
 # ============================================================================
-file(GLOB _slangc_candidates "${SAGE_LIBRARY_DIR}/Tools/slang*/bin/slangc")
+file(GLOB _slangc_candidates
+    "${SAGE_LIBRARY_DIR}/Tools/slang*/bin/slangc"
+    "${SAGE_LIBRARY_DIR}/Tools/slang*/bin/slangc.exe")
 list(GET _slangc_candidates 0 SAGE_SLANGC)
 if(SAGE_SLANGC AND EXISTS "${SAGE_SLANGC}")
     message(STATUS "slangc: ${SAGE_SLANGC}")
@@ -65,7 +96,9 @@ else()
     message(WARNING "slangc not found in Library/Tools/slang*/bin. Shaders will not be compiled.")
 endif()
 
-find_program(SAGE_XCRUN xcrun REQUIRED)
+if(APPLE)
+    find_program(SAGE_XCRUN xcrun)
+endif()
 
 # ============================================================================
 #  volk (Vulkan loader), built as its own C library
@@ -81,8 +114,51 @@ target_include_directories(volk PUBLIC
     "${SAGE_INCLUDE_DIR}/vulkan"
     "${SAGE_INCLUDE_DIR}"
 )
-target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_METAL_EXT)
+if(APPLE)
+    target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_METAL_EXT)
+endif()
 target_link_libraries(volk PUBLIC ${CMAKE_DL_LIBS})
+
+# ============================================================================
+#  Dear ImGui (docking) + SDL3 platform backend
+# ============================================================================
+set(SAGE_IMGUI_DIR "${SAGE_INCLUDE_DIR}/imgui")
+if(NOT EXISTS "${SAGE_IMGUI_DIR}/imgui.cpp")
+    message(FATAL_ERROR "ImGui not found at ${SAGE_IMGUI_DIR}")
+endif()
+add_library(imgui STATIC
+    "${SAGE_IMGUI_DIR}/imgui.cpp"
+    "${SAGE_IMGUI_DIR}/imgui_draw.cpp"
+    "${SAGE_IMGUI_DIR}/imgui_tables.cpp"
+    "${SAGE_IMGUI_DIR}/imgui_widgets.cpp"
+    "${SAGE_IMGUI_DIR}/imgui_demo.cpp"
+    "${SAGE_IMGUI_DIR}/imgui_impl_sdl3.cpp"
+)
+target_include_directories(imgui PUBLIC "${SAGE_IMGUI_DIR}")
+target_link_libraries(imgui PUBLIC SageSDL3)
+target_compile_options(imgui PRIVATE -w)
+
+# ============================================================================
+#  Tracy client (optional: skipped when the source is not in Library/Include/tracy)
+# ============================================================================
+set(SAGE_HAS_TRACY OFF)
+set(SAGE_TRACY_DIR "${SAGE_INCLUDE_DIR}/tracy")
+if(EXISTS "${SAGE_TRACY_DIR}/public/TracyClient.cpp")
+    set(SAGE_TRACY_DIR "${SAGE_TRACY_DIR}/public")   # whole 'public' folder was copied as-is
+endif()
+
+if(SAGE_ENABLE_TRACY AND EXISTS "${SAGE_TRACY_DIR}/TracyClient.cpp")
+    find_package(Threads REQUIRED)
+    add_library(TracyClient STATIC "${SAGE_TRACY_DIR}/TracyClient.cpp")
+    target_include_directories(TracyClient PUBLIC "${SAGE_TRACY_DIR}")
+    target_compile_definitions(TracyClient PUBLIC TRACY_ENABLE TRACY_ON_DEMAND)
+    target_link_libraries(TracyClient PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+    target_compile_options(TracyClient PRIVATE -w)
+    set(SAGE_HAS_TRACY ON)
+    message(STATUS "Tracy: enabled (${SAGE_TRACY_DIR})")
+else()
+    message(STATUS "Tracy: disabled (SAGE_ENABLE_TRACY=${SAGE_ENABLE_TRACY}, TracyClient.cpp ${SAGE_TRACY_DIR}/TracyClient.cpp)")
+endif()
 
 # ============================================================================
 #  Engine executable
@@ -90,6 +166,10 @@ target_link_libraries(volk PUBLIC ${CMAKE_DL_LIBS})
 file(GLOB_RECURSE SAGE_RHI_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/RHI/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/RHI/*.h"
+)
+file(GLOB_RECURSE SAGE_UI_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/*.h"
 )
 
 add_executable(MyEngine
@@ -99,60 +179,62 @@ add_executable(MyEngine
     Application.h
     Application.cpp
     Layer.h
+    Profiler.h
+    StatsOverlay.h
+    RHIDemoLayer.h
     ${SAGE_RHI_SOURCES}
+    ${SAGE_UI_SOURCES}
 )
 
 target_include_directories(MyEngine PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}"               # Config.h
-    "${CMAKE_CURRENT_SOURCE_DIR}"               # so "RHI/..." resolves
-    "${SDL3_FRAMEWORK_DIR}/SDL3.framework/Headers"
+    "${CMAKE_CURRENT_SOURCE_DIR}"               # so "RHI/..." and "UI/..." resolve
     "${SAGE_INCLUDE_DIR}"                       # vk_video/, etc.
-    "${SAGE_INCLUDE_DIR}/metal-cpp-main"
     "${SAGE_INCLUDE_DIR}/vma"
 )
 
 target_compile_definitions(MyEngine PRIVATE
-    SAGE_VULKAN_SDK_DIR="${SAGE_VULKAN_SDK}"
     SAGE_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/Shaders"
     $<$<CONFIG:Debug>:SAGE_DEBUG>
 )
+if(SAGE_VULKAN_SDK)
+    target_compile_definitions(MyEngine PRIVATE SAGE_VULKAN_SDK_DIR="${SAGE_VULKAN_SDK}")
+endif()
 
-target_compile_options(MyEngine PRIVATE
-    "-F${SDL3_FRAMEWORK_DIR}"
-    -Wall -Wextra
-    -Wno-unused-parameter
-    -Wno-missing-field-initializers   # Vulkan structs: VkFoo x{ sType } is intentional
-    -Wno-reorder-ctor                 # harmless member init order in the Vulkan resource classes
-)
+target_compile_options(MyEngine PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
-# metal-cpp requires these frameworks
-find_library(METAL_FRAMEWORK      Metal      REQUIRED)
-find_library(FOUNDATION_FRAMEWORK Foundation REQUIRED)
-find_library(QUARTZCORE_FRAMEWORK QuartzCore REQUIRED)
+target_link_libraries(MyEngine PRIVATE SageSDL3 volk imgui)
+if(SAGE_HAS_TRACY)
+    target_link_libraries(MyEngine PRIVATE TracyClient)
+endif()
 
-target_link_libraries(MyEngine PRIVATE
-    "${SDL3_FRAMEWORK}"
-    volk
-    "${METAL_FRAMEWORK}"
-    "${FOUNDATION_FRAMEWORK}"
-    "${QUARTZCORE_FRAMEWORK}"
-)
+if(APPLE)
+    # metal-cpp + its required frameworks
+    target_include_directories(MyEngine PRIVATE "${SAGE_INCLUDE_DIR}/metal-cpp-main")
+    find_library(METAL_FRAMEWORK      Metal      REQUIRED)
+    find_library(FOUNDATION_FRAMEWORK Foundation REQUIRED)
+    find_library(QUARTZCORE_FRAMEWORK QuartzCore REQUIRED)
+    target_link_libraries(MyEngine PRIVATE
+        "${METAL_FRAMEWORK}" "${FOUNDATION_FRAMEWORK}" "${QUARTZCORE_FRAMEWORK}")
 
-set_target_properties(MyEngine PROPERTIES
-    BUILD_RPATH   "${SDL3_FRAMEWORK_DIR}"
-    INSTALL_RPATH "${SDL3_FRAMEWORK_DIR}"
-)
+    if(SAGE_USE_SDL3_FRAMEWORK)
+        set_target_properties(MyEngine PROPERTIES
+            BUILD_RPATH   "${SAGE_SDL3_FRAMEWORK_DIR}"
+            INSTALL_RPATH "${SAGE_SDL3_FRAMEWORK_DIR}")
+    endif()
 
-# Fallback for machines without the SDK: MoltenVK next to the executable
-add_custom_command(TARGET MyEngine POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${SAGE_VULKAN_SDK}/lib/libMoltenVK.dylib" "$<TARGET_FILE_DIR:MyEngine>"
-    VERBATIM
-)
+    # Fallback for machines without the SDK: MoltenVK next to the executable
+    if(SAGE_VULKAN_SDK)
+        add_custom_command(TARGET MyEngine POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${SAGE_VULKAN_SDK}/lib/libMoltenVK.dylib" "$<TARGET_FILE_DIR:MyEngine>"
+            VERBATIM)
+    endif()
+endif()
 
 # ============================================================================
-#  Shaders: Shaders/*.slang -> build/Shaders/<name>.spv  (Vulkan)
-#                           -> build/Shaders/<name>.metallib (Metal)
+#  Shaders: Shaders/*.slang -> build/Shaders/<name>.spv       (Vulkan, every platform)
+#                           -> build/Shaders/<name>.metallib  (Metal, macOS only)
 #  Entry points must carry [shader("vertex")] / [shader("fragment")] attributes.
 # ============================================================================
 file(GLOB SAGE_SLANG_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/*.slang")
@@ -164,10 +246,7 @@ if(SAGE_SLANGC AND SAGE_SLANG_SOURCES)
 
     foreach(_src ${SAGE_SLANG_SOURCES})
         get_filename_component(_name "${_src}" NAME_WE)
-        set(_spv   "${SAGE_SHADER_OUT_DIR}/${_name}.spv")
-        set(_msl   "${SAGE_SHADER_OUT_DIR}/${_name}.metal")
-        set(_air   "${SAGE_SHADER_OUT_DIR}/${_name}.air")
-        set(_mlib  "${SAGE_SHADER_OUT_DIR}/${_name}.metallib")
+        set(_spv "${SAGE_SHADER_OUT_DIR}/${_name}.spv")
 
         add_custom_command(
             OUTPUT "${_spv}"
@@ -178,18 +257,23 @@ if(SAGE_SLANGC AND SAGE_SLANG_SOURCES)
             COMMENT "Slang -> SPIR-V: ${_name}"
             VERBATIM
         )
+        list(APPEND SAGE_SHADER_OUTPUTS "${_spv}")
 
-        add_custom_command(
-            OUTPUT "${_mlib}"
-            COMMAND "${SAGE_SLANGC}" "${_src}" -target metal -o "${_msl}"
-            COMMAND "${SAGE_XCRUN}" -sdk macosx metal -c "${_msl}" -o "${_air}"
-            COMMAND "${SAGE_XCRUN}" -sdk macosx metallib "${_air}" -o "${_mlib}"
-            DEPENDS "${_src}"
-            COMMENT "Slang -> MSL -> metallib: ${_name}"
-            VERBATIM
-        )
-
-        list(APPEND SAGE_SHADER_OUTPUTS "${_spv}" "${_mlib}")
+        if(APPLE AND SAGE_XCRUN)
+            set(_msl  "${SAGE_SHADER_OUT_DIR}/${_name}.metal")
+            set(_air  "${SAGE_SHADER_OUT_DIR}/${_name}.air")
+            set(_mlib "${SAGE_SHADER_OUT_DIR}/${_name}.metallib")
+            add_custom_command(
+                OUTPUT "${_mlib}"
+                COMMAND "${SAGE_SLANGC}" "${_src}" -target metal -o "${_msl}"
+                COMMAND "${SAGE_XCRUN}" -sdk macosx metal -c "${_msl}" -o "${_air}"
+                COMMAND "${SAGE_XCRUN}" -sdk macosx metallib "${_air}" -o "${_mlib}"
+                DEPENDS "${_src}"
+                COMMENT "Slang -> MSL -> metallib: ${_name}"
+                VERBATIM
+            )
+            list(APPEND SAGE_SHADER_OUTPUTS "${_mlib}")
+        endif()
     endforeach()
 endif()
 

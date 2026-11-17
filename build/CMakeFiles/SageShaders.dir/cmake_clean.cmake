@@ -1,5 +1,7 @@
 file(REMOVE_RECURSE
   "CMakeFiles/SageShaders"
+  "Shaders/ImGui.metallib"
+  "Shaders/ImGui.spv"
   "Shaders/Textured.metallib"
   "Shaders/Textured.spv"
   "Shaders/Triangle.metallib"

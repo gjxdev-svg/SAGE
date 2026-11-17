@@ -9,6 +9,8 @@ file(REMOVE_RECURSE
   "CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o.d"
   "CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o"
   "CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o.d"
+  "CMakeFiles/MyEngine.dir/UI/ImGuiRenderer.cpp.o"
+  "CMakeFiles/MyEngine.dir/UI/ImGuiRenderer.cpp.o.d"
   "CMakeFiles/MyEngine.dir/main.cpp.o"
   "CMakeFiles/MyEngine.dir/main.cpp.o.d"
   "MyEngine"

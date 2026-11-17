@@ -3,6 +3,7 @@
 #include "InputManager.h"
 #include "Layer.h"
 #include "RHI/RHI.h"
+#include "UI/ImGuiRenderer.h"
 
 #include <SDL3/SDL.h>
 
@@ -22,7 +23,11 @@ struct ApplicationConfig {
     bool   captureMouse    = true;        // confine the visible mouse to the window (Escape frees it, click re-grabs)
 
     // Graphics
-    RHI::Backend graphicsAPI = RHI::Backend::Metal;   // Metal (macOS) or Vulkan
+    #if defined(__APPLE__)
+    RHI::Backend graphicsAPI = RHI::Backend::Metal;   // Metal on macOS (Vulkan via MoltenVK with --vulkan)
+#else
+    RHI::Backend graphicsAPI = RHI::Backend::Vulkan;
+#endif
     bool         vsync       = true;
 #if defined(NDEBUG)
     bool         gpuValidation = false;
@@ -30,6 +35,7 @@ struct ApplicationConfig {
     bool         gpuValidation = true;    // Vulkan validation layer / Metal debug layer
 #endif
     std::string  shaderDirectory;         // empty = SAGE_SHADER_DIR (build/Shaders)
+    bool         enableImGui = true;      // Dear ImGui host (docking); layers draw in OnUI()
 
     double fixedStep       = 1.0 / 60.0;  // simulation step in seconds
     double maxFrameTime    = 0.25;        // longer frames (debugger, window drag) are clamped to this
@@ -122,6 +128,7 @@ private:
     SDL_Window*       m_window = nullptr;
     std::unique_ptr<InputManager> m_input;
     std::unique_ptr<RHI::Device>  m_device;
+    std::unique_ptr<ImGuiRenderer> m_imgui;
     RHI::CommandList*             m_frameCmd = nullptr;
 
     // Bottom -> top. Indices [0, m_overlayStart) are layers, the rest are overlays.

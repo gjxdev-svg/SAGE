@@ -66,35 +66,49 @@ include CMakeFiles/SageShaders.dir/compiler_depend.make
 # Include the progress variables for this target.
 include CMakeFiles/SageShaders.dir/progress.make
 
+CMakeFiles/SageShaders: Shaders/ImGui.spv
+CMakeFiles/SageShaders: Shaders/ImGui.metallib
 CMakeFiles/SageShaders: Shaders/Textured.spv
 CMakeFiles/SageShaders: Shaders/Textured.metallib
 CMakeFiles/SageShaders: Shaders/Triangle.spv
 CMakeFiles/SageShaders: Shaders/Triangle.metallib
 
+Shaders/ImGui.metallib: /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/ImGui.slang
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --blue --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_1) "Slang -> MSL -> metallib: ImGui"
+	/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Tools/slang/bin/slangc /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/ImGui.slang -target metal -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/ImGui.metal
+	/usr/bin/xcrun -sdk macosx metal -c /Users/gjx/Documents/GitHub/SAGE/build/Shaders/ImGui.metal -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/ImGui.air
+	/usr/bin/xcrun -sdk macosx metallib /Users/gjx/Documents/GitHub/SAGE/build/Shaders/ImGui.air -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/ImGui.metallib
+
+Shaders/ImGui.spv: /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/ImGui.slang
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --blue --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_2) "Slang -> SPIR-V: ImGui"
+	/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Tools/slang/bin/slangc /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/ImGui.slang -target spirv -profile spirv_1_5 -fvk-use-entrypoint-name -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/ImGui.spv
+
 Shaders/Textured.metallib: /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/Textured.slang
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --blue --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_1) "Slang -> MSL -> metallib: Textured"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --blue --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_3) "Slang -> MSL -> metallib: Textured"
 	/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Tools/slang/bin/slangc /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/Textured.slang -target metal -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Textured.metal
 	/usr/bin/xcrun -sdk macosx metal -c /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Textured.metal -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Textured.air
 	/usr/bin/xcrun -sdk macosx metallib /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Textured.air -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Textured.metallib
 
 Shaders/Textured.spv: /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/Textured.slang
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --blue --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_2) "Slang -> SPIR-V: Textured"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --blue --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_4) "Slang -> SPIR-V: Textured"
 	/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Tools/slang/bin/slangc /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/Textured.slang -target spirv -profile spirv_1_5 -fvk-use-entrypoint-name -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Textured.spv
 
 Shaders/Triangle.metallib: /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/Triangle.slang
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --blue --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_3) "Slang -> MSL -> metallib: Triangle"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --blue --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_5) "Slang -> MSL -> metallib: Triangle"
 	/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Tools/slang/bin/slangc /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/Triangle.slang -target metal -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Triangle.metal
 	/usr/bin/xcrun -sdk macosx metal -c /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Triangle.metal -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Triangle.air
 	/usr/bin/xcrun -sdk macosx metallib /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Triangle.air -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Triangle.metallib
 
 Shaders/Triangle.spv: /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/Triangle.slang
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --blue --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_4) "Slang -> SPIR-V: Triangle"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --blue --bold --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_6) "Slang -> SPIR-V: Triangle"
 	/Users/gjx/Documents/GitHub/SAGE/Editor/../Library/Tools/slang/bin/slangc /Users/gjx/Documents/GitHub/SAGE/Editor/Shaders/Triangle.slang -target spirv -profile spirv_1_5 -fvk-use-entrypoint-name -o /Users/gjx/Documents/GitHub/SAGE/build/Shaders/Triangle.spv
 
 CMakeFiles/SageShaders.dir/codegen:
 .PHONY : CMakeFiles/SageShaders.dir/codegen
 
 SageShaders: CMakeFiles/SageShaders
+SageShaders: Shaders/ImGui.metallib
+SageShaders: Shaders/ImGui.spv
 SageShaders: Shaders/Textured.metallib
 SageShaders: Shaders/Textured.spv
 SageShaders: Shaders/Triangle.metallib

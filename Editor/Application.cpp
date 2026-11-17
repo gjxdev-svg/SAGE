@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "Config.h"
+#include "Profiler.h"
 
 #include <algorithm>
 
@@ -64,6 +65,14 @@ bool Application::Init() {
         return false;
     }
 
+    if (m_config.enableImGui) {
+        m_imgui = std::make_unique<ImGuiRenderer>(m_window, *m_device);
+        if (!m_imgui->IsValid()) {
+            SDL_Log("ImGui disabled: renderer setup failed");
+            m_imgui.reset();
+        }
+    }
+
     m_initialized = true;   // set before OnInit so layers pushed from it attach immediately
 
     if (!OnInit()) {
@@ -91,6 +100,7 @@ void Application::Shutdown() {
     OnShutdown();
 
     m_frameCmd = nullptr;
+    m_imgui.reset();    // owns GPU resources: before the device
     m_device.reset();   // after every GPU resource is gone, before the window
 
     m_input.reset();   // closes gamepads while SDL is still alive
@@ -111,6 +121,7 @@ void Application::PopLayer(Layer* layer) {
 }
 
 void Application::ApplyPendingLayerChanges() {
+    SAGE_ZONE();
     for (Layer* layer : m_pendingRemovals) {
         const auto it = std::find_if(m_layers.begin(), m_layers.end(),
                                      [layer](const std::unique_ptr<Layer>& l) { return l.get() == layer; });
@@ -143,11 +154,20 @@ void Application::ApplyPendingLayerChanges() {
 // ============================================================================
 
 void Application::PumpEvents() {
+    SAGE_ZONE();
+
+    // Last frame's ImGui state decides whether the game sees keyboard / mouse this frame.
+    if (m_imgui) {
+        m_input->SetBlockKeyboard(m_imgui->WantCaptureKeyboard());
+        m_input->SetBlockMouse(m_imgui->WantCaptureMouse());
+    }
+
     m_input->BeginFrame();
 
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         m_input->ProcessEvent(event);   // the manager always sees everything first
+        if (m_imgui) m_imgui->ProcessEvent(event);
 
         // Top layer first; a layer can consume the event (e.g. a UI layer that wants the mouse).
         m_inFrame = true;
@@ -167,6 +187,7 @@ void Application::PumpEvents() {
 // ============================================================================
 
 void Application::LimitFrameRate(uint64_t frameStartNs) const {
+    SAGE_ZONE();
     const bool focused = (SDL_GetWindowFlags(m_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
     int fps = m_config.targetFPS;
     if (!focused && m_config.backgroundFPS > 0) fps = m_config.backgroundFPS;
@@ -184,6 +205,7 @@ void Application::LimitFrameRate(uint64_t frameStartNs) const {
 int Application::Run() {
     if (!Init()) return 1;
 
+    SAGE_THREAD_NAME("Main");
     m_running = true;
     ApplyPendingLayerChanges();   // layers pushed before Run() (if Init ran late)
 
@@ -229,46 +251,66 @@ int Application::Run() {
         m_inFrame = true;
 
         // 2. Fixed-step simulation (catches up if the frame was slow, but never more than maxFixedSteps)
-        accumulator += frameTime;
-        int steps = 0;
-        while (accumulator >= fixedStep && steps < m_config.maxFixedSteps) {
-            for (auto& layer : m_layers) {
-                if (layer->IsEnabled()) layer->OnFixedUpdate(static_cast<float>(fixedStep));
+        {
+            SAGE_ZONE_N("FixedUpdate");
+            accumulator += frameTime;
+            int steps = 0;
+            while (accumulator >= fixedStep && steps < m_config.maxFixedSteps) {
+                for (auto& layer : m_layers) {
+                    if (layer->IsEnabled()) layer->OnFixedUpdate(static_cast<float>(fixedStep));
+                }
+                accumulator -= fixedStep;
+                ++steps;
             }
-            accumulator -= fixedStep;
-            ++steps;
+            if (steps == m_config.maxFixedSteps && accumulator >= fixedStep) {
+                accumulator = 0.0;   // can't keep up: drop the backlog instead of spiralling
+            }
+            m_time.alpha = static_cast<float>(accumulator / fixedStep);
         }
-        if (steps == m_config.maxFixedSteps && accumulator >= fixedStep) {
-            accumulator = 0.0;   // can't keep up: drop the backlog instead of spiralling
-        }
-        m_time.alpha = static_cast<float>(accumulator / fixedStep);
 
         // 3. Variable-step update
-        for (auto& layer : m_layers) {
-            if (layer->IsEnabled()) layer->OnUpdate(static_cast<float>(frameTime));
+        {
+            SAGE_ZONE_N("Update");
+            for (auto& layer : m_layers) {
+                if (layer->IsEnabled()) layer->OnUpdate(static_cast<float>(frameTime));
+            }
         }
 
-        // 4. World render, then 5. UI on top. The device may skip the frame (resize, minimized):
+        // 4. World render. The device may skip the frame (resize, minimized):
         //    GetCommandList() is then nullptr and layers must not record.
-        m_frameCmd = m_device->BeginFrame();
-        BeginRender();
-        for (auto& layer : m_layers) {
-            if (layer->IsEnabled()) layer->OnRender(m_time.alpha);
+        {
+            SAGE_ZONE_N("Render");
+            m_frameCmd = m_device->BeginFrame();
+            BeginRender();
+            for (auto& layer : m_layers) {
+                if (layer->IsEnabled()) layer->OnRender(m_time.alpha);
+            }
         }
 
-        BeginUI();
-        for (auto& layer : m_layers) {
-            if (layer->IsEnabled()) layer->OnUI();
+        // 5. UI on top (ImGui frame wraps every layer's OnUI)
+        {
+            SAGE_ZONE_N("UI");
+            if (m_imgui) m_imgui->BeginFrame();
+            BeginUI();
+            for (auto& layer : m_layers) {
+                if (layer->IsEnabled()) layer->OnUI();
+            }
+            EndUI();
+            if (m_imgui) m_imgui->EndFrame(m_frameCmd);
+            EndRender();
         }
-        EndUI();
-        EndRender();
-        m_device->EndFrame();   // submit + present (no-op if the frame was skipped)
-        m_frameCmd = nullptr;
+
+        {
+            SAGE_ZONE_N("Present");
+            m_device->EndFrame();   // submit + present (no-op if the frame was skipped)
+            m_frameCmd = nullptr;
+        }
 
         m_inFrame = false;
 
         // 6. Pacing
         LimitFrameRate(frameStartNs);
+        SAGE_FRAME_MARK();
     }
 
     Shutdown();

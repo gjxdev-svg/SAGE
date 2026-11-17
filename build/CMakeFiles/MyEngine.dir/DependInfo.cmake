@@ -13,6 +13,7 @@ set(CMAKE_DEPENDS_DEPENDENCY_FILES
   "/Users/gjx/Documents/GitHub/SAGE/Editor/RHI/MetalDevice.cpp" "CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/RHI/MetalDevice.cpp.o.d"
   "/Users/gjx/Documents/GitHub/SAGE/Editor/RHI/RHI.cpp" "CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/RHI/RHI.cpp.o.d"
   "/Users/gjx/Documents/GitHub/SAGE/Editor/RHI/VulkanDevice.cpp" "CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.o.d"
+  "/Users/gjx/Documents/GitHub/SAGE/Editor/UI/ImGuiRenderer.cpp" "CMakeFiles/MyEngine.dir/UI/ImGuiRenderer.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/UI/ImGuiRenderer.cpp.o.d"
   "/Users/gjx/Documents/GitHub/SAGE/Editor/main.cpp" "CMakeFiles/MyEngine.dir/main.cpp.o" "gcc" "CMakeFiles/MyEngine.dir/main.cpp.o.d"
   )
 

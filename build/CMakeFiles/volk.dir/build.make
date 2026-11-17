@@ -76,15 +76,15 @@ CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.
 CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o: /Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c
 CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o: CMakeFiles/volk.dir/compiler_depend.ts
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir=/Users/gjx/Documents/GitHub/SAGE/build/CMakeFiles --progress-num=$(CMAKE_PROGRESS_1) "Building C object CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o"
-	/usr/bin/clang $(C_DEFINES) $(C_INCLUDES) $(C_FLAGS) -MD -MT CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o -MF CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o.d -o CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o -c /Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c
+	/usr/bin/cc $(C_DEFINES) $(C_INCLUDES) $(C_FLAGS) -MD -MT CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o -MF CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o.d -o CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o -c /Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c
 
 CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.i: cmake_force
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing C source to CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.i"
-	/usr/bin/clang $(C_DEFINES) $(C_INCLUDES) $(C_FLAGS) -E /Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c > CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.i
+	/usr/bin/cc $(C_DEFINES) $(C_INCLUDES) $(C_FLAGS) -E /Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c > CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.i
 
 CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.s: cmake_force
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling C source to assembly CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.s"
-	/usr/bin/clang $(C_DEFINES) $(C_INCLUDES) $(C_FLAGS) -S /Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c -o CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.s
+	/usr/bin/cc $(C_DEFINES) $(C_INCLUDES) $(C_FLAGS) -S /Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c -o CMakeFiles/volk.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.s
 
 # Object files for target volk
 volk_OBJECTS = \

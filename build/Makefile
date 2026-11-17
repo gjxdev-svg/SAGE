@@ -131,6 +131,32 @@ volk/fast:
 .PHONY : volk/fast
 
 #=============================================================================
+# Target rules for targets named imgui
+
+# Build rule for target.
+imgui: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 imgui
+.PHONY : imgui
+
+# fast build rule for target.
+imgui/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/build
+.PHONY : imgui/fast
+
+#=============================================================================
+# Target rules for targets named TracyClient
+
+# Build rule for target.
+TracyClient: cmake_check_build_system
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 TracyClient
+.PHONY : TracyClient
+
+# fast build rule for target.
+TracyClient/fast:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/TracyClient.dir/build.make CMakeFiles/TracyClient.dir/build
+.PHONY : TracyClient/fast
+
+#=============================================================================
 # Target rules for targets named MyEngine
 
 # Build rule for target.
@@ -276,6 +302,198 @@ RHI/VulkanDevice.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/RHI/VulkanDevice.cpp.s
 .PHONY : RHI/VulkanDevice.cpp.s
 
+UI/ImGuiRenderer.o: UI/ImGuiRenderer.cpp.o
+.PHONY : UI/ImGuiRenderer.o
+
+# target to build an object file
+UI/ImGuiRenderer.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/UI/ImGuiRenderer.cpp.o
+.PHONY : UI/ImGuiRenderer.cpp.o
+
+UI/ImGuiRenderer.i: UI/ImGuiRenderer.cpp.i
+.PHONY : UI/ImGuiRenderer.i
+
+# target to preprocess a source file
+UI/ImGuiRenderer.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/UI/ImGuiRenderer.cpp.i
+.PHONY : UI/ImGuiRenderer.cpp.i
+
+UI/ImGuiRenderer.s: UI/ImGuiRenderer.cpp.s
+.PHONY : UI/ImGuiRenderer.s
+
+# target to generate assembly for a file
+UI/ImGuiRenderer.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/MyEngine.dir/build.make CMakeFiles/MyEngine.dir/UI/ImGuiRenderer.cpp.s
+.PHONY : UI/ImGuiRenderer.cpp.s
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.o: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.o
+
+# target to build an object file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.o
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.i: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.i
+
+# target to preprocess a source file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.i
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.s: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.s
+
+# target to generate assembly for a file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.cpp.s
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.o: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.o
+
+# target to build an object file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.o
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.i: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.i
+
+# target to preprocess a source file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.i
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.s: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.s
+
+# target to generate assembly for a file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.cpp.s
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.o: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.o
+
+# target to build an object file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.o
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.i: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.i
+
+# target to preprocess a source file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.i
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.s: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.s
+
+# target to generate assembly for a file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.cpp.s
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.o: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.o
+
+# target to build an object file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.o
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.i: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.i
+
+# target to preprocess a source file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.i
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.s: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.s
+
+# target to generate assembly for a file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.cpp.s
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.o: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.o
+
+# target to build an object file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.o
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.i: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.i
+
+# target to preprocess a source file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.i
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.s: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.s
+
+# target to generate assembly for a file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.cpp.s
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.o: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.o
+
+# target to build an object file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.o
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.i: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.i
+
+# target to preprocess a source file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.i
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.s: Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.s
+
+# target to generate assembly for a file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/imgui.dir/build.make CMakeFiles/imgui.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.cpp.s
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.o: Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.o
+
+# target to build an object file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/TracyClient.dir/build.make CMakeFiles/TracyClient.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.o
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.o
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.i: Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.i
+
+# target to preprocess a source file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/TracyClient.dir/build.make CMakeFiles/TracyClient.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.i
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.i
+
+Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.s: Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.s
+
+# target to generate assembly for a file
+Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/TracyClient.dir/build.make CMakeFiles/TracyClient.dir/Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.s
+.PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.cpp.s
+
 Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.o: Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.c.o
 .PHONY : Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.o
 
@@ -334,6 +552,8 @@ help:
 	@echo "... rebuild_cache"
 	@echo "... SageShaders"
 	@echo "... MyEngine"
+	@echo "... TracyClient"
+	@echo "... imgui"
 	@echo "... volk"
 	@echo "... Application.o"
 	@echo "... Application.i"
@@ -350,6 +570,30 @@ help:
 	@echo "... RHI/VulkanDevice.o"
 	@echo "... RHI/VulkanDevice.i"
 	@echo "... RHI/VulkanDevice.s"
+	@echo "... UI/ImGuiRenderer.o"
+	@echo "... UI/ImGuiRenderer.i"
+	@echo "... UI/ImGuiRenderer.s"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.o"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.i"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui.s"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.o"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.i"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_demo.s"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.o"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.i"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_draw.s"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.o"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.i"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_impl_sdl3.s"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.o"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.i"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_tables.s"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.o"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.i"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/imgui/imgui_widgets.s"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.o"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.i"
+	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/tracy/public/TracyClient.s"
 	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.o"
 	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.i"
 	@echo "... Users/gjx/Documents/GitHub/SAGE/Library/Include/volk/volk.s"
