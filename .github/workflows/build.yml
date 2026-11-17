@@ -1,9 +1,9 @@
 name: Build
 
 on:
-  push:
-    branches: [main, master]
+  push:            # every branch, including Editor
   pull_request:
+  workflow_dispatch:
 
 env:
   SLANG_VERSION: "2026.22"
