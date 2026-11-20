@@ -47,6 +47,7 @@ protected:
     Application& GetApp() const { return *m_app; }
 
 private:
+    /// hello!
     friend class Application;
     Application* m_app = nullptr;
     std::string  m_name;
