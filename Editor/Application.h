@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Assets/AssetManager.h"
+#include "Core/JobSystem.h"
+#include "Core/Memory.h"
 #include "InputManager.h"
 #include "Layer.h"
 #include "RHI/RHI.h"
@@ -36,6 +39,11 @@ struct ApplicationConfig {
 #endif
     std::string  shaderDirectory;         // empty = SAGE_SHADER_DIR (build/Shaders)
     bool         enableImGui = true;      // Dear ImGui host (docking); layers draw in OnUI()
+
+    // Runtime services
+    unsigned     jobWorkerThreads = 0;                  // 0 = hardware threads - 1
+    size_t       frameAllocatorBytes = 4u * 1024 * 1024;  // per-frame scratch arena, reset every frame
+    std::string  assetDirectory;                        // empty = <repo>/Assets in dev builds, else <exe>/Assets
 
     double fixedStep       = 1.0 / 60.0;  // simulation step in seconds
     double maxFrameTime    = 0.25;        // longer frames (debugger, window drag) are clamped to this
@@ -90,6 +98,9 @@ public:
 
     InputManager&            GetInput()  { return *m_input; }
     RHI::Device&             GetDevice() { return *m_device; }
+    Sage::JobSystem&         GetJobs()   { return *m_jobs; }
+    Sage::AssetManager&      GetAssets() { return *m_assets; }
+    Sage::FrameAllocator&    GetFrameAllocator() { return m_frameAllocator; }   // valid until the next frame starts
     RHI::CommandList*        GetCommandList() const { return m_frameCmd; }   // valid in OnRender / OnUI
     SDL_Window*              GetWindow() const { return m_window; }
     const FrameTime&         GetTime() const { return m_time; }
@@ -129,6 +140,9 @@ private:
     std::unique_ptr<InputManager> m_input;
     std::unique_ptr<RHI::Device>  m_device;
     std::unique_ptr<ImGuiRenderer> m_imgui;
+    std::unique_ptr<Sage::JobSystem>    m_jobs;
+    std::unique_ptr<Sage::AssetManager> m_assets;
+    Sage::FrameAllocator                m_frameAllocator;
     RHI::CommandList*             m_frameCmd = nullptr;
 
     // Bottom -> top. Indices [0, m_overlayStart) are layers, the rest are overlays.

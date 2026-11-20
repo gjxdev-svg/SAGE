@@ -1,0 +1,86 @@
+{
+  "entities": [
+    {
+      "components": {
+        "Name": {
+          "value": "Moon"
+        },
+        "Transform": {
+          "position": [
+            0.5,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      },
+      "guid": "0894d31f8307c415a86bd85bd400ba65",
+      "parent": "9fc905c3f0fe2c4e2d32f74f04078f87"
+    },
+    {
+      "components": {
+        "Name": {
+          "value": "Root"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "guid": "18aa69aa5113428d310391268ce8f644"
+    },
+    {
+      "components": {
+        "Name": {
+          "value": "Orbiter"
+        },
+        "Transform": {
+          "position": [
+            2.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "guid": "9fc905c3f0fe2c4e2d32f74f04078f87",
+      "parent": "18aa69aa5113428d310391268ce8f644"
+    }
+  ],
+  "format": "sage.scene",
+  "version": 1
+}

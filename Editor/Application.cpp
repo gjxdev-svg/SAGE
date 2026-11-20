@@ -1,8 +1,10 @@
 #include "Application.h"
 #include "Config.h"
 #include "Profiler.h"
+#include "Core/Log.h"
 
 #include <algorithm>
+#include <filesystem>
 
 #ifndef SAGE_SHADER_DIR
 #define SAGE_SHADER_DIR "Shaders"
@@ -21,9 +23,25 @@ std::string ResolveShaderDirectory(const std::string& configured) {
     return SAGE_SHADER_DIR;
 }
 
+#ifndef SAGE_ASSET_DIR
+#define SAGE_ASSET_DIR ""
+#endif
+
+// Dev builds edit the repo's Assets folder directly (that is what makes hot reload useful);
+// a packaged build on another machine falls back to <executable folder>/Assets.
+std::filesystem::path ResolveAssetDirectory(const std::string& configured) {
+    namespace fs = std::filesystem;
+    if (!configured.empty()) return configured;
+    std::error_code ec;
+    if (const std::string dev = SAGE_ASSET_DIR; !dev.empty() && fs::is_directory(dev, ec)) return dev;
+    if (const char* base = SDL_GetBasePath()) return fs::path(base) / "Assets";
+    return "Assets";
+}
+
 } // namespace
 
-Application::Application(ApplicationConfig config) : m_config(std::move(config)) {
+Application::Application(ApplicationConfig config)
+    : m_config(std::move(config)), m_frameAllocator(m_config.frameAllocatorBytes) {
     m_time.fixedStep = m_config.fixedStep;
 }
 
@@ -88,6 +106,14 @@ bool Application::Init() {
         }
     }
 
+    m_jobs = std::make_unique<Sage::JobSystem>(m_config.jobWorkerThreads);
+    SAGE_LOG_INFO("JobSystem: %u worker threads", m_jobs->WorkerCount());
+
+    m_assets = std::make_unique<Sage::AssetManager>(ResolveAssetDirectory(m_config.assetDirectory));
+    m_assets->RegisterLoader<Sage::TextAsset>(".txt");
+    m_assets->Poll();   // creates missing .meta files and registers every asset
+    SAGE_LOG_INFO("Assets: %zu assets in %s", m_assets->AssetCount(), m_assets->Root().string().c_str());
+
     m_initialized = true;   // set before OnInit so layers pushed from it attach immediately
 
     if (!OnInit()) {
@@ -115,6 +141,8 @@ void Application::Shutdown() {
     OnShutdown();
 
     m_frameCmd = nullptr;
+    m_assets.reset();
+    m_jobs.reset();     // joins the worker threads
     m_imgui.reset();    // owns GPU resources: before the device
     m_device.reset();   // after every GPU resource is gone, before the window
 
@@ -232,6 +260,8 @@ int Application::Run() {
 
     while (m_running) {
         const uint64_t frameStartNs = SDL_GetTicksNS();
+        SAGE_PLOT("FrameAllocator bytes", m_frameAllocator.Used());   // what the previous frame used
+        m_frameAllocator.Reset();
         double frameTime = static_cast<double>(frameStartNs - lastNs) * 1e-9;
         lastNs    = frameStartNs;
         frameTime = std::min(frameTime, m_config.maxFrameTime);
@@ -242,6 +272,7 @@ int Application::Run() {
         // 1. Input + events
         PumpEvents();
         if (!m_running) break;
+        m_assets->Update(static_cast<float>(frameTime));   // hot reload: listeners run here, before the layers update
 
         // Minimized: keep pumping events but don't simulate or render.
         if (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED) {

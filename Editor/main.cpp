@@ -2,6 +2,7 @@
 #include "Config.h"
 #include "RHIDemoLayer.h"
 #include "StatsOverlay.h"
+#include "SceneDemoLayer.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -137,5 +138,6 @@ int main(int argc, char* argv[]) {
     app.PushOverlay<InputConsoleLayer>();
     app.PushLayer<RHIDemoLayer>();
     app.PushOverlay<StatsOverlayLayer>();
+    app.PushLayer<SceneDemoLayer>();
     return app.Run();
 }

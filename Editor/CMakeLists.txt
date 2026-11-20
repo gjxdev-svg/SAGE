@@ -19,6 +19,7 @@ configure_file(
 )
 
 option(SAGE_ENABLE_TRACY "Compile Tracy profiler zones in (needs Library/Include/tracy)" ON)
+option(SAGE_BUILD_TESTS  "Build the unit tests (run with ctest)" ON)
 set(SAGE_SDL3_TAG "release-3.4.20" CACHE STRING "SDL3 tag fetched when no local SDL3.xcframework is present")
 
 # ============================================================================
@@ -139,6 +140,37 @@ target_link_libraries(imgui PUBLIC SageSDL3)
 target_compile_options(imgui PRIVATE -w)
 
 # ============================================================================
+#  flecs (ECS), GLM (math), nlohmann/json
+# ============================================================================
+set(SAGE_FLECS_DIR "${SAGE_INCLUDE_DIR}/flecs")
+if(NOT EXISTS "${SAGE_FLECS_DIR}/flecs.c" OR NOT EXISTS "${SAGE_FLECS_DIR}/flecs.h")
+    message(FATAL_ERROR "flecs.c / flecs.h not found in ${SAGE_FLECS_DIR} (copy them from the 'distr' folder of a flecs 4.x release)")
+endif()
+find_package(Threads REQUIRED)
+add_library(flecs STATIC "${SAGE_FLECS_DIR}/flecs.c")
+target_include_directories(flecs PUBLIC "${SAGE_FLECS_DIR}")
+# (flecs.h from the distr folder already defines flecs_STATIC itself)
+target_compile_options(flecs PRIVATE -w)
+target_link_libraries(flecs PUBLIC Threads::Threads)
+if(WIN32)
+    target_link_libraries(flecs PUBLIC ws2_32 dbghelp)
+elseif(NOT APPLE)
+    target_link_libraries(flecs PUBLIC m)
+endif()
+
+if(NOT EXISTS "${SAGE_INCLUDE_DIR}/glm/glm/glm.hpp")
+    message(FATAL_ERROR "GLM not found: expected ${SAGE_INCLUDE_DIR}/glm/glm/glm.hpp")
+endif()
+add_library(sage_glm INTERFACE)
+target_include_directories(sage_glm INTERFACE "${SAGE_INCLUDE_DIR}/glm")
+
+if(NOT EXISTS "${SAGE_INCLUDE_DIR}/json/nlohmann/json.hpp")
+    message(FATAL_ERROR "nlohmann/json not found: expected ${SAGE_INCLUDE_DIR}/json/nlohmann/json.hpp")
+endif()
+add_library(sage_json INTERFACE)
+target_include_directories(sage_json INTERFACE "${SAGE_INCLUDE_DIR}/json")
+
+# ============================================================================
 #  Tracy client (optional: skipped when the source is not in Library/Include/tracy)
 # ============================================================================
 set(SAGE_HAS_TRACY OFF)
@@ -159,6 +191,26 @@ if(SAGE_ENABLE_TRACY AND EXISTS "${SAGE_TRACY_DIR}/TracyClient.cpp")
 else()
     message(STATUS "Tracy: disabled (SAGE_ENABLE_TRACY=${SAGE_ENABLE_TRACY}, TracyClient.cpp ${SAGE_TRACY_DIR}/TracyClient.cpp)")
 endif()
+
+# ============================================================================
+#  SageCore: everything that has no window / GPU dependency (jobs, memory, scene, assets).
+#  The editor and the unit tests both link it.
+# ============================================================================
+file(GLOB_RECURSE SAGE_CORE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Core/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Core/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Scene/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Scene/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.h"
+)
+add_library(SageCore STATIC ${SAGE_CORE_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/Profiler.h")
+target_include_directories(SageCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")   # so "Core/..." "Scene/..." "Profiler.h" resolve
+target_link_libraries(SageCore PUBLIC flecs sage_glm sage_json Threads::Threads)
+if(SAGE_HAS_TRACY)
+    target_link_libraries(SageCore PUBLIC TracyClient)
+endif()
+target_compile_options(SageCore PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 
 # ============================================================================
 #  Engine executable
@@ -182,6 +234,7 @@ add_executable(MyEngine
     Profiler.h
     StatsOverlay.h
     RHIDemoLayer.h
+    SceneDemoLayer.h
     ${SAGE_RHI_SOURCES}
     ${SAGE_UI_SOURCES}
 )
@@ -195,6 +248,7 @@ target_include_directories(MyEngine PRIVATE
 
 target_compile_definitions(MyEngine PRIVATE
     SAGE_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/Shaders"
+    SAGE_ASSET_DIR="${SAGE_ROOT}/Assets"
     $<$<CONFIG:Debug>:SAGE_DEBUG>
 )
 if(SAGE_VULKAN_SDK)
@@ -203,10 +257,7 @@ endif()
 
 target_compile_options(MyEngine PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 
-target_link_libraries(MyEngine PRIVATE SageSDL3 volk imgui)
-if(SAGE_HAS_TRACY)
-    target_link_libraries(MyEngine PRIVATE TracyClient)
-endif()
+target_link_libraries(MyEngine PRIVATE SageCore SageSDL3 volk imgui)
 
 if(APPLE)
     # metal-cpp + its required frameworks
@@ -279,3 +330,15 @@ endif()
 
 add_custom_target(SageShaders DEPENDS ${SAGE_SHADER_OUTPUTS})
 add_dependencies(MyEngine SageShaders)
+
+# ============================================================================
+#  Unit tests (no GPU or window needed, so CI runs them on every platform): ctest --test-dir build
+# ============================================================================
+if(SAGE_BUILD_TESTS)
+    enable_testing()
+    file(GLOB SAGE_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tests/*.cpp")
+    add_executable(SageTests ${SAGE_TEST_SOURCES})
+    target_link_libraries(SageTests PRIVATE SageCore)
+    target_compile_options(SageTests PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    add_test(NAME SageTests COMMAND SageTests)
+endif()

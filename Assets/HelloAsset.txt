@@ -1,0 +1,2 @@
+Hello from the asset system.
+Edit this file while the engine runs: the Runtime panel lists it with its GUID.
