@@ -1,0 +1,122 @@
+name: Build
+
+on:
+  push:            # every branch, including Editor
+  pull_request:
+  workflow_dispatch:
+
+env:
+  SLANG_VERSION: "2026.22"
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS,   os: macos-latest,   slang_asset: macos-aarch64.tar.gz }
+          - { name: Linux,   os: ubuntu-latest,  slang_asset: linux-x86_64.tar.gz }
+          - { name: Windows, os: windows-2022, slang_asset: windows-x86_64.zip }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---- platform packages -------------------------------------------------
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang pkg-config \
+            libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+            libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev libwayland-dev libdecor-0-dev
+
+      - name: Metal toolchain (macOS)
+        if: runner.os == 'macOS'
+        run: xcodebuild -downloadComponent MetalToolchain || true
+
+      - name: Developer prompt (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      # ---- .NET 11 SDK + runtime ---------------------------------------------
+      # CMake downloads it into Library/Tools/dotnet on configure (see Editor/cmake/SageDotnet.cmake).
+      # Cached per OS so later runs skip the download. Change the "v1" to force a fresh download.
+      - name: Cache bundled .NET
+        uses: actions/cache@v4
+        with:
+          path: Library/Tools/dotnet
+          key: dotnet-v1-${{ runner.os }}-${{ hashFiles('Editor/cmake/SageDotnet.cmake', 'global.json') }}
+
+      # ---- Slang -------------------------------------------------------------
+      - name: Download Slang (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p Library/Tools/slang
+          curl -L --fail -o slang.tar.gz \
+            "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-${{ matrix.slang_asset }}"
+          tar -xzf slang.tar.gz -C Library/Tools/slang
+          chmod +x Library/Tools/slang/bin/slangc
+          Library/Tools/slang/bin/slangc -version
+
+      - name: Download Slang (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p Library/Tools/slang
+          curl -L --fail -o slang.zip \
+            "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-${{ matrix.slang_asset }}"
+          7z x slang.zip -oLibrary/Tools/slang -y
+          Library/Tools/slang/bin/slangc.exe -version
+
+      # ---- configure + build -------------------------------------------------
+      # SAGE_BUNDLE_DOTNET_SDK=OFF: the downloadable build gets the .NET runtime only (smaller);
+      # the SDK in Library/Tools/dotnet is still used to compile the C# scripts.
+      - name: Configure (macOS)
+        if: runner.os == 'macOS'
+        run: cmake -S Editor -B build -DCMAKE_BUILD_TYPE=Debug -DSAGE_BUNDLE_DOTNET_SDK=OFF
+
+      - name: Configure (Linux, Clang)
+        if: runner.os == 'Linux'
+        run: >
+          cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          -DSAGE_BUNDLE_DOTNET_SDK=OFF
+
+      - name: Configure (Windows, clang-cl)
+        if: runner.os == 'Windows'
+        run: >
+          cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+          -DSAGE_BUNDLE_DOTNET_SDK=OFF
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Check shaders were produced
+        shell: bash
+        run: ls -l build/Shaders
+
+      # Downloadable build for testing on real machines (Actions tab -> run -> Artifacts)
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp -R build/Shaders dist/Shaders
+          if [ -d Assets ]; then cp -R Assets dist/Assets; fi   # fonts, levels, sample assets
+          if [ -d build/dotnet ];  then cp -R build/dotnet  dist/dotnet;  fi   # bundled .NET runtime
+          if [ -d build/Scripts ]; then cp -R build/Scripts dist/Scripts; fi   # compiled C# scripts
+          if [ -f build/MyEngine.exe ]; then cp build/MyEngine.exe dist/; else cp build/MyEngine dist/; fi
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SAGE-${{ matrix.name }}
+          path: dist
+          retention-days: 14
