@@ -1,20 +1,51 @@
+// {
+//     "configurations": [
+//         {
+//             "name": "Mac",
+//             "includePath": [
+//                 "${workspaceFolder}/**",
+//                 "${workspaceFolder}/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Headers"
+//             ],
+//             "defines": [],
+//             "macFrameworkPath": [
+//                 "${workspaceFolder}/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64"
+//             ],
+//             "compilerPath": "/usr/bin/clang++",
+//             "cStandard": "c17",
+//             "cppStandard": "c++17",
+//             "intelliSenseMode": "macos-clang-arm64"
+//         }
+//     ],
+//     "version": 4
+// }
 {
-    "configurations": [
-        {
-            "name": "Mac",
-            "includePath": [
-                "${workspaceFolder}/**",
-                "${workspaceFolder}/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Headers"
-            ],
-            "defines": [],
-            "macFrameworkPath": [
-                "${workspaceFolder}/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64"
-            ],
-            "compilerPath": "/usr/bin/clang++",
-            "cStandard": "c17",
-            "cppStandard": "c++17",
-            "intelliSenseMode": "macos-clang-arm64"
-        }
-    ],
-    "version": 4
+  "version": 4,
+  "configurations": [
+    {
+      "name": "SAGE (CMake compile_commands)",
+      "compileCommands": "${workspaceFolder}/build/compile_commands.json",
+      "includePath": [
+        "${workspaceFolder}/Editor",
+        "${workspaceFolder}/build",
+        "${workspaceFolder}/Library/Include",
+        "${workspaceFolder}/Library/Include/dotnet",
+        "${workspaceFolder}/Library/Include/flecs",
+        "${workspaceFolder}/Library/Include/glm",
+        "${workspaceFolder}/Library/Include/imgui",
+        "${workspaceFolder}/Library/Include/json",
+        "${workspaceFolder}/Library/Include/stb",
+        "${workspaceFolder}/Library/Include/tracy/public",
+        "${workspaceFolder}/Library/Include/vma",
+        "${workspaceFolder}/Library/Include/volk",
+        "${workspaceFolder}/Library/Include/vulkan",
+        "${workspaceFolder}/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Headers"
+      ],
+      "macFrameworkPath": [
+        "${workspaceFolder}/Library/Frameworks/SDL3.xcframework/macos-arm64_x86_64"
+      ],
+      "cppStandard": "c++20",
+      "cStandard": "c17",
+      "intelliSenseMode": "macos-clang-arm64"
+    }
+  ]
 }

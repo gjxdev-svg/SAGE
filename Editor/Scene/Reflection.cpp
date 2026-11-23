@@ -1,5 +1,6 @@
 #include "Scene/Reflection.h"
 #include "Core/Log.h"
+#include "Scene/Components2D.h"
 
 #include <mutex>
 
@@ -88,6 +89,7 @@ void RegisterBuiltinComponents() {
             SAGE_FIELD(Transform, rotation),
             SAGE_FIELD(Transform, scale),
         });
+        RegisterComponents2D();
     });
 }
 

@@ -54,6 +54,11 @@ public:
         m_factories[NormalizeExtension(extension)] = [] { return std::make_shared<T>(); };
     }
 
+    // Loader with a custom factory (e.g. one that captures the GPU device).
+    void RegisterLoader(const std::string& extension, std::function<std::shared_ptr<Asset>()> factory) {
+        m_factories[NormalizeExtension(extension)] = std::move(factory);
+    }
+
     void Poll();                                    // rescan now
     void Update(float deltaSeconds);                // rescan every poll interval
     void SetPollInterval(float seconds) { m_pollInterval = seconds; }

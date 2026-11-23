@@ -1,0 +1,216 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Sage.Interop;
+
+// Field order must match NativeApi / ManagedApi in Editor/Scripting/ScriptEngine.cpp exactly.
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeApi
+{
+    public delegate* unmanaged<int, byte*, void> Log;
+    public delegate* unmanaged<ulong, int> IsAlive;
+    public delegate* unmanaged<byte*, ulong> FindEntityByName;
+    public delegate* unmanaged<ulong, void> DestroyEntity;
+    public delegate* unmanaged<ulong, float*, int> GetPosition;
+    public delegate* unmanaged<ulong, float, float, float, int> SetPosition;
+    public delegate* unmanaged<ulong, float*, int> GetRotationZ;
+    public delegate* unmanaged<ulong, float, int> SetRotationZ;
+    public delegate* unmanaged<byte*, uint> FindAction;
+    public delegate* unmanaged<uint, float> GetActionValue;
+    public delegate* unmanaged<uint, int> IsActionDown;
+    public delegate* unmanaged<uint, int> IsActionPressed;
+    public delegate* unmanaged<ulong, float*, int> GetVelocity;
+    public delegate* unmanaged<ulong, float, float, int> SetVelocity;
+    public delegate* unmanaged<ulong, int> IsGrounded;
+    // ---- 2D game API ----
+    public delegate* unmanaged<byte*, float, float, float, float, int, int, ulong> CreateSprite;
+    public delegate* unmanaged<ulong, float, float, int> SetSpriteSize;
+    public delegate* unmanaged<ulong, int, int> SetSpriteFlipX;
+    public delegate* unmanaged<ulong, int, float, int, float, int> AddRigidBody;
+    public delegate* unmanaged<ulong, float, float, float, float, float, float, float, int> AddBoxCollider;
+    public delegate* unmanaged<ulong, float, float, int> Teleport;
+    public delegate* unmanaged<ulong*, int, int> GetContacts;
+    public delegate* unmanaged<int> GetBodyCount;
+    public delegate* unmanaged<int> GetLevelSpawnCount;
+    public delegate* unmanaged<int, int*, float*, int> GetLevelSpawn;
+    public delegate* unmanaged<float*, void> GetLevelSize;
+    public delegate* unmanaged<float, void> SetCameraOrthoHeight;
+    public delegate* unmanaged<float*, void> GetCameraHalfExtents;
+    public delegate* unmanaged<float*, void> GetCameraPosition;
+    public delegate* unmanaged<float, float, float, float, int, void> CameraFollow;
+    public delegate* unmanaged<float*, void> GetScreen;
+    public delegate* unmanaged<byte*, float, float, float, float, float, float, float, int, void> DrawString;
+    public delegate* unmanaged<byte*, float, float*, void> MeasureText;
+    public delegate* unmanaged<int, int, int, float, void> SetStats;
+    public delegate* unmanaged<int> ConsumeCrateRain;
+    public delegate* unmanaged<void> RequestRestart;
+    public delegate* unmanaged<void> ToggleDebugDraw;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ManagedApi
+{
+    public delegate* unmanaged<byte*, int> LoadGameAssembly;
+    public delegate* unmanaged<void> UnloadGameAssembly;
+    public delegate* unmanaged<ulong, byte*, int> CreateScript;
+    public delegate* unmanaged<ulong, void> DestroyScript;
+    public delegate* unmanaged<float, void> Update;
+    public delegate* unmanaged<float, void> FixedUpdate;
+    public delegate* unmanaged<void> Render;
+}
+
+internal enum LogLevel { Info = 0, Warn = 1, Error = 2 }
+
+// Safe wrappers around the native function table. Everything pointer-related lives here,
+// so the public script API stays free of `unsafe`.
+internal static unsafe class Native
+{
+    public static NativeApi Api;
+
+    static byte[] Utf8Z(string s) => [.. Encoding.UTF8.GetBytes(s), 0];
+
+    public static void Log(LogLevel level, string message)
+    {
+        fixed (byte* p = Utf8Z(message)) Api.Log((int)level, p);
+    }
+
+    public static bool IsAlive(ulong id) => id != 0 && Api.IsAlive(id) != 0;
+    public static void Destroy(ulong id) => Api.DestroyEntity(id);
+
+    public static ulong FindEntity(string name)
+    {
+        fixed (byte* p = Utf8Z(name)) return Api.FindEntityByName(p);
+    }
+
+    public static bool TryGetPosition(ulong id, out Vector3 value)
+    {
+        float* p = stackalloc float[3];
+        bool ok = Api.GetPosition(id, p) != 0;
+        value = ok ? new Vector3(p[0], p[1], p[2]) : default;
+        return ok;
+    }
+
+    public static void SetPosition(ulong id, Vector3 v) => Api.SetPosition(id, v.X, v.Y, v.Z);
+
+    public static float GetRotation(ulong id)
+    {
+        float r = 0;
+        Api.GetRotationZ(id, &r);
+        return r;
+    }
+
+    public static void SetRotation(ulong id, float radians) => Api.SetRotationZ(id, radians);
+
+    public static bool TryGetVelocity(ulong id, out Vector2 value)
+    {
+        float* p = stackalloc float[2];
+        bool ok = Api.GetVelocity(id, p) != 0;
+        value = ok ? new Vector2(p[0], p[1]) : default;
+        return ok;
+    }
+
+    public static void SetVelocity(ulong id, Vector2 v) => Api.SetVelocity(id, v.X, v.Y);
+    public static bool IsGrounded(ulong id) => Api.IsGrounded(id) != 0;
+
+    public static uint FindAction(string name)
+    {
+        fixed (byte* p = Utf8Z(name)) return Api.FindAction(p);
+    }
+
+    public static float ActionValue(uint action) => Api.GetActionValue(action);
+    public static bool ActionDown(uint action) => Api.IsActionDown(action) != 0;
+    public static bool ActionPressed(uint action) => Api.IsActionPressed(action) != 0;
+
+    // ---- entities / physics ----
+    public static ulong CreateSprite(string name, Vector2 position, Vector2 size, int cell, int layer)
+    {
+        fixed (byte* p = Utf8Z(name))
+            return Api.CreateSprite(p, position.X, position.Y, size.X, size.Y, cell, layer);
+    }
+
+    public static void SetSpriteSize(ulong id, Vector2 size) => Api.SetSpriteSize(id, size.X, size.Y);
+    public static void SetSpriteFlipX(ulong id, bool flip) => Api.SetSpriteFlipX(id, flip ? 1 : 0);
+
+    public static void AddRigidBody(ulong id, int type, float gravityScale, bool fixedRotation, float damping) =>
+        Api.AddRigidBody(id, type, gravityScale, fixedRotation ? 1 : 0, damping);
+
+    public static void AddBoxCollider(ulong id, Vector2 size, Vector2 offset, float density, float friction, float restitution) =>
+        Api.AddBoxCollider(id, size.X, size.Y, offset.X, offset.Y, density, friction, restitution);
+
+    public static void Teleport(ulong id, Vector2 position) => Api.Teleport(id, position.X, position.Y);
+
+    public static int GetContacts(Span<ulong> pairs)
+    {
+        fixed (ulong* p = pairs) return Api.GetContacts(p, pairs.Length / 2);
+    }
+
+    public static int BodyCount() => Api.GetBodyCount();
+
+    // ---- level ----
+    public static int LevelSpawnCount() => Api.GetLevelSpawnCount();
+
+    public static bool TryGetLevelSpawn(int index, out char symbol, out Vector2 position)
+    {
+        int sym = 0;
+        float* p = stackalloc float[2];
+        bool ok = Api.GetLevelSpawn(index, &sym, p) != 0;
+        symbol = ok ? (char)sym : '\0';
+        position = ok ? new Vector2(p[0], p[1]) : default;
+        return ok;
+    }
+
+    public static Vector2 LevelSize()
+    {
+        float* p = stackalloc float[2];
+        Api.GetLevelSize(p);
+        return new Vector2(p[0], p[1]);
+    }
+
+    // ---- camera ----
+    public static void SetCameraOrthoHeight(float height) => Api.SetCameraOrthoHeight(height);
+
+    public static Vector2 CameraHalfExtents()
+    {
+        float* p = stackalloc float[2];
+        Api.GetCameraHalfExtents(p);
+        return new Vector2(p[0], p[1]);
+    }
+
+    public static Vector2 CameraPosition()
+    {
+        float* p = stackalloc float[2];
+        Api.GetCameraPosition(p);
+        return new Vector2(p[0], p[1]);
+    }
+
+    public static void CameraFollow(Vector2 target, float dt, float speed, bool snap) =>
+        Api.CameraFollow(target.X, target.Y, dt, speed, snap ? 1 : 0);
+
+    // ---- screen / text / host ----
+    public static void GetScreen(out Vector2 size, out float density)
+    {
+        float* p = stackalloc float[3];
+        Api.GetScreen(p);
+        size = new Vector2(p[0], p[1]);
+        density = p[2];
+    }
+
+    public static void DrawText(string text, Vector2 position, float size, Vector4 color, int layer)
+    {
+        fixed (byte* p = Utf8Z(text))
+            Api.DrawString(p, position.X, position.Y, size, color.X, color.Y, color.Z, color.W, layer);
+    }
+
+    public static Vector2 MeasureText(string text, float size)
+    {
+        float* r = stackalloc float[2];
+        fixed (byte* p = Utf8Z(text)) Api.MeasureText(p, size, r);
+        return new Vector2(r[0], r[1]);
+    }
+
+    public static void SetStats(int coins, int total, int deaths, float time) => Api.SetStats(coins, total, deaths, time);
+    public static bool ConsumeCrateRain() => Api.ConsumeCrateRain() != 0;
+    public static void RequestRestart() => Api.RequestRestart();
+    public static void ToggleDebugDraw() => Api.ToggleDebugDraw();
+}

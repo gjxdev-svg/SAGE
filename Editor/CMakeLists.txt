@@ -171,6 +171,37 @@ add_library(sage_json INTERFACE)
 target_include_directories(sage_json INTERFACE "${SAGE_INCLUDE_DIR}/json")
 
 # ============================================================================
+#  Box2D v3 (2D physics), built from a pinned tag
+# ============================================================================
+include(FetchContent)
+set(BOX2D_SAMPLES OFF CACHE BOOL "" FORCE)
+set(BOX2D_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(BOX2D_BENCHMARKS OFF CACHE BOOL "" FORCE)
+set(BOX2D_DOCS OFF CACHE BOOL "" FORCE)
+set(BOX2D_PROFILE OFF CACHE BOOL "" FORCE)
+set(BOX2D_VALIDATE OFF CACHE BOOL "" FORCE)
+set(BOX2D_COMPILE_WARNING_AS_ERROR OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(box2d
+    GIT_REPOSITORY https://github.com/erincatto/box2d.git
+    GIT_TAG        v3.1.1
+    GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(box2d)
+
+# ============================================================================
+#  stb_image + stb_truetype (single-header, implemented once in Renderer2D/StbImpl.cpp)
+# ============================================================================
+set(SAGE_STB_DIR "${SAGE_INCLUDE_DIR}/stb")
+foreach(_f stb_image.h stb_truetype.h)
+    if(NOT EXISTS "${SAGE_STB_DIR}/${_f}")
+        message(FATAL_ERROR "${_f} not found in ${SAGE_STB_DIR} (download it from github.com/nothings/stb)")
+    endif()
+endforeach()
+add_library(sage_stb STATIC "${CMAKE_CURRENT_SOURCE_DIR}/Renderer2D/StbImpl.cpp")
+target_include_directories(sage_stb PUBLIC "${SAGE_STB_DIR}")
+target_compile_options(sage_stb PRIVATE -w)
+
+# ============================================================================
 #  Tracy client (optional: skipped when the source is not in Library/Include/tracy)
 # ============================================================================
 set(SAGE_HAS_TRACY OFF)
@@ -193,6 +224,12 @@ else()
 endif()
 
 # ============================================================================
+#  .NET: downloads the .NET 11 SDK + runtime into Library/Tools/dotnet, defines sage_link_dotnet()
+#  and SAGE_SCRIPTING_SOURCES (Editor/Scripting/*). See cmake/SageDotnet.cmake.
+# ============================================================================
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/SageDotnet.cmake")
+
+# ============================================================================
 #  SageCore: everything that has no window / GPU dependency (jobs, memory, scene, assets).
 #  The editor and the unit tests both link it.
 # ============================================================================
@@ -203,10 +240,12 @@ file(GLOB_RECURSE SAGE_CORE_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Scene/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Physics2D/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Physics2D/*.h"
 )
 add_library(SageCore STATIC ${SAGE_CORE_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/Profiler.h")
 target_include_directories(SageCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")   # so "Core/..." "Scene/..." "Profiler.h" resolve
-target_link_libraries(SageCore PUBLIC flecs sage_glm sage_json Threads::Threads)
+target_link_libraries(SageCore PUBLIC flecs sage_glm sage_json box2d Threads::Threads)
 if(SAGE_HAS_TRACY)
     target_link_libraries(SageCore PUBLIC TracyClient)
 endif()
@@ -219,6 +258,11 @@ file(GLOB_RECURSE SAGE_RHI_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/RHI/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/RHI/*.h"
 )
+file(GLOB_RECURSE SAGE_RENDERER2D_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Renderer2D/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Renderer2D/*.h"
+)
+list(FILTER SAGE_RENDERER2D_SOURCES EXCLUDE REGEX "StbImpl\\.cpp$")   # compiled in the sage_stb library
 file(GLOB_RECURSE SAGE_UI_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/*.h"
@@ -235,8 +279,13 @@ add_executable(MyEngine
     StatsOverlay.h
     RHIDemoLayer.h
     SceneDemoLayer.h
+    Game/PlatformerGame.h
+    Game/PlaceholderArt.h
+    Game/DefaultLevel.h
     ${SAGE_RHI_SOURCES}
     ${SAGE_UI_SOURCES}
+    ${SAGE_RENDERER2D_SOURCES}
+    ${SAGE_SCRIPTING_SOURCES}
 )
 
 target_include_directories(MyEngine PRIVATE
@@ -257,7 +306,10 @@ endif()
 
 target_compile_options(MyEngine PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 
-target_link_libraries(MyEngine PRIVATE SageCore SageSDL3 volk imgui)
+target_link_libraries(MyEngine PRIVATE SageCore SageSDL3 volk imgui sage_stb)
+
+# C# scripting: nethost + SAGE_SCRIPT_DIR / SAGE_DOTNET_ROOT defines + SageScripts build target + .NET copy
+sage_link_dotnet(MyEngine)
 
 if(APPLE)
     # metal-cpp + its required frameworks

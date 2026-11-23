@@ -41,6 +41,15 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
+      # ---- .NET 11 SDK + runtime ---------------------------------------------
+      # CMake downloads it into Library/Tools/dotnet on configure (see Editor/cmake/SageDotnet.cmake).
+      # Cached per OS so later runs skip the download. Change the "v1" to force a fresh download.
+      - name: Cache bundled .NET
+        uses: actions/cache@v4
+        with:
+          path: Library/Tools/dotnet
+          key: dotnet-v1-${{ runner.os }}-${{ hashFiles('Editor/cmake/SageDotnet.cmake', 'global.json') }}
+
       # ---- Slang -------------------------------------------------------------
       - name: Download Slang (macOS / Linux)
         if: runner.os != 'Windows'
@@ -64,21 +73,25 @@ jobs:
           Library/Tools/slang/bin/slangc.exe -version
 
       # ---- configure + build -------------------------------------------------
+      # SAGE_BUNDLE_DOTNET_SDK=OFF: the downloadable build gets the .NET runtime only (smaller);
+      # the SDK in Library/Tools/dotnet is still used to compile the C# scripts.
       - name: Configure (macOS)
         if: runner.os == 'macOS'
-        run: cmake -S Editor -B build -DCMAKE_BUILD_TYPE=Debug
+        run: cmake -S Editor -B build -DCMAKE_BUILD_TYPE=Debug -DSAGE_BUNDLE_DOTNET_SDK=OFF
 
       - name: Configure (Linux, Clang)
         if: runner.os == 'Linux'
         run: >
           cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          -DSAGE_BUNDLE_DOTNET_SDK=OFF
 
       - name: Configure (Windows, clang-cl)
         if: runner.os == 'Windows'
         run: >
           cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+          -DSAGE_BUNDLE_DOTNET_SDK=OFF
 
       - name: Build
         run: cmake --build build --parallel
@@ -95,7 +108,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          cp -r build/Shaders dist/Shaders
+          cp -R build/Shaders dist/Shaders
+          if [ -d Assets ]; then cp -R Assets dist/Assets; fi   # fonts, levels, sample assets
+          if [ -d build/dotnet ];  then cp -R build/dotnet  dist/dotnet;  fi   # bundled .NET runtime
+          if [ -d build/Scripts ]; then cp -R build/Scripts dist/Scripts; fi   # compiled C# scripts
           if [ -f build/MyEngine.exe ]; then cp build/MyEngine.exe dist/; else cp build/MyEngine dist/; fi
 
       - name: Upload build

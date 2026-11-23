@@ -1,5 +1,13 @@
 /build
 build.log
 imgui.ini
+.DS_Store
 /Library/Frameworks/
 /Library/Tools/
+
+# C# build output (dotnet build writes these next to each project)
+/Scripts/**/bin/
+/Scripts/**/obj/
+
+# Personal VS Code settings (contains absolute paths to your machine)
+/.vscode/settings.json

@@ -3,6 +3,7 @@
 #include "RHIDemoLayer.h"
 #include "StatsOverlay.h"
 #include "SceneDemoLayer.h"
+#include "Game/PlatformerGame.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -134,10 +135,16 @@ int main(int argc, char* argv[]) {
     config.title += std::string(" [") + RHI::BackendName(config.graphicsAPI) + "]";
 
     Application app(config);
-    app.PushLayer<GameLayer>();
-    app.PushOverlay<InputConsoleLayer>();
-    app.PushLayer<RHIDemoLayer>();
+    bool demos = false;
+    for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--demos") demos = true;
+        if (demos) {
+            app.PushLayer<GameLayer>();
+            app.PushLayer<RHIDemoLayer>();
+            app.PushLayer<SceneDemoLayer>();
+            app.PushOverlay<InputConsoleLayer>();
+        } else {
+        app.PushLayer<PlatformerGame>();
+    }
     app.PushOverlay<StatsOverlayLayer>();
-    app.PushLayer<SceneDemoLayer>();
     return app.Run();
 }

@@ -1,0 +1,140 @@
+# .NET hosting (nethost) + C# script projects, for Windows / macOS / Linux.
+# Needs SAGE_ROOT and SAGE_INCLUDE_DIR (set in Editor/CMakeLists.txt before this is included).
+#
+# The .NET 11 SDK (which includes the runtime) is downloaded ONCE into <repo>/Library/Tools/dotnet
+# (add that folder to .gitignore) and is copied next to the executable as <exeDir>/dotnet, so end users
+# never have to install anything from Microsoft. The engine only ever uses that private copy.
+
+set(SAGE_DOTNET_DIR "${SAGE_INCLUDE_DIR}/dotnet")
+
+# ---- which .NET to bundle -------------------------------------------------------------------------------------------
+set(SAGE_DOTNET_CHANNEL "11.0" CACHE STRING ".NET channel to bundle")
+# .NET 11 is released (GA), so this is empty = latest released SDK of the channel.
+# Only set to "preview" or "daily" if you deliberately want pre-release builds of a future channel.
+set(SAGE_DOTNET_QUALITY "" CACHE STRING "dotnet-install quality: '' (released), 'preview' or 'daily'")
+# Optional exact SDK version for reproducible builds, e.g. 11.0.100 (overrides the channel).
+set(SAGE_DOTNET_VERSION "" CACHE STRING "Exact .NET SDK version to install (empty = latest of the channel)")
+option(SAGE_BUNDLE_DOTNET_SDK "Copy the whole SDK next to the executable (editor). OFF = runtime only (exported games)" ON)
+
+set(SAGE_DOTNET_ROOT "${SAGE_ROOT}/Library/Tools/dotnet")
+set(SAGE_DOTNET "${SAGE_DOTNET_ROOT}/dotnet${CMAKE_EXECUTABLE_SUFFIX}")
+
+# Runtime identifier of the machine we are building for.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|ARM64|aarch64)$")
+    set(_arch arm64)
+else()
+    set(_arch x64)
+endif()
+if(WIN32)
+    set(SAGE_DOTNET_RID "win-${_arch}")
+    set(_nethost_file "libnethost.lib")
+elseif(APPLE)
+    set(SAGE_DOTNET_RID "osx-${_arch}")
+    set(_nethost_file "libnethost.a")
+else()
+    set(SAGE_DOTNET_RID "linux-${_arch}")
+    set(_nethost_file "libnethost.a")
+endif()
+
+set(SAGE_NETHOST "${SAGE_DOTNET_DIR}/lib/${SAGE_DOTNET_RID}/${_nethost_file}")
+
+if(NOT EXISTS "${SAGE_NETHOST}")
+    message(FATAL_ERROR "Missing ${SAGE_NETHOST}\nRun: cmake -P \"${SAGE_DOTNET_DIR}/get-nethost.cmake\"")
+endif()
+if(NOT EXISTS "${SAGE_DOTNET_DIR}/nethost.h")
+    message(FATAL_ERROR "Missing nethost.h / hostfxr.h / coreclr_delegates.h in ${SAGE_DOTNET_DIR}")
+endif()
+
+# ---- download the SDK into Library/Tools/dotnet (only when missing) ----------------------------------------------------
+if(NOT EXISTS "${SAGE_DOTNET}")
+    message(STATUS "Installing .NET SDK ${SAGE_DOTNET_CHANNEL} into ${SAGE_DOTNET_ROOT} (one time, needs internet)")
+
+    if(WIN32)
+        file(DOWNLOAD "https://dot.net/v1/dotnet-install.ps1" "${CMAKE_BINARY_DIR}/dotnet-install.ps1" STATUS _dl)
+        if(SAGE_DOTNET_VERSION)
+            set(_args -Version ${SAGE_DOTNET_VERSION} -InstallDir "${SAGE_DOTNET_ROOT}" -NoPath)
+        else()
+            set(_args -Channel ${SAGE_DOTNET_CHANNEL} -InstallDir "${SAGE_DOTNET_ROOT}" -NoPath)
+            if(SAGE_DOTNET_QUALITY)
+                list(APPEND _args -Quality ${SAGE_DOTNET_QUALITY})
+            endif()
+        endif()
+        execute_process(
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_BINARY_DIR}/dotnet-install.ps1" ${_args}
+            RESULT_VARIABLE _rc)
+    else()
+        file(DOWNLOAD "https://dot.net/v1/dotnet-install.sh" "${CMAKE_BINARY_DIR}/dotnet-install.sh" STATUS _dl)
+        if(SAGE_DOTNET_VERSION)
+            set(_args --version ${SAGE_DOTNET_VERSION} --install-dir "${SAGE_DOTNET_ROOT}" --no-path)
+        else()
+            set(_args --channel ${SAGE_DOTNET_CHANNEL} --install-dir "${SAGE_DOTNET_ROOT}" --no-path)
+            if(SAGE_DOTNET_QUALITY)
+                list(APPEND _args --quality ${SAGE_DOTNET_QUALITY})
+            endif()
+        endif()
+        execute_process(
+            COMMAND bash "${CMAKE_BINARY_DIR}/dotnet-install.sh" ${_args}
+            RESULT_VARIABLE _rc)
+    endif()
+
+    if(NOT _rc EQUAL 0 OR NOT EXISTS "${SAGE_DOTNET}")
+        message(FATAL_ERROR ".NET SDK install failed (exit code ${_rc}). Check your internet connection, "
+                            "or adjust SAGE_DOTNET_CHANNEL / SAGE_DOTNET_VERSION.")
+    endif()
+endif()
+message(STATUS ".NET hosting: ${SAGE_DOTNET_RID}, ${SAGE_NETHOST}")
+message(STATUS ".NET SDK + runtime root: ${SAGE_DOTNET_ROOT}")
+
+file(GLOB_RECURSE SAGE_SCRIPTING_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Scripting/*.h")
+
+# copy_directory_if_different needs CMake 3.26; older versions copy everything on every build.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+    set(_sage_copy_dir copy_directory_if_different)
+else()
+    set(_sage_copy_dir copy_directory)
+endif()
+
+# Call after add_executable(<target> ...).
+function(sage_link_dotnet target)
+    target_include_directories(${target} PRIVATE "${SAGE_DOTNET_DIR}")
+    target_link_libraries(${target} PRIVATE "${SAGE_NETHOST}" ${CMAKE_DL_LIBS})
+    if(WIN32)
+        target_compile_definitions(${target} PRIVATE NETHOST_USE_AS_STATIC)
+    endif()
+
+    target_compile_definitions(${target} PRIVATE
+        SAGE_SCRIPT_DIR="${CMAKE_CURRENT_BINARY_DIR}/Scripts"
+        SAGE_DOTNET_ROOT="${SAGE_DOTNET_ROOT}")   # dev fallback; the shipped layout is <exeDir>/dotnet
+
+    # Builds SageScriptCore + GameScripts into <build>/Scripts with the BUNDLED SDK (never the system one).
+    # Re-run it to hot reload the scripts while the game runs.
+    add_custom_target(SageScripts
+        COMMAND ${CMAKE_COMMAND} -E env
+                DOTNET_ROOT=${SAGE_DOTNET_ROOT}
+                DOTNET_CLI_TELEMETRY_OPTOUT=1
+                DOTNET_NOLOGO=1
+                DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+                "${SAGE_DOTNET}" build "${SAGE_ROOT}/Scripts/GameScripts/GameScripts.csproj"
+                -c $<CONFIG> -o "${CMAKE_CURRENT_BINARY_DIR}/Scripts" --nologo -v:q
+        COMMENT "dotnet build GameScripts (bundled .NET ${SAGE_DOTNET_CHANNEL})"
+        VERBATIM)
+    add_dependencies(${target} SageScripts)
+
+    # Ship .NET next to the executable: <exeDir>/dotnet
+    if(SAGE_BUNDLE_DOTNET_SDK)
+        # Editor: the whole install (dotnet executable, host/, shared/, sdk/, packs/ ...) so scripts can be compiled.
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E ${_sage_copy_dir} "${SAGE_DOTNET_ROOT}" "$<TARGET_FILE_DIR:${target}>/dotnet"
+            COMMENT "Copying .NET SDK + runtime next to the executable"
+            VERBATIM)
+    else()
+        # Exported game: runtime only.
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E ${_sage_copy_dir} "${SAGE_DOTNET_ROOT}/host"   "$<TARGET_FILE_DIR:${target}>/dotnet/host"
+            COMMAND ${CMAKE_COMMAND} -E ${_sage_copy_dir} "${SAGE_DOTNET_ROOT}/shared" "$<TARGET_FILE_DIR:${target}>/dotnet/shared"
+            COMMENT "Copying .NET runtime next to the executable"
+            VERBATIM)
+    endif()
+endfunction()

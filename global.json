@@ -1,0 +1,9 @@
+{
+  "sdk": {
+    "version": "11.0.100",
+    "rollForward": "latestFeature",
+    "allowPrerelease": false,
+    "paths": [ "Library/Tools/dotnet", "$host$" ],
+    "errorMessage": "The bundled .NET 11 SDK was not found in Library/Tools/dotnet. Run the CMake configure step once (it downloads the SDK), then reload VS Code."
+  }
+}
