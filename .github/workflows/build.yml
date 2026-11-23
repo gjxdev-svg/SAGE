@@ -18,7 +18,7 @@ jobs:
         include:
           - { name: macOS,   os: macos-latest,   slang_asset: macos-aarch64.tar.gz }
           - { name: Linux,   os: ubuntu-latest,  slang_asset: linux-x86_64.tar.gz }
-          - { name: Windows, os: windows-latest, slang_asset: windows-x86_64.zip }
+          - { name: Windows, os: windows-2022, slang_asset: windows-x86_64.zip }
 
     steps:
       - uses: actions/checkout@v4
