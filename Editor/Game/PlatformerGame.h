@@ -17,6 +17,7 @@
 #include "Scene/Scene.h"
 #include "Scene/Tilemap.h"
 #include "Scripting/ScriptEngine.h"
+#include "UI/EditorShell.h"
 #include "UI/Profiler2DPanel.h"
 
 #include "imgui.h"
@@ -33,6 +34,8 @@
 //    C++ (this file): tilemap level -> Box2D static colliders, Renderer2D batching, SpriteSystem, Physics2D step,
 //                     input action bindings, hot reload of the level file, ImGui panels, collider debug drawing.
 //    C#  (Platformer.cs): spawning from level symbols, movement, jump feel, coins, goal, death, camera, HUD, crate rain.
+//  Phase 5 (started): the EditorShell (dockspace, menus, panel registry, undo/redo stack, suggestions inbox) is drawn in OnUI,
+//  and the game is rendered only inside the free area of the dockspace (EditorShell::GameViewport).
 //  Keys: A/D or arrows move, Space/W/Up jump, R restart, F1 colliders, F2 crate rain, F3 stats.
 //  Rebuild the C# project while the game runs (cmake --build ... --target SageScripts) and it hot reloads.
 // ----------------------------------------------------------------------------
@@ -64,6 +67,14 @@ public:
         if (!m_fontLoaded) SAGE_LOG_WARN("HUD text disabled: copy Roboto-Medium.ttf to %s", fontPath.string().c_str());
 
         RegisterInput(app.GetInput());
+
+        // Editor shell. The suggestions inbox is stored next to the Assets folder (<repo>/Suggestions/suggestions.json)
+        // so it survives restarts and is tracked in Git.
+        m_editor = std::make_unique<Sage::EditorShell>((assets.Root() / "..").lexically_normal() / "Suggestions" / "suggestions.json");
+        m_editor->DeclarePlannedPanel("Hierarchy",     "Tree of every entity in the scene: select, rename, reparent, delete.");
+        m_editor->DeclarePlannedPanel("Inspector",     "Edit the components of the selected entity.");
+        m_editor->DeclarePlannedPanel("Scene View",    "The scene rendered inside the editor, with camera controls and gizmos.");
+        m_editor->DeclarePlannedPanel("Asset Browser", "Browse, search and preview the files in Assets/.");
 
         // The level is a plain text file next to the other assets. Edit it while the game runs.
         const std::filesystem::path levelPath = assets.Root() / "Levels" / "level1.txt";
@@ -109,6 +120,7 @@ public:
 
     void OnDetach() override {
         GetApp().GetAssets().RemoveListener(m_listener);
+        m_editor.reset();
         m_scripts.reset();    // first: runs OnDestroy on the scripts while the scene and physics still exist
         m_sprites.reset();
         m_physics.reset();
@@ -122,8 +134,10 @@ public:
     void OnUpdate(float dt) override {
         SAGE_ZONE_N("Game update");
         RHI::Device& device = GetApp().GetDevice();
-        m_ctx.screenWidth  = static_cast<float>(device.GetBackbufferWidth());
-        m_ctx.screenHeight = static_cast<float>(device.GetBackbufferHeight());
+        const GameArea area = ComputeGameArea(static_cast<float>(device.GetBackbufferWidth()),
+                                              static_cast<float>(device.GetBackbufferHeight()));
+        m_ctx.screenWidth  = area.w;   // the scripts size the camera and the HUD from the game area, not the whole window
+        m_ctx.screenHeight = area.h;
         m_ctx.pixelDensity = SDL_GetWindowPixelDensity(GetApp().GetWindow());
 
         if (m_reloadLevel) {
@@ -153,10 +167,25 @@ public:
         SAGE_ZONE_N("Game render");
 
         RHI::Device& device = GetApp().GetDevice();
-        const float w = static_cast<float>(device.GetBackbufferWidth());
-        const float h = static_cast<float>(device.GetBackbufferHeight());
-        m_ctx.screenWidth = w;
-        m_ctx.screenHeight = h;
+        const GameArea area = ComputeGameArea(static_cast<float>(device.GetBackbufferWidth()),
+                                              static_cast<float>(device.GetBackbufferHeight()));
+        m_ctx.screenWidth = area.w;
+        m_ctx.screenHeight = area.h;
+
+        // Restricts everything drawn afterwards to the game area (top-left origin, pixels). Set after Renderer2D::Begin so
+        // nothing in Begin can reset it.
+        auto applyArea = [&] {
+            RHI::Viewport vp;
+            vp.x = area.x; vp.y = area.y; vp.width = area.w; vp.height = area.h;
+            cmd->SetViewport(vp);
+
+            RHI::Rect scissor{};
+            scissor.x      = static_cast<decltype(scissor.x)>(area.x);
+            scissor.y      = static_cast<decltype(scissor.y)>(area.y);
+            scissor.width  = static_cast<decltype(scissor.width)>(area.w);
+            scissor.height = static_cast<decltype(scissor.height)>(area.h);
+            cmd->SetScissor(scissor);
+        };
 
         m_renderer->BeginFrame();
 
@@ -168,16 +197,18 @@ public:
         cmd->BeginRenderPass(pass);
 
         // world
-        m_renderer->Begin(*cmd, m_camera, w, h);
+        m_renderer->Begin(*cmd, m_camera, area.w, area.h);
+        applyArea();
         m_renderer->DrawTilemap(m_level.tilemap, *m_atlas, PlaceholderArt::kColumns, PlaceholderArt::kRows,
                                 Sage::Vec2(0, 0), 1.0f, 0);
         m_sprites->Submit(*m_renderer, *m_textures);
         if (m_ctx.debugDraw) DrawColliders();
         m_renderer->End();
 
-        // HUD in pixels: drawn by the C# scripts (OnRender)
+        // HUD in pixels, laid out inside the game area: drawn by the C# scripts (OnRender)
         if (m_fontLoaded && m_scripts) {
-            m_renderer->Begin(*cmd, Sage::Camera2D::Screen(w, h), w, h);
+            m_renderer->Begin(*cmd, Sage::Camera2D::Screen(area.w, area.h), area.w, area.h);
+            applyArea();
             m_scripts->Render();
             m_renderer->End();
         }
@@ -187,6 +218,8 @@ public:
 
     void OnUI() override {
         if (!ImGui::GetCurrentContext() || !m_renderer || !m_physics) return;
+
+        if (m_editor) m_editor->Draw();   // dockspace, menu bar, registered panels, suggestions inbox
 
         ImGui::SetNextWindowPos(ImVec2(20, 140), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowSize(ImVec2(320, 190), ImGuiCond_FirstUseEver);
@@ -213,6 +246,24 @@ private:
     static constexpr float kGravity = -25.0f;
 
     static Sage::Guid AtlasGuid() { return Sage::Guid{ 0x5341474500000001ull, 0x41544c4153000001ull }; }
+
+    // The part of the window the game is drawn into, in framebuffer pixels (top-left origin).
+    struct GameArea { float x, y, w, h; };
+
+    // The free area in the middle of the editor dockspace. Without an editor (or before its first layout) it is the whole window.
+    GameArea ComputeGameArea(float backW, float backH) const {
+        GameArea a{ 0.0f, 0.0f, std::max(1.0f, backW), std::max(1.0f, backH) };
+        if (!m_editor) return a;
+
+        const Sage::ViewportRect& v = m_editor->GameViewport();
+        if (!v.valid) return a;
+
+        a.x = std::clamp(std::floor(v.x), 0.0f, backW - 1.0f);
+        a.y = std::clamp(std::floor(v.y), 0.0f, backH - 1.0f);
+        a.w = std::clamp(std::floor(v.w), 1.0f, backW - a.x);
+        a.h = std::clamp(std::floor(v.h), 1.0f, backH - a.y);
+        return a;
+    }
 
     // Actions are bound here; the C# scripts look them up by name (Input.GetAxis("Game.Move") ...).
     void RegisterInput(InputManager& input) {
@@ -256,6 +307,7 @@ private:
         if (m_scripts) m_scripts->SetPhysics(nullptr);
         m_physics.reset();        // destroys its Box2D world and bodies
         m_scene->Clear();         // the old controller dies; the script engine stops its script on the next Update
+        if (m_editor) m_editor->Commands().Clear();   // undo steps would point at entities that no longer exist
         m_physics = std::make_unique<Sage::Physics2D>(*m_scene, Sage::Vec2(0.0f, kGravity));
         if (m_scripts) m_scripts->SetPhysics(m_physics.get());
 
@@ -303,6 +355,7 @@ private:
     std::unique_ptr<Sage::Physics2D>    m_physics;
     std::unique_ptr<SpriteSystem>       m_sprites;
     std::unique_ptr<Sage::ScriptEngine> m_scripts;
+    std::unique_ptr<Sage::EditorShell>  m_editor;
     Profiler2DPanel                     m_profiler;
 
     std::shared_ptr<Sage::TextAsset> m_levelAsset;

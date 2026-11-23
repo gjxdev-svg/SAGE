@@ -1,0 +1,198 @@
+// Put this file in Editor/UI/EditorShell.cpp
+#include "UI/EditorShell.h"
+
+#include "Core/Log.h"
+
+#include "imgui.h"
+#include "imgui_internal.h"   // DockBuilderGetCentralNode: the free area in the middle of the dockspace
+
+namespace Sage {
+
+EditorShell::EditorShell(std::filesystem::path suggestionsFile) : m_inbox(std::move(suggestionsFile)) {
+    Panel inbox;
+    inbox.name = "Suggestions Inbox";
+    inbox.draw = [this] { m_inbox.DrawContents(); };
+    m_panels.push_back(std::move(inbox));
+}
+
+EditorShell::Panel* EditorShell::Find(const std::string& name) {
+    for (Panel& p : m_panels)
+        if (p.name == name) return &p;
+    return nullptr;
+}
+
+// ---- registry --------------------------------------------------------------------------------------------------
+void EditorShell::RegisterPanel(const std::string& name, std::function<void()> draw, bool openByDefault) {
+    if (Panel* p = Find(name)) {   // replaces a planned placeholder
+        p->draw = std::move(draw);
+        p->planned = false;
+        p->description.clear();
+        return;
+    }
+    Panel p;
+    p.name = name;
+    p.draw = std::move(draw);
+    p.open = openByDefault;
+    m_panels.push_back(std::move(p));
+}
+
+void EditorShell::DeclarePlannedPanel(const std::string& name, const std::string& description) {
+    if (Find(name)) return;
+    Panel p;
+    p.name = name;
+    p.description = description;
+    p.planned = true;
+    m_panels.push_back(std::move(p));
+}
+
+void EditorShell::OpenPanel(const std::string& name, const std::string& source) {
+    Panel* p = Find(name);
+    if (!p) {   // asked for something that is not even on the roadmap
+        Panel np;
+        np.name = name;
+        np.planned = true;
+        m_panels.push_back(std::move(np));
+        p = &m_panels.back();
+    }
+    p->open = true;
+    if (p->planned) {
+        const bool added = m_inbox.AddIfMissing("Missing tool: " + name,
+                                                p->description.empty() ? "Requested but not built yet." : p->description,
+                                                source);
+        if (added) SAGE_LOG_INFO("Editor: '%s' does not exist yet; logged in the suggestions inbox", name.c_str());
+    }
+}
+
+// ---- frame -----------------------------------------------------------------------------------------------------
+void EditorShell::Draw() {
+    if (!ImGui::GetCurrentContext()) return;
+
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+
+    DrawMenuBar();   // first, so the dockspace below starts under it
+    const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+
+    // The central node is the part of the window that no panel covers. The game belongs there.
+    m_gameViewport = ViewportRect{};
+    if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) {
+        if (central->Size.x > 1.0f && central->Size.y > 1.0f) {
+            const ImVec2 scale = io.DisplayFramebufferScale;   // points -> framebuffer pixels (2 on Retina)
+            m_gameViewport.x = central->Pos.x  * scale.x;
+            m_gameViewport.y = central->Pos.y  * scale.y;
+            m_gameViewport.w = central->Size.x * scale.x;
+            m_gameViewport.h = central->Size.y * scale.y;
+            m_gameViewport.valid = true;
+        }
+    }
+
+    HandleShortcuts();
+    DrawIdeaPopup();
+    DrawPanels();
+}
+
+void EditorShell::HandleShortcuts() {
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || !io.KeyCtrl) return;   // on macOS ImGui reports Cmd as Ctrl
+
+    if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+        if (io.KeyShift) m_commands.Redo();
+        else             m_commands.Undo();
+    } else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) {
+        m_commands.Redo();
+    }
+}
+
+void EditorShell::DrawMenuBar() {
+    std::string openName;   // opened after the loop: OpenPanel may add panels
+
+    if (ImGui::BeginMainMenuBar()) {
+        if (ImGui::BeginMenu("Edit")) {
+            const std::string undo = m_commands.CanUndo() ? std::string("Undo ") + m_commands.UndoName() : std::string("Undo");
+            const std::string redo = m_commands.CanRedo() ? std::string("Redo ") + m_commands.RedoName() : std::string("Redo");
+            if (ImGui::MenuItem(undo.c_str(), "Ctrl+Z", false, m_commands.CanUndo())) m_commands.Undo();
+            if (ImGui::MenuItem(redo.c_str(), "Ctrl+Shift+Z", false, m_commands.CanRedo())) m_commands.Redo();
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Window")) {
+            for (Panel& p : m_panels) {
+                const std::string label = p.planned ? p.name + "  (not built yet)" : p.name;
+                if (ImGui::MenuItem(label.c_str(), nullptr, p.open)) {
+                    if (p.open && !p.planned) p.open = false;
+                    else openName = p.name;
+                }
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Tools")) {
+            if (ImGui::MenuItem("Log an idea...")) m_openIdeaPopup = true;
+            ImGui::EndMenu();
+        }
+
+        const int fresh = m_inbox.Count(SuggestionStatus::New);
+        const std::string inboxLabel = "Inbox (" + std::to_string(fresh) + " new)";
+        if (ImGui::MenuItem(inboxLabel.c_str())) openName = "Suggestions Inbox";
+
+        ImGui::EndMainMenuBar();
+    }
+
+    if (!openName.empty()) OpenPanel(openName, "Window menu");
+}
+
+void EditorShell::DrawIdeaPopup() {
+    if (m_openIdeaPopup) {
+        ImGui::OpenPopup("Log an idea");
+        m_openIdeaPopup = false;
+    }
+    if (ImGui::BeginPopupModal("Log an idea", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::InputText("Title", m_ideaTitle, sizeof(m_ideaTitle));
+        ImGui::InputTextMultiline("Description", m_ideaText, sizeof(m_ideaText), ImVec2(360.0f, 90.0f));
+
+        const bool canSave = m_ideaTitle[0] != '\0';
+        if (!canSave) ImGui::BeginDisabled();
+        if (ImGui::Button("Save")) {
+            m_inbox.Add(m_ideaTitle, m_ideaText, "Log an idea");
+            m_ideaTitle[0] = '\0';
+            m_ideaText[0] = '\0';
+            ImGui::CloseCurrentPopup();
+        }
+        if (!canSave) ImGui::EndDisabled();
+
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+void EditorShell::DrawPanels() {
+    bool openInbox = false;
+
+    for (size_t i = 0; i < m_panels.size(); ++i) {
+        if (!m_panels[i].open) continue;
+
+        const std::string name = m_panels[i].name;
+        const bool planned = m_panels[i].planned;
+        bool open = true;
+
+        if (ImGui::Begin(name.c_str(), &open)) {
+            if (planned) {
+                ImGui::TextWrapped("The \"%s\" tool does not exist yet.", name.c_str());
+                if (!m_panels[i].description.empty()) ImGui::TextDisabled("%s", m_panels[i].description.c_str());
+                ImGui::Separator();
+                ImGui::TextWrapped("This request was saved in the Suggestions Inbox.");
+                if (ImGui::Button("Open inbox")) openInbox = true;
+            } else if (m_panels[i].draw) {
+                m_panels[i].draw();
+            }
+        }
+        ImGui::End();
+
+        if (i < m_panels.size() && m_panels[i].name == name) m_panels[i].open = open;
+    }
+
+    if (openInbox) OpenPanel("Suggestions Inbox", "Placeholder tab");
+}
+
+} // namespace Sage
