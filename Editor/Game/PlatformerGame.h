@@ -17,6 +17,8 @@
 #include "Scene/Scene.h"
 #include "Scene/Tilemap.h"
 #include "Scripting/ScriptEngine.h"
+#include "UI/EditorContext.h"
+#include "UI/EditorPanels.h"
 #include "UI/EditorShell.h"
 #include "UI/Profiler2DPanel.h"
 
@@ -59,7 +61,7 @@ public:
         m_atlas = std::make_shared<TextureAsset>(&device);
         const std::vector<uint8_t> atlasPixels = PlaceholderArt::BuildAtlas();
         m_atlas->CreateFromPixels(device, PlaceholderArt::kAtlasWidth, PlaceholderArt::kAtlasHeight,
-                                  atlasPixels.data(), /*pixelated=*/true, "Placeholder atlas");
+            atlasPixels.data(), /*pixelated=*/true, "Placeholder atlas");
         m_textures->Register(AtlasGuid(), m_atlas);
 
         const std::filesystem::path fontPath = assets.Root() / "Fonts" / "Roboto-Medium.ttf";
@@ -71,10 +73,7 @@ public:
         // Editor shell. The suggestions inbox is stored next to the Assets folder (<repo>/Suggestions/suggestions.json)
         // so it survives restarts and is tracked in Git.
         m_editor = std::make_unique<Sage::EditorShell>((assets.Root() / "..").lexically_normal() / "Suggestions" / "suggestions.json");
-        m_editor->DeclarePlannedPanel("Hierarchy",     "Tree of every entity in the scene: select, rename, reparent, delete.");
-        m_editor->DeclarePlannedPanel("Inspector",     "Edit the components of the selected entity.");
-        m_editor->DeclarePlannedPanel("Scene View",    "The scene rendered inside the editor, with camera controls and gizmos.");
-        m_editor->DeclarePlannedPanel("Asset Browser", "Browse, search and preview the files in Assets/.");
+        m_editor->DeclarePlannedPanel("Scene View", "The scene rendered inside the editor, with camera controls and gizmos.");
 
         // The level is a plain text file next to the other assets. Edit it while the game runs.
         const std::filesystem::path levelPath = assets.Root() / "Levels" / "level1.txt";
@@ -88,30 +87,41 @@ public:
         m_levelAsset = assets.Load<Sage::TextAsset>(m_levelGuid);
         m_listener = assets.AddListener([this](const Sage::AssetEvent& e) {
             if (e.type == Sage::AssetEventType::Changed && e.guid == m_levelGuid) m_reloadLevel = true;
-        });
+            });
 
         m_scene = std::make_unique<Sage::Scene>();
         m_sprites = std::make_unique<SpriteSystem>(*m_scene);
 
+        // Editor panels. The game runs live in this scene, so the panels use Play mode for now: changes apply directly
+        // and are not undoable. Undo snapshots rebuild the whole scene from the registered components, which would drop
+        // the C# Script component and the Box2D bodies. Switch to EditorMode::Edit once there is a real Play/Stop.
+        m_editorCtx.scene = m_scene.get();
+        m_editorCtx.commands = &m_editor->Commands();
+        m_editorCtx.assets = &assets;
+        m_editorCtx.mode = Sage::EditorMode::Play;
+        m_editor->RegisterPanel("Hierarchy", [this] { Sage::DrawHierarchyPanel(m_editorCtx); }, true);
+        m_editor->RegisterPanel("Inspector", [this] { Sage::DrawInspectorPanel(m_editorCtx); }, true);
+        m_editor->RegisterPanel("Asset Browser", [this] { Sage::DrawAssetBrowserPanel(m_editorCtx); }, true);
+
         // State shared with the C# scripts.
-        m_ctx.camera   = &m_camera;
-        m_ctx.level    = &m_level;
+        m_ctx.camera = &m_camera;
+        m_ctx.level = &m_level;
         m_ctx.renderer = m_renderer.get();
-        m_ctx.font     = &m_font;
-        m_ctx.atlas    = AtlasGuid();
+        m_ctx.font = &m_font;
+        m_ctx.atlas = AtlasGuid();
 
         // C# scripting. The game DLL is built by the SageScripts CMake target into SAGE_SCRIPT_DIR.
         const std::filesystem::path scriptDir = SAGE_SCRIPT_DIR;
         Sage::ScriptEngineConfig cfg;
         cfg.runtimeConfig = scriptDir / "SageScriptCore.runtimeconfig.json";
-        cfg.coreAssembly  = scriptDir / "SageScriptCore.dll";
-        cfg.gameAssembly  = scriptDir / "GameScripts.dll";
+        cfg.coreAssembly = scriptDir / "SageScriptCore.dll";
+        cfg.gameAssembly = scriptDir / "GameScripts.dll";
 
         m_scripts = std::make_unique<Sage::ScriptEngine>(*m_scene, app.GetInput());
         m_scripts->SetGameContext(&m_ctx);
         m_scripts->SetReloadHandler([this] {   // C# was rebuilt: restart the level so the new scripts spawn into a clean world
             if (!(m_levelAsset && LoadLevel(m_levelAsset->text))) LoadLevel(kDefaultLevelText);
-        });
+            });
         if (!m_scripts->Start(cfg)) SAGE_LOG_ERROR("The game rules are C# scripts, and scripting did not start: nothing will move");
 
         if (!LoadLevel(m_levelAsset ? m_levelAsset->text : std::string(kDefaultLevelText)))
@@ -135,8 +145,8 @@ public:
         SAGE_ZONE_N("Game update");
         RHI::Device& device = GetApp().GetDevice();
         const GameArea area = ComputeGameArea(static_cast<float>(device.GetBackbufferWidth()),
-                                              static_cast<float>(device.GetBackbufferHeight()));
-        m_ctx.screenWidth  = area.w;   // the scripts size the camera and the HUD from the game area, not the whole window
+            static_cast<float>(device.GetBackbufferHeight()));
+        m_ctx.screenWidth = area.w;   // the scripts size the camera and the HUD from the game area, not the whole window
         m_ctx.screenHeight = area.h;
         m_ctx.pixelDensity = SDL_GetWindowPixelDensity(GetApp().GetWindow());
 
@@ -168,7 +178,7 @@ public:
 
         RHI::Device& device = GetApp().GetDevice();
         const GameArea area = ComputeGameArea(static_cast<float>(device.GetBackbufferWidth()),
-                                              static_cast<float>(device.GetBackbufferHeight()));
+            static_cast<float>(device.GetBackbufferHeight()));
         m_ctx.screenWidth = area.w;
         m_ctx.screenHeight = area.h;
 
@@ -180,12 +190,12 @@ public:
             cmd->SetViewport(vp);
 
             RHI::Rect scissor{};
-            scissor.x      = static_cast<decltype(scissor.x)>(area.x);
-            scissor.y      = static_cast<decltype(scissor.y)>(area.y);
-            scissor.width  = static_cast<decltype(scissor.width)>(area.w);
+            scissor.x = static_cast<decltype(scissor.x)>(area.x);
+            scissor.y = static_cast<decltype(scissor.y)>(area.y);
+            scissor.width = static_cast<decltype(scissor.width)>(area.w);
             scissor.height = static_cast<decltype(scissor.height)>(area.h);
             cmd->SetScissor(scissor);
-        };
+            };
 
         m_renderer->BeginFrame();
 
@@ -200,7 +210,7 @@ public:
         m_renderer->Begin(*cmd, m_camera, area.w, area.h);
         applyArea();
         m_renderer->DrawTilemap(m_level.tilemap, *m_atlas, PlaceholderArt::kColumns, PlaceholderArt::kRows,
-                                Sage::Vec2(0, 0), 1.0f, 0);
+            Sage::Vec2(0, 0), 1.0f, 0);
         m_sprites->Submit(*m_renderer, *m_textures);
         if (m_ctx.debugDraw) DrawColliders();
         m_renderer->End();
@@ -234,7 +244,7 @@ public:
             ImGui::SameLine();
             if (ImGui::Button("Restart (R)")) m_ctx.restartRequested = true;
             ImGui::TextWrapped("Edit Assets/Levels/level1.txt while the game runs: it reloads when you save. "
-                               "Rebuild Scripts/GameScripts and the C# rules reload too.");
+                "Rebuild Scripts/GameScripts and the C# rules reload too.");
         }
         ImGui::End();
 
@@ -267,11 +277,11 @@ private:
 
     // Actions are bound here; the C# scripts look them up by name (Input.GetAxis("Game.Move") ...).
     void RegisterInput(InputManager& input) {
-        const InputManager::ActionId move    = input.RegisterAction("Game.Move");
-        const InputManager::ActionId jump    = input.RegisterAction("Game.Jump");
+        const InputManager::ActionId move = input.RegisterAction("Game.Move");
+        const InputManager::ActionId jump = input.RegisterAction("Game.Jump");
         const InputManager::ActionId restart = input.RegisterAction("Game.Restart");
-        const InputManager::ActionId debug   = input.RegisterAction("Game.Debug");
-        const InputManager::ActionId crates  = input.RegisterAction("Game.Crates");
+        const InputManager::ActionId debug = input.RegisterAction("Game.Debug");
+        const InputManager::ActionId crates = input.RegisterAction("Game.Crates");
 
         input.BindAction(move, InputBinding::Key(SDL_SCANCODE_A, -1.0f));
         input.BindAction(move, InputBinding::Key(SDL_SCANCODE_D, +1.0f));
@@ -326,7 +336,7 @@ private:
 
         m_scene->UpdateTransforms();
         m_status = "Level loaded: " + std::to_string(m_level.tilemap.width) + "x" + std::to_string(m_level.tilemap.height) +
-                   " tiles, " + std::to_string(m_tileBoxes.size()) + " collision boxes";
+            " tiles, " + std::to_string(m_tileBoxes.size()) + " collision boxes";
         return true;
     }
 
@@ -340,9 +350,9 @@ private:
             const float angle = std::atan2(wt.matrix[0][1], wt.matrix[0][0]);
             const float c = std::cos(angle), s = std::sin(angle);
             const Sage::Vec2 centre(wt.matrix[3][0] + c * col.offset.x - s * col.offset.y,
-                                    wt.matrix[3][1] + s * col.offset.x + c * col.offset.y);
+                wt.matrix[3][1] + s * col.offset.x + c * col.offset.y);
             m_renderer->DrawRect(centre, col.size, angle, 0.04f, rb.type == 0 ? green : yellow, 20);
-        });
+            });
     }
 
     std::unique_ptr<Renderer2D>     m_renderer;
@@ -356,6 +366,7 @@ private:
     std::unique_ptr<SpriteSystem>       m_sprites;
     std::unique_ptr<Sage::ScriptEngine> m_scripts;
     std::unique_ptr<Sage::EditorShell>  m_editor;
+    Sage::EditorContext                 m_editorCtx;     // what the editor panels edit (separate from m_ctx, the script context)
     Profiler2DPanel                     m_profiler;
 
     std::shared_ptr<Sage::TextAsset> m_levelAsset;

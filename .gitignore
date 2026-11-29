@@ -11,3 +11,8 @@ imgui.ini
 
 # Personal VS Code settings (contains absolute paths to your machine)
 /.vscode/settings.json
+.vs/
+*.ipch
+*.db
+build/
+Library/Tools/
