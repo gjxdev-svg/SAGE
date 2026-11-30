@@ -11,4 +11,13 @@
     <ProjectReference Include="..\SageScriptCore\SageScriptCore.csproj" />
   </ItemGroup>
 
+  <!-- These let scripts call PrintMessage(), Move() ... and use Vector2 without writing any "using" lines. -->
+  <ItemGroup>
+    <Using Include="Sage" />
+    <Using Include="Sage.Api" Static="true" />
+    <Using Include="System.Numerics" />
+  </ItemGroup>
+
+  <Import Project="..\Sage.Controls.targets" />
+
 </Project>

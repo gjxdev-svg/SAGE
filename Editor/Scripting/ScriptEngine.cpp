@@ -2,11 +2,13 @@
 
 #include "Core/Log.h"
 #include "Game/PlaceholderArt.h"
+#include "Input/ControlsFile.h"
 #include "InputManager.h"
 #include "Physics2D/Physics2D.h"
 #include "Profiler.h"
 #include "Scripting/DotnetHost.h"   // finds the .NET runtime that ships with the engine (<exe>/dotnet)
 
+#include <set>
 #include <nethost.h>
 #include <coreclr_delegates.h>
 #include <hostfxr.h>
@@ -15,480 +17,583 @@
 #include <cmath>
 
 #if defined(_WIN32)
-  #define NOMINMAX
-  #include <windows.h>
-  #undef DrawText   // windows.h renames DrawText to DrawTextW/A, which would break Renderer2D::DrawText
-  #define HOST_STR(s) L##s
-  static void* LoadLib(const char_t* p) { return reinterpret_cast<void*>(::LoadLibraryW(p)); }
-  static void* Symbol(void* lib, const char* n) { return reinterpret_cast<void*>(::GetProcAddress(static_cast<HMODULE>(lib), n)); }
+#define NOMINMAX
+#include <windows.h>
+#undef DrawText   // windows.h renames DrawText to DrawTextW/A, which would break Renderer2D::DrawText
+#define HOST_STR(s) L##s
+static void* LoadLib(const char_t* p) { return reinterpret_cast<void*>(::LoadLibraryW(p)); }
+static void* Symbol(void* lib, const char* n) { return reinterpret_cast<void*>(::GetProcAddress(static_cast<HMODULE>(lib), n)); }
 #else
-  #include <dlfcn.h>
-  #define HOST_STR(s) s
-  static void* LoadLib(const char_t* p) { return ::dlopen(p, RTLD_LAZY | RTLD_LOCAL); }
-  static void* Symbol(void* lib, const char* n) { return ::dlsym(lib, n); }
+#include <dlfcn.h>
+#define HOST_STR(s) s
+static void* LoadLib(const char_t* p) { return ::dlopen(p, RTLD_LAZY | RTLD_LOCAL); }
+static void* Symbol(void* lib, const char* n) { return ::dlsym(lib, n); }
 #endif
 
 namespace Sage {
 
-namespace fs = std::filesystem;
+    namespace fs = std::filesystem;
 
-// ----------------------------------------------------------------------------
-//  The two tables shared with C#. Keep the order identical to Scripts/SageScriptCore/Native.cs.
-// ----------------------------------------------------------------------------
-struct ScriptEngine::NativeApi {
-    void     (*Log)(int level, const char* message);
-    int      (*IsAlive)(uint64_t entity);
-    uint64_t (*FindEntityByName)(const char* name);
-    void     (*DestroyEntity)(uint64_t entity);
-    int      (*GetPosition)(uint64_t entity, float* xyz);
-    int      (*SetPosition)(uint64_t entity, float x, float y, float z);
-    int      (*GetRotationZ)(uint64_t entity, float* radians);
-    int      (*SetRotationZ)(uint64_t entity, float radians);
-    uint32_t (*FindAction)(const char* name);
-    float    (*GetActionValue)(uint32_t action);
-    int      (*IsActionDown)(uint32_t action);
-    int      (*IsActionPressed)(uint32_t action);
-    int      (*GetVelocity)(uint64_t entity, float* xy);
-    int      (*SetVelocity)(uint64_t entity, float x, float y);
-    int      (*IsGrounded)(uint64_t entity);
-    // ---- 2D game API ----
-    uint64_t (*CreateSprite)(const char* name, float x, float y, float w, float h, int cell, int layer);
-    int      (*SetSpriteSize)(uint64_t entity, float w, float h);
-    int      (*SetSpriteFlipX)(uint64_t entity, int flip);
-    int      (*AddRigidBody)(uint64_t entity, int type, float gravityScale, int fixedRotation, float damping);
-    int      (*AddBoxCollider)(uint64_t entity, float sx, float sy, float ox, float oy, float density, float friction, float restitution);
-    int      (*Teleport)(uint64_t entity, float x, float y);
-    int      (*GetContacts)(uint64_t* pairs, int maxPairs);
-    int      (*GetBodyCount)();
-    int      (*GetLevelSpawnCount)();
-    int      (*GetLevelSpawn)(int index, int* symbol, float* xy);
-    void     (*GetLevelSize)(float* wh);
-    void     (*SetCameraOrthoHeight)(float height);
-    void     (*GetCameraHalfExtents)(float* xy);
-    void     (*GetCameraPosition)(float* xy);
-    void     (*CameraFollow)(float x, float y, float dt, float speed, int snap);
-    void     (*GetScreen)(float* whd);
-    void     (*DrawString)(const char* text, float x, float y, float size, float r, float g, float b, float a, int layer);
-    void     (*MeasureText)(const char* text, float size, float* xy);
-    void     (*SetStats)(int coins, int total, int deaths, float time);
-    int      (*ConsumeCrateRain)();
-    void     (*RequestRestart)();
-    void     (*ToggleDebugDraw)();
-};
+    // ----------------------------------------------------------------------------
+    //  The two tables shared with C#. Keep the order identical to Scripts/SageScriptCore/Native.cs.
+    // ----------------------------------------------------------------------------
+    struct ScriptEngine::NativeApi {
+        void     (*Log)(int level, const char* message);
+        int      (*IsAlive)(uint64_t entity);
+        uint64_t(*FindEntityByName)(const char* name);
+        void     (*DestroyEntity)(uint64_t entity);
+        int      (*GetPosition)(uint64_t entity, float* xyz);
+        int      (*SetPosition)(uint64_t entity, float x, float y, float z);
+        int      (*GetRotationZ)(uint64_t entity, float* radians);
+        int      (*SetRotationZ)(uint64_t entity, float radians);
+        uint32_t(*FindAction)(const char* name);
+        float    (*GetActionValue)(uint32_t action);
+        int      (*IsActionDown)(uint32_t action);
+        int      (*IsActionPressed)(uint32_t action);
+        int      (*GetVelocity)(uint64_t entity, float* xy);
+        int      (*SetVelocity)(uint64_t entity, float x, float y);
+        int      (*IsGrounded)(uint64_t entity);
+        // ---- 2D game API ----
+        uint64_t(*CreateSprite)(const char* name, float x, float y, float w, float h, int cell, int layer);
+        int      (*SetSpriteSize)(uint64_t entity, float w, float h);
+        int      (*SetSpriteFlipX)(uint64_t entity, int flip);
+        int      (*AddRigidBody)(uint64_t entity, int type, float gravityScale, int fixedRotation, float damping);
+        int      (*AddBoxCollider)(uint64_t entity, float sx, float sy, float ox, float oy, float density, float friction, float restitution);
+        int      (*Teleport)(uint64_t entity, float x, float y);
+        int      (*GetContacts)(uint64_t* pairs, int maxPairs);
+        int      (*GetBodyCount)();
+        int      (*GetLevelSpawnCount)();
+        int      (*GetLevelSpawn)(int index, int* symbol, float* xy);
+        void     (*GetLevelSize)(float* wh);
+        void     (*SetCameraOrthoHeight)(float height);
+        void     (*GetCameraHalfExtents)(float* xy);
+        void     (*GetCameraPosition)(float* xy);
+        void     (*CameraFollow)(float x, float y, float dt, float speed, int snap);
+        void     (*GetScreen)(float* whd);
+        void     (*DrawString)(const char* text, float x, float y, float size, float r, float g, float b, float a, int layer);
+        void     (*MeasureText)(const char* text, float size, float* xy);
+        void     (*SetStats)(int coins, int total, int deaths, float time);
+        int      (*ConsumeCrateRain)();
+        void     (*RequestRestart)();
+        void     (*ToggleDebugDraw)();
+        // ---- added with the flat script API ----
+        int      (*IsActionReleased)(uint32_t action);
+        int      (*GetKeyState)(const char* key, int state);
+        int      (*GetMouseState)(int button, int state);
+        void     (*Rumble)(int pad, float low, float high, int milliseconds);
+        int      (*SetSpriteColor)(uint64_t entity, float r, float g, float b, float a);
+        int      (*SetSpriteLayer)(uint64_t entity, int layer);
+        void     (*SetGravity)(float x, float y);
+        int      (*HasName)(uint64_t entity, const char* name);
+        int      (*AddScript)(uint64_t entity, const char* className);
+        void     (*ResetControls)();
+        void     (*ClearControl)(const char* control);
+        int      (*BindInput)(const char* control, int type, const char* input);
+    };
 
-struct ScriptEngine::ManagedApi {
-    int  (*LoadGameAssembly)(const char* pathUtf8);
-    void (*UnloadGameAssembly)();
-    int  (*CreateScript)(uint64_t entity, const char* className);
-    void (*DestroyScript)(uint64_t entity);
-    void (*Update)(float dt);
-    void (*FixedUpdate)(float dt);
-    void (*Render)();
-};
+    struct ScriptEngine::ManagedApi {
+        int  (*LoadGameAssembly)(const char* pathUtf8);
+        void (*UnloadGameAssembly)();
+        int  (*CreateScript)(uint64_t entity, const char* className);
+        void (*DestroyScript)(uint64_t entity);
+        void (*Update)(float dt);
+        void (*FixedUpdate)(float dt);
+        void (*Render)();
+    };
 
-// ----------------------------------------------------------------------------
-//  Native functions exposed to C#. They all validate the entity: scripts hold ids that can die.
-// ----------------------------------------------------------------------------
-namespace {
+    // ----------------------------------------------------------------------------
+    //  Native functions exposed to C#. They all validate the entity: scripts hold ids that can die.
+    // ----------------------------------------------------------------------------
+    namespace {
 
-struct Bindings {
-    Scene*             scene   = nullptr;
-    InputManager*      input   = nullptr;
-    Physics2D*         physics = nullptr;
-    ScriptGameContext* game    = nullptr;
-} g;
+        struct Bindings {
+            Scene* scene = nullptr;
+            InputManager* input = nullptr;
+            Physics2D* physics = nullptr;
+            ScriptGameContext* game = nullptr;
+        } g;
 
-flecs::entity Find(uint64_t id) {
-    if (!g.scene || id == 0) return flecs::entity{};
-    flecs::entity e(g.scene->World().c_ptr(), id);
-    return e.is_alive() ? e : flecs::entity{};
-}
+        flecs::entity Find(uint64_t id) {
+            if (!g.scene || id == 0) return flecs::entity{};
+            flecs::entity e(g.scene->World().c_ptr(), id);
+            return e.is_alive() ? e : flecs::entity{};
+        }
 
-void BLog(int level, const char* msg) {
-    if (level >= 2)      SAGE_LOG_ERROR("[script] %s", msg);
-    else if (level == 1) SAGE_LOG_WARN("[script] %s", msg);
-    else                 SAGE_LOG_INFO("[script] %s", msg);
-}
+        void BLog(int level, const char* msg) {
+            if (level >= 2)      SAGE_LOG_ERROR("[script] %s", msg);
+            else if (level == 1) SAGE_LOG_WARN("[script] %s", msg);
+            else                 SAGE_LOG_INFO("[script] %s", msg);
+        }
 
-int      BIsAlive(uint64_t id) { return Find(id).id() != 0; }
-uint64_t BFindByName(const char* name) { return g.scene ? g.scene->FindByName(name).id() : 0; }
-void     BDestroy(uint64_t id) { flecs::entity e = Find(id); if (e.id()) g.scene->DestroyEntity(e); }
+        int      BIsAlive(uint64_t id) { return Find(id).id() != 0; }
+        uint64_t BFindByName(const char* name) { return g.scene ? g.scene->FindByName(name).id() : 0; }
+        void     BDestroy(uint64_t id) { flecs::entity e = Find(id); if (e.id()) g.scene->DestroyEntity(e); }
 
-int BGetPosition(uint64_t id, float* out) {
-    const Transform* t = Find(id).try_get<Transform>();
-    if (!t) return 0;
-    out[0] = t->position.x; out[1] = t->position.y; out[2] = t->position.z;
-    return 1;
-}
+        int BGetPosition(uint64_t id, float* out) {
+            flecs::entity e = Find(id);
+            const Transform* t = e.id() ? e.try_get<Transform>() : nullptr;
+            if (!t) return 0;
+            out[0] = t->position.x; out[1] = t->position.y; out[2] = t->position.z;
+            return 1;
+        }
 
-int BSetPosition(uint64_t id, float x, float y, float z) {
-    flecs::entity e = Find(id);
-    const Transform* t = e.id() ? e.try_get<Transform>() : nullptr;
-    if (!t) return 0;
-    Transform next = *t;
-    next.position = Vec3(x, y, z);
-    e.set<Transform>(next);
-    return 1;
-}
+        int BSetPosition(uint64_t id, float x, float y, float z) {
+            flecs::entity e = Find(id);
+            const Transform* t = e.id() ? e.try_get<Transform>() : nullptr;
+            if (!t) return 0;
+            Transform next = *t;
+            next.position = Vec3(x, y, z);
+            e.set<Transform>(next);
+            return 1;
+        }
 
-int BGetRotationZ(uint64_t id, float* out) {
-    const Transform* t = Find(id).try_get<Transform>();
-    if (!t) return 0;
-    const Quat& q = t->rotation;
-    *out = std::atan2(2.0f * (q.w * q.z + q.x * q.y), 1.0f - 2.0f * (q.y * q.y + q.z * q.z));
-    return 1;
-}
+        int BGetRotationZ(uint64_t id, float* out) {
+            flecs::entity e = Find(id);
+            const Transform* t = e.id() ? e.try_get<Transform>() : nullptr;
+            if (!t) return 0;
+            const Quat& q = t->rotation;
+            *out = std::atan2(2.0f * (q.w * q.z + q.x * q.y), 1.0f - 2.0f * (q.y * q.y + q.z * q.z));
+            return 1;
+        }
 
-int BSetRotationZ(uint64_t id, float radians) {
-    flecs::entity e = Find(id);
-    const Transform* t = e.id() ? e.try_get<Transform>() : nullptr;
-    if (!t) return 0;
-    Transform next = *t;
-    next.rotation = glm::angleAxis(radians, Vec3(0.0f, 0.0f, 1.0f));
-    e.set<Transform>(next);
-    return 1;
-}
+        int BSetRotationZ(uint64_t id, float radians) {
+            flecs::entity e = Find(id);
+            const Transform* t = e.id() ? e.try_get<Transform>() : nullptr;
+            if (!t) return 0;
+            Transform next = *t;
+            next.rotation = glm::angleAxis(radians, Vec3(0.0f, 0.0f, 1.0f));
+            e.set<Transform>(next);
+            return 1;
+        }
 
-uint32_t BFindAction(const char* name) { return g.input ? g.input->FindAction(name) : InputManager::kInvalidAction; }
-float    BActionValue(uint32_t a)   { return g.input ? g.input->GetActionValue(a) : 0.0f; }
-int      BActionDown(uint32_t a)    { return g.input && g.input->IsActionDown(a); }
-int      BActionPressed(uint32_t a) { return g.input && g.input->IsActionPressed(a); }
+        uint32_t BFindAction(const char* name) { return g.input ? g.input->FindAction(name) : InputManager::kInvalidAction; }
+        float    BActionValue(uint32_t a) { return g.input ? g.input->GetActionValue(a) : 0.0f; }
+        int      BActionDown(uint32_t a) { return g.input && g.input->IsActionDown(a); }
+        int      BActionPressed(uint32_t a) { return g.input && g.input->IsActionPressed(a); }
 
-int BGetVelocity(uint64_t id, float* out) {
-    flecs::entity e = Find(id);
-    if (!g.physics || !e.id() || !g.physics->HasBody(e)) return 0;
-    const Vec2 v = g.physics->GetVelocity(e);
-    out[0] = v.x; out[1] = v.y;
-    return 1;
-}
+        int BGetVelocity(uint64_t id, float* out) {
+            flecs::entity e = Find(id);
+            if (!g.physics || !e.id() || !g.physics->HasBody(e)) return 0;
+            const Vec2 v = g.physics->GetVelocity(e);
+            out[0] = v.x; out[1] = v.y;
+            return 1;
+        }
 
-int BSetVelocity(uint64_t id, float x, float y) {
-    flecs::entity e = Find(id);
-    if (!g.physics || !e.id() || !g.physics->HasBody(e)) return 0;
-    g.physics->SetVelocity(e, Vec2(x, y));
-    return 1;
-}
+        int BSetVelocity(uint64_t id, float x, float y) {
+            flecs::entity e = Find(id);
+            if (!g.physics || !e.id() || !g.physics->HasBody(e)) return 0;
+            g.physics->SetVelocity(e, Vec2(x, y));
+            return 1;
+        }
 
-int BIsGrounded(uint64_t id) {
-    flecs::entity e = Find(id);
-    return g.physics && e.id() && g.physics->IsGrounded(e);
-}
+        int BIsGrounded(uint64_t id) {
+            flecs::entity e = Find(id);
+            return g.physics && e.id() && g.physics->IsGrounded(e);
+        }
 
-// ---- entities --------------------------------------------------------------------------------------------------
-uint64_t BCreateSprite(const char* name, float x, float y, float w, float h, int cell, int layer) {
-    if (!g.scene || !g.game) return 0;
-    flecs::entity e = g.scene->CreateEntity(name);
-    e.set<Transform>(Transform{ Vec3(x, y, 0.0f), Quat(1, 0, 0, 0), Vec3(1, 1, 1) });
-    e.set<Sprite>(Sprite{ g.game->atlas, Vec2(w, h), PlaceholderArt::CellUV(cell), Vec4(1, 1, 1, 1), layer, false });
-    return e.id();
-}
+        // ---- entities --------------------------------------------------------------------------------------------------
+        uint64_t BCreateSprite(const char* name, float x, float y, float w, float h, int cell, int layer) {
+            if (!g.scene || !g.game) return 0;
+            flecs::entity e = g.scene->CreateEntity(name);
+            e.set<Transform>(Transform{ Vec3(x, y, 0.0f), Quat(1, 0, 0, 0), Vec3(1, 1, 1) });
+            e.set<Sprite>(Sprite{ g.game->atlas, Vec2(w, h), PlaceholderArt::CellUV(cell), Vec4(1, 1, 1, 1), layer, false });
+            return e.id();
+        }
 
-int BSetSpriteSize(uint64_t id, float w, float h) {
-    flecs::entity e = Find(id);
-    const Sprite* s = e.id() ? e.try_get<Sprite>() : nullptr;
-    if (!s) return 0;
-    Sprite next = *s;
-    next.size = Vec2(w, h);
-    e.set<Sprite>(next);
-    return 1;
-}
+        int BSetSpriteSize(uint64_t id, float w, float h) {
+            flecs::entity e = Find(id);
+            const Sprite* s = e.id() ? e.try_get<Sprite>() : nullptr;
+            if (!s) return 0;
+            Sprite next = *s;
+            next.size = Vec2(w, h);
+            e.set<Sprite>(next);
+            return 1;
+        }
 
-int BSetSpriteFlipX(uint64_t id, int flip) {
-    flecs::entity e = Find(id);
-    const Sprite* s = e.id() ? e.try_get<Sprite>() : nullptr;
-    if (!s) return 0;
-    Sprite next = *s;
-    next.flipX = flip != 0;
-    e.set<Sprite>(next);
-    return 1;
-}
+        int BSetSpriteFlipX(uint64_t id, int flip) {
+            flecs::entity e = Find(id);
+            const Sprite* s = e.id() ? e.try_get<Sprite>() : nullptr;
+            if (!s) return 0;
+            Sprite next = *s;
+            next.flipX = flip != 0;
+            e.set<Sprite>(next);
+            return 1;
+        }
 
-int BAddRigidBody(uint64_t id, int type, float gravityScale, int fixedRotation, float damping) {
-    flecs::entity e = Find(id);
-    if (!e.id()) return 0;
-    e.set<RigidBody2D>(RigidBody2D{ static_cast<decltype(RigidBody2D::type)>(type), gravityScale, fixedRotation != 0, damping });
-    return 1;
-}
+        int BAddRigidBody(uint64_t id, int type, float gravityScale, int fixedRotation, float damping) {
+            flecs::entity e = Find(id);
+            if (!e.id()) return 0;
+            e.set<RigidBody2D>(RigidBody2D{ static_cast<decltype(RigidBody2D::type)>(type), gravityScale, fixedRotation != 0, damping });
+            return 1;
+        }
 
-int BAddBoxCollider(uint64_t id, float sx, float sy, float ox, float oy, float density, float friction, float restitution) {
-    flecs::entity e = Find(id);
-    if (!e.id()) return 0;
-    e.set<BoxCollider2D>(BoxCollider2D{ Vec2(sx, sy), Vec2(ox, oy), density, friction, restitution });
-    return 1;
-}
+        int BAddBoxCollider(uint64_t id, float sx, float sy, float ox, float oy, float density, float friction, float restitution) {
+            flecs::entity e = Find(id);
+            if (!e.id()) return 0;
+            e.set<BoxCollider2D>(BoxCollider2D{ Vec2(sx, sy), Vec2(ox, oy), density, friction, restitution });
+            return 1;
+        }
 
-int BTeleport(uint64_t id, float x, float y) {
-    flecs::entity e = Find(id);
-    if (!g.physics || !e.id() || !g.physics->HasBody(e)) return 0;
-    g.physics->Teleport(e, Vec2(x, y));
-    return 1;
-}
+        int BTeleport(uint64_t id, float x, float y) {
+            flecs::entity e = Find(id);
+            if (!g.physics || !e.id() || !g.physics->HasBody(e)) return 0;
+            g.physics->Teleport(e, Vec2(x, y));
+            return 1;
+        }
 
-int BGetContacts(uint64_t* pairs, int maxPairs) {
-    if (!g.physics || !pairs) return 0;
-    int n = 0;
-    for (const ContactEvent2D& c : g.physics->ContactEvents()) {
-        if (n >= maxPairs) break;
-        pairs[2 * n]     = c.a.id();
-        pairs[2 * n + 1] = c.b.id();
-        ++n;
+        int BGetContacts(uint64_t* pairs, int maxPairs) {
+            if (!g.physics || !pairs) return 0;
+            int n = 0;
+            for (const ContactEvent2D& c : g.physics->ContactEvents()) {
+                if (n >= maxPairs) break;
+                pairs[2 * n] = c.a.id();
+                pairs[2 * n + 1] = c.b.id();
+                ++n;
+            }
+            return n;
+        }
+
+        int BGetBodyCount() { return g.physics ? static_cast<int>(g.physics->BodyCount()) : 0; }
+
+        // ---- more input / sprites / physics ----------------------------------------------------------------------------
+        int BActionReleased(uint32_t a) { return g.input && g.input->IsActionReleased(a); }
+
+        // state: 0 held, 1 pressed this frame, 2 released this frame
+        int BKeyState(const char* name, int state) {
+            const SDL_Scancode key = SDL_GetScancodeFromName(name);
+            if (key == SDL_SCANCODE_UNKNOWN) return -1;
+            if (!g.input) return 0;
+            if (state == 1) return g.input->IsKeyPressed(key);
+            if (state == 2) return g.input->IsKeyReleased(key);
+            return g.input->IsKeyDown(key);
+        }
+
+        int BMouseState(int button, int state) {
+            if (!g.input) return 0;
+            if (state == 1) return g.input->IsMousePressed(button);
+            if (state == 2) return g.input->IsMouseReleased(button);
+            return g.input->IsMouseDown(button);
+        }
+
+        void BRumble(int pad, float low, float high, int ms) {
+            if (g.input && ms > 0) g.input->RumbleGamepad(pad, low, high, static_cast<uint32_t>(ms));
+        }
+
+        int BSetSpriteColor(uint64_t id, float r, float gr, float b, float a) {
+            flecs::entity e = Find(id);
+            const Sprite* s = e.id() ? e.try_get<Sprite>() : nullptr;
+            if (!s) return 0;
+            Sprite next = *s;
+            next.color = Vec4(r, gr, b, a);
+            e.set<Sprite>(next);
+            return 1;
+        }
+
+        int BSetSpriteLayer(uint64_t id, int layer) {
+            flecs::entity e = Find(id);
+            const Sprite* s = e.id() ? e.try_get<Sprite>() : nullptr;
+            if (!s) return 0;
+            Sprite next = *s;
+            next.layer = layer;
+            e.set<Sprite>(next);
+            return 1;
+        }
+
+        void BSetGravity(float x, float y) { if (g.physics) g.physics->SetGravity(Vec2(x, y)); }
+
+        int BHasName(uint64_t id, const char* name) {
+            flecs::entity e = Find(id);
+            const Name* n = e.id() ? e.try_get<Name>() : nullptr;
+            return n && n->value == name;
+        }
+
+        // The new script is picked up by the next Sync().
+        int BAddScript(uint64_t id, const char* className) {
+            flecs::entity e = Find(id);
+            if (!e.id()) return 0;
+            e.set<Script>(Script{ className });
+            return 1;
+        }
+
+        // ---- controls --------------------------------------------------------------------------------------------------
+        // Actions bound by scripts, so a hot reload can drop old keys without touching actions the engine bound itself.
+        std::set<InputManager::ActionId> g_scriptControls;
+
+        void BClearControl(const char* control) {
+            if (!g.input) return;
+            Controls::Clear(*g.input, control);
+            g_scriptControls.insert(g.input->FindAction(control));
+        }
+
+        void BResetControls() {
+            if (g.input)
+                for (InputManager::ActionId id : g_scriptControls) g.input->ClearBindings(id);
+            g_scriptControls.clear();
+        }
+
+        int BBindInput(const char* control, int type, const char* input) {
+            if (!g.input) return 0;
+            std::vector<InputManager::ActionId> bound;
+            const bool ok = Controls::Bind(*g.input, control, static_cast<Controls::ActionType>(type), input, &bound);
+            g_scriptControls.insert(bound.begin(), bound.end());
+            return ok ? 1 : 0;
+        }
+
+        // ---- level -----------------------------------------------------------------------------------------------------
+        int BLevelSpawnCount() {
+            return (g.game && g.game->level) ? static_cast<int>(g.game->level->spawns.size()) : 0;
+        }
+
+        int BLevelSpawn(int index, int* symbol, float* xy) {
+            if (!g.game || !g.game->level) return 0;
+            Level& level = *g.game->level;
+            if (index < 0 || index >= static_cast<int>(level.spawns.size())) return 0;
+            const LevelSpawn& s = level.spawns[static_cast<size_t>(index)];
+            const Vec2 p = level.tilemap.TileCenter(s.column, s.row, 1.0f);
+            *symbol = static_cast<int>(s.symbol);
+            xy[0] = p.x; xy[1] = p.y;
+            return 1;
+        }
+
+        void BLevelSize(float* wh) {
+            wh[0] = wh[1] = 0.0f;
+            if (!g.game || !g.game->level) return;
+            wh[0] = static_cast<float>(g.game->level->tilemap.width);
+            wh[1] = static_cast<float>(g.game->level->tilemap.height);
+        }
+
+        // ---- camera ----------------------------------------------------------------------------------------------------
+        void BSetCameraOrthoHeight(float h) { if (g.game && g.game->camera) g.game->camera->orthoHeight = h; }
+
+        void BCameraHalfExtents(float* xy) {
+            xy[0] = xy[1] = 0.0f;
+            if (!g.game || !g.game->camera) return;
+            const float aspect = g.game->screenWidth / std::max(1.0f, g.game->screenHeight);
+            const Vec2 half = g.game->camera->HalfExtents(aspect);
+            xy[0] = half.x; xy[1] = half.y;
+        }
+
+        void BCameraPosition(float* xy) {
+            xy[0] = xy[1] = 0.0f;
+            if (!g.game || !g.game->camera) return;
+            xy[0] = g.game->camera->position.x; xy[1] = g.game->camera->position.y;
+        }
+
+        void BCameraFollow(float x, float y, float dt, float speed, int snap) {
+            if (!g.game || !g.game->camera) return;
+            if (snap) g.game->camera->position = Vec2(x, y);
+            else      g.game->camera->FollowSmooth(Vec2(x, y), dt, speed);
+        }
+
+        // ---- screen / text / stats -------------------------------------------------------------------------------------
+        void BGetScreen(float* whd) {
+            whd[0] = whd[1] = 0.0f; whd[2] = 1.0f;
+            if (!g.game) return;
+            whd[0] = g.game->screenWidth; whd[1] = g.game->screenHeight; whd[2] = g.game->pixelDensity;
+        }
+
+        void BDrawString(const char* text, float x, float y, float size, float r, float gr, float b, float a, int layer) {
+            if (!g.game || !g.game->rendering || !g.game->renderer || !g.game->font) return;
+            g.game->renderer->DrawText(*g.game->font, text, Vec2(x, y), size, Vec4(r, gr, b, a), layer);
+        }
+
+        void BMeasureText(const char* text, float size, float* xy) {
+            xy[0] = xy[1] = 0.0f;
+            if (!g.game || !g.game->font) return;
+            const Vec2 s = g.game->font->Measure(text, size);
+            xy[0] = s.x; xy[1] = s.y;
+        }
+
+        void BSetStats(int coins, int total, int deaths, float time) {
+            if (!g.game) return;
+            g.game->coins = coins; g.game->coinsTotal = total; g.game->deaths = deaths; g.game->time = time;
+        }
+
+        int BConsumeCrateRain() {
+            if (!g.game || !g.game->crateRainRequested) return 0;
+            g.game->crateRainRequested = false;
+            return 1;
+        }
+
+        void BRequestRestart() { if (g.game) g.game->restartRequested = true; }
+        void BToggleDebugDraw() { if (g.game) g.game->debugDraw = !g.game->debugDraw; }
+
+        std::string Utf8(const fs::path& p) {
+            const auto u = p.u8string();
+            return std::string(u.begin(), u.end());
+        }
+
+        // The compiled scripts live in <exeDir>/Scripts (SageScripts builds them there). Prefer that folder over the absolute
+        // build-time path baked in by CMake, so a copied or packaged build finds its own scripts. Falls back to the configured path.
+        fs::path BesideExe(const fs::path& configured) {
+            if (const char* base = SDL_GetBasePath()) {
+                std::error_code ec;
+                const fs::path dir = fs::path(base) / "Scripts";
+                if (fs::is_directory(dir, ec)) return dir / configured.filename();
+            }
+            return configured;
+        }
+
+    } // namespace
+
+    // ----------------------------------------------------------------------------
+    ScriptEngine::ScriptEngine(Scene& scene, InputManager& input)
+        : m_scene(scene), m_input(input), m_query(scene.World().query<const Script>()) {
     }
-    return n;
-}
 
-int BGetBodyCount() { return g.physics ? static_cast<int>(g.physics->BodyCount()) : 0; }
+    ScriptEngine::~ScriptEngine() {
+        if (m_ready) m_managed->UnloadGameAssembly();   // runs End() on every script
+        g = Bindings{};
+        delete m_native;
+        delete m_managed;
+    }
 
-// ---- level -----------------------------------------------------------------------------------------------------
-int BLevelSpawnCount() {
-    return (g.game && g.game->level) ? static_cast<int>(g.game->level->spawns.size()) : 0;
-}
+    void ScriptEngine::SetPhysics(Physics2D* physics) { g.physics = physics; }
+    void ScriptEngine::SetGameContext(ScriptGameContext* context) { g.game = context; }
+    void ScriptEngine::SetReloadHandler(std::function<void()> fn) { m_onReload = std::move(fn); }
 
-int BLevelSpawn(int index, int* symbol, float* xy) {
-    if (!g.game || !g.game->level) return 0;
-    Level& level = *g.game->level;
-    if (index < 0 || index >= static_cast<int>(level.spawns.size())) return 0;
-    const LevelSpawn& s = level.spawns[static_cast<size_t>(index)];
-    const Vec2 p = level.tilemap.TileCenter(s.column, s.row, 1.0f);
-    *symbol = static_cast<int>(s.symbol);
-    xy[0] = p.x; xy[1] = p.y;
-    return 1;
-}
+    bool ScriptEngine::Start(const ScriptEngineConfig& cfg) {
+        SAGE_ZONE();
+        m_cfg = cfg;
+        g.scene = &m_scene;
+        g.input = &m_input;
 
-void BLevelSize(float* wh) {
-    wh[0] = wh[1] = 0.0f;
-    if (!g.game || !g.game->level) return;
-    wh[0] = static_cast<float>(g.game->level->tilemap.width);
-    wh[1] = static_cast<float>(g.game->level->tilemap.height);
-}
+        // 0. Where are the compiled scripts? <exeDir>/Scripts when it exists, else the configured (build-time) folder.
+        m_cfg.runtimeConfig = BesideExe(m_cfg.runtimeConfig);
+        m_cfg.coreAssembly = BesideExe(m_cfg.coreAssembly);
+        m_cfg.gameAssembly = BesideExe(m_cfg.gameAssembly);
 
-// ---- camera ----------------------------------------------------------------------------------------------------
-void BSetCameraOrthoHeight(float h) { if (g.game && g.game->camera) g.game->camera->orthoHeight = h; }
+        // 1. Find and load hostfxr from the .NET runtime that ships with the engine (<exeDir>/dotnet).
+        //    The machine's own .NET install is never used, so players do not have to install anything.
+        fs::path hostfxrPath;
+        if (!Dotnet::GetHostfxrPath(hostfxrPath)) {
+            SAGE_LOG_ERROR("Scripting: the bundled .NET runtime was not found next to the executable");
+            return false;
+        }
+        SAGE_LOG_INFO("Scripting: using bundled .NET host %s", Utf8(hostfxrPath).c_str());
 
-void BCameraHalfExtents(float* xy) {
-    xy[0] = xy[1] = 0.0f;
-    if (!g.game || !g.game->camera) return;
-    const float aspect = g.game->screenWidth / std::max(1.0f, g.game->screenHeight);
-    const Vec2 half = g.game->camera->HalfExtents(aspect);
-    xy[0] = half.x; xy[1] = half.y;
-}
+        void* lib = LoadLib(hostfxrPath.c_str());
+        auto init = reinterpret_cast<hostfxr_initialize_for_runtime_config_fn>(lib ? Symbol(lib, "hostfxr_initialize_for_runtime_config") : nullptr);
+        auto getDel = reinterpret_cast<hostfxr_get_runtime_delegate_fn>(lib ? Symbol(lib, "hostfxr_get_runtime_delegate") : nullptr);
+        auto close = reinterpret_cast<hostfxr_close_fn>(lib ? Symbol(lib, "hostfxr_close") : nullptr);
+        if (!init || !getDel || !close) { SAGE_LOG_ERROR("Scripting: cannot load hostfxr"); return false; }
 
-void BCameraPosition(float* xy) {
-    xy[0] = xy[1] = 0.0f;
-    if (!g.game || !g.game->camera) return;
-    xy[0] = g.game->camera->position.x; xy[1] = g.game->camera->position.y;
-}
+        // 2. Start the runtime from SageScriptCore.runtimeconfig.json.
+        //    hostfxr works out the .NET root from its own location (dotnet/host/fxr/<version>/), so the framework
+        //    Microsoft.NETCore.App resolves to the bundled dotnet/shared folder.
+        hostfxr_handle ctx = nullptr;
+        int rc = init(m_cfg.runtimeConfig.c_str(), nullptr, &ctx);
+        if (rc < 0 || !ctx) {
+            SAGE_LOG_ERROR("Scripting: runtime init failed (0x%x) for %s", static_cast<unsigned>(rc), Utf8(m_cfg.runtimeConfig).c_str());
+            if (ctx) close(ctx);
+            return false;
+        }
+        load_assembly_and_get_function_pointer_fn load = nullptr;
+        rc = getDel(ctx, hdt_load_assembly_and_get_function_pointer, reinterpret_cast<void**>(&load));
+        close(ctx);
+        if (rc != 0 || !load) { SAGE_LOG_ERROR("Scripting: cannot get the assembly loader (0x%x)", static_cast<unsigned>(rc)); return false; }
 
-void BCameraFollow(float x, float y, float dt, float speed, int snap) {
-    if (!g.game || !g.game->camera) return;
-    if (snap) g.game->camera->position = Vec2(x, y);
-    else      g.game->camera->FollowSmooth(Vec2(x, y), dt, speed);
-}
+        // 3. Bootstrap.Initialize(native table, managed table)
+        using InitFn = void (CORECLR_DELEGATE_CALLTYPE*)(NativeApi*, ManagedApi*, int);
+        InitFn initialize = nullptr;
+        rc = load(m_cfg.coreAssembly.c_str(), HOST_STR("Sage.Interop.Bootstrap, SageScriptCore"), HOST_STR("Initialize"),
+            UNMANAGEDCALLERSONLY_METHOD, nullptr, reinterpret_cast<void**>(&initialize));
+        if (rc != 0 || !initialize) {
+            SAGE_LOG_ERROR("Scripting: cannot find Bootstrap.Initialize in %s (0x%x)", Utf8(m_cfg.coreAssembly).c_str(), static_cast<unsigned>(rc));
+            return false;
+        }
 
-// ---- screen / text / stats -------------------------------------------------------------------------------------
-void BGetScreen(float* whd) {
-    whd[0] = whd[1] = 0.0f; whd[2] = 1.0f;
-    if (!g.game) return;
-    whd[0] = g.game->screenWidth; whd[1] = g.game->screenHeight; whd[2] = g.game->pixelDensity;
-}
+        m_native = new NativeApi{
+            BLog, BIsAlive, BFindByName, BDestroy, BGetPosition, BSetPosition, BGetRotationZ, BSetRotationZ,
+            BFindAction, BActionValue, BActionDown, BActionPressed, BGetVelocity, BSetVelocity, BIsGrounded,
+            BCreateSprite, BSetSpriteSize, BSetSpriteFlipX, BAddRigidBody, BAddBoxCollider, BTeleport,
+            BGetContacts, BGetBodyCount, BLevelSpawnCount, BLevelSpawn, BLevelSize,
+            BSetCameraOrthoHeight, BCameraHalfExtents, BCameraPosition, BCameraFollow,
+            BGetScreen, BDrawString, BMeasureText, BSetStats, BConsumeCrateRain, BRequestRestart, BToggleDebugDraw,
+            BActionReleased, BKeyState, BMouseState, BRumble, BSetSpriteColor, BSetSpriteLayer, BSetGravity,
+            BHasName, BAddScript, BResetControls, BClearControl, BBindInput };
+        m_managed = new ManagedApi{};
+        initialize(m_native, m_managed, static_cast<int>(sizeof(NativeApi)));
+        if (!m_managed->LoadGameAssembly) { SAGE_LOG_ERROR("Scripting: managed side did not initialize"); return false; }
 
-void BDrawString(const char* text, float x, float y, float size, float r, float gr, float b, float a, int layer) {
-    if (!g.game || !g.game->rendering || !g.game->renderer || !g.game->font) return;
-    g.game->renderer->DrawText(*g.game->font, text, Vec2(x, y), size, Vec4(r, gr, b, a), layer);
-}
+        m_ready = true;
+        if (!LoadGameAssembly()) SAGE_LOG_WARN("Scripting: game assembly not loaded yet; will retry when %s appears", Utf8(m_cfg.gameAssembly).c_str());
+        SAGE_LOG_INFO("Scripting: .NET runtime started");
+        return true;
+    }
 
-void BMeasureText(const char* text, float size, float* xy) {
-    xy[0] = xy[1] = 0.0f;
-    if (!g.game || !g.game->font) return;
-    const Vec2 s = g.game->font->Measure(text, size);
-    xy[0] = s.x; xy[1] = s.y;
-}
-
-void BSetStats(int coins, int total, int deaths, float time) {
-    if (!g.game) return;
-    g.game->coins = coins; g.game->coinsTotal = total; g.game->deaths = deaths; g.game->time = time;
-}
-
-int BConsumeCrateRain() {
-    if (!g.game || !g.game->crateRainRequested) return 0;
-    g.game->crateRainRequested = false;
-    return 1;
-}
-
-void BRequestRestart()   { if (g.game) g.game->restartRequested = true; }
-void BToggleDebugDraw()  { if (g.game) g.game->debugDraw = !g.game->debugDraw; }
-
-std::string Utf8(const fs::path& p) {
-    const auto u = p.u8string();
-    return std::string(u.begin(), u.end());
-}
-
-// The compiled scripts live in <exeDir>/Scripts (SageScripts builds them there). Prefer that folder over the absolute
-// build-time path baked in by CMake, so a copied or packaged build finds its own scripts. Falls back to the configured path.
-fs::path BesideExe(const fs::path& configured) {
-    if (const char* base = SDL_GetBasePath()) {
+    bool ScriptEngine::LoadGameAssembly() {
         std::error_code ec;
-        const fs::path dir = fs::path(base) / "Scripts";
-        if (fs::is_directory(dir, ec)) return dir / configured.filename();
-    }
-    return configured;
-}
-
-} // namespace
-
-// ----------------------------------------------------------------------------
-ScriptEngine::ScriptEngine(Scene& scene, InputManager& input)
-    : m_scene(scene), m_input(input), m_query(scene.World().query<const Script>()) {}
-
-ScriptEngine::~ScriptEngine() {
-    if (m_ready) m_managed->UnloadGameAssembly();   // runs OnDestroy on every script
-    g = Bindings{};
-    delete m_native;
-    delete m_managed;
-}
-
-void ScriptEngine::SetPhysics(Physics2D* physics) { g.physics = physics; }
-void ScriptEngine::SetGameContext(ScriptGameContext* context) { g.game = context; }
-void ScriptEngine::SetReloadHandler(std::function<void()> fn) { m_onReload = std::move(fn); }
-
-bool ScriptEngine::Start(const ScriptEngineConfig& cfg) {
-    SAGE_ZONE();
-    m_cfg = cfg;
-    g.scene = &m_scene;
-    g.input = &m_input;
-
-    // 0. Where are the compiled scripts? <exeDir>/Scripts when it exists, else the configured (build-time) folder.
-    m_cfg.runtimeConfig = BesideExe(m_cfg.runtimeConfig);
-    m_cfg.coreAssembly  = BesideExe(m_cfg.coreAssembly);
-    m_cfg.gameAssembly  = BesideExe(m_cfg.gameAssembly);
-
-    // 1. Find and load hostfxr from the .NET runtime that ships with the engine (<exeDir>/dotnet).
-    //    The machine's own .NET install is never used, so players do not have to install anything.
-    fs::path hostfxrPath;
-    if (!Dotnet::GetHostfxrPath(hostfxrPath)) {
-        SAGE_LOG_ERROR("Scripting: the bundled .NET runtime was not found next to the executable");
-        return false;
-    }
-    SAGE_LOG_INFO("Scripting: using bundled .NET host %s", Utf8(hostfxrPath).c_str());
-
-    void* lib = LoadLib(hostfxrPath.c_str());
-    auto init   = reinterpret_cast<hostfxr_initialize_for_runtime_config_fn>(lib ? Symbol(lib, "hostfxr_initialize_for_runtime_config") : nullptr);
-    auto getDel = reinterpret_cast<hostfxr_get_runtime_delegate_fn>(lib ? Symbol(lib, "hostfxr_get_runtime_delegate") : nullptr);
-    auto close  = reinterpret_cast<hostfxr_close_fn>(lib ? Symbol(lib, "hostfxr_close") : nullptr);
-    if (!init || !getDel || !close) { SAGE_LOG_ERROR("Scripting: cannot load hostfxr"); return false; }
-
-    // 2. Start the runtime from SageScriptCore.runtimeconfig.json.
-    //    hostfxr works out the .NET root from its own location (dotnet/host/fxr/<version>/), so the framework
-    //    Microsoft.NETCore.App resolves to the bundled dotnet/shared folder.
-    hostfxr_handle ctx = nullptr;
-    int rc = init(m_cfg.runtimeConfig.c_str(), nullptr, &ctx);
-    if (rc < 0 || !ctx) {
-        SAGE_LOG_ERROR("Scripting: runtime init failed (0x%x) for %s", static_cast<unsigned>(rc), Utf8(m_cfg.runtimeConfig).c_str());
-        if (ctx) close(ctx);
-        return false;
-    }
-    load_assembly_and_get_function_pointer_fn load = nullptr;
-    rc = getDel(ctx, hdt_load_assembly_and_get_function_pointer, reinterpret_cast<void**>(&load));
-    close(ctx);
-    if (rc != 0 || !load) { SAGE_LOG_ERROR("Scripting: cannot get the assembly loader (0x%x)", static_cast<unsigned>(rc)); return false; }
-
-    // 3. Bootstrap.Initialize(native table, managed table)
-    using InitFn = void (CORECLR_DELEGATE_CALLTYPE*)(NativeApi*, ManagedApi*);
-    InitFn initialize = nullptr;
-    rc = load(m_cfg.coreAssembly.c_str(), HOST_STR("Sage.Interop.Bootstrap, SageScriptCore"), HOST_STR("Initialize"),
-              UNMANAGEDCALLERSONLY_METHOD, nullptr, reinterpret_cast<void**>(&initialize));
-    if (rc != 0 || !initialize) {
-        SAGE_LOG_ERROR("Scripting: cannot find Bootstrap.Initialize in %s (0x%x)", Utf8(m_cfg.coreAssembly).c_str(), static_cast<unsigned>(rc));
-        return false;
+        m_loadedWrite = fs::last_write_time(m_cfg.gameAssembly, ec);
+        if (ec) return false;
+        return m_managed->LoadGameAssembly(Utf8(m_cfg.gameAssembly).c_str()) != 0;
     }
 
-    m_native  = new NativeApi{
-        BLog, BIsAlive, BFindByName, BDestroy, BGetPosition, BSetPosition, BGetRotationZ, BSetRotationZ,
-        BFindAction, BActionValue, BActionDown, BActionPressed, BGetVelocity, BSetVelocity, BIsGrounded,
-        BCreateSprite, BSetSpriteSize, BSetSpriteFlipX, BAddRigidBody, BAddBoxCollider, BTeleport,
-        BGetContacts, BGetBodyCount, BLevelSpawnCount, BLevelSpawn, BLevelSize,
-        BSetCameraOrthoHeight, BCameraHalfExtents, BCameraPosition, BCameraFollow,
-        BGetScreen, BDrawString, BMeasureText, BSetStats, BConsumeCrateRain, BRequestRestart, BToggleDebugDraw };
-    m_managed = new ManagedApi{};
-    initialize(m_native, m_managed);
-    if (!m_managed->LoadGameAssembly) { SAGE_LOG_ERROR("Scripting: managed side did not initialize"); return false; }
+    void ScriptEngine::Reload() {
+        if (!m_ready) return;
+        SAGE_ZONE();
+        m_managed->UnloadGameAssembly();
+        m_started.clear();   // every Script component is recreated by the next Sync()
+        if (m_onReload) m_onReload();   // the game resets its world so the new scripts do not spawn everything twice
+        if (LoadGameAssembly()) SAGE_LOG_INFO("Scripting: reloaded");
+    }
 
-    m_ready = true;
-    if (!LoadGameAssembly()) SAGE_LOG_WARN("Scripting: game assembly not loaded yet; will retry when %s appears", Utf8(m_cfg.gameAssembly).c_str());
-    SAGE_LOG_INFO("Scripting: .NET runtime started");
-    return true;
-}
+    void ScriptEngine::PollReload(float dt) {
+        m_pollTimer += dt;
+        if (m_pollTimer < 0.5f) return;
+        m_pollTimer = 0.0f;
 
-bool ScriptEngine::LoadGameAssembly() {
-    std::error_code ec;
-    m_loadedWrite = fs::last_write_time(m_cfg.gameAssembly, ec);
-    if (ec) return false;
-    return m_managed->LoadGameAssembly(Utf8(m_cfg.gameAssembly).c_str()) != 0;
-}
+        std::error_code ec;
+        const auto t = fs::last_write_time(m_cfg.gameAssembly, ec);
+        if (ec || t == m_loadedWrite) { m_pending = false; return; }
+        if (m_pending && t == m_pendingWrite) { m_pending = false; Reload(); }   // stable for two polls: the build finished
+        else { m_pending = true; m_pendingWrite = t; }
+    }
 
-void ScriptEngine::Reload() {
-    if (!m_ready) return;
-    SAGE_ZONE();
-    m_managed->UnloadGameAssembly();
-    m_started.clear();   // every Script component is recreated by the next Sync()
-    if (m_onReload) m_onReload();   // the game resets its world so the new scripts do not spawn everything twice
-    if (LoadGameAssembly()) SAGE_LOG_INFO("Scripting: reloaded");
-}
+    // Make the managed instances match the entities that currently have a Script component.
+    void ScriptEngine::Sync() {
+        std::unordered_map<uint64_t, std::string> now;
+        m_query.each([&](flecs::entity e, const Script& s) {
+            if (!s.className.empty()) now.emplace(e.id(), s.className);
+            });
 
-void ScriptEngine::PollReload(float dt) {
-    m_pollTimer += dt;
-    if (m_pollTimer < 0.5f) return;
-    m_pollTimer = 0.0f;
-
-    std::error_code ec;
-    const auto t = fs::last_write_time(m_cfg.gameAssembly, ec);
-    if (ec || t == m_loadedWrite) { m_pending = false; return; }
-    if (m_pending && t == m_pendingWrite) { m_pending = false; Reload(); }   // stable for two polls: the build finished
-    else { m_pending = true; m_pendingWrite = t; }
-}
-
-// Make the managed instances match the entities that currently have a Script component.
-void ScriptEngine::Sync() {
-    std::unordered_map<uint64_t, std::string> now;
-    m_query.each([&](flecs::entity e, const Script& s) {
-        if (!s.className.empty()) now.emplace(e.id(), s.className);
-    });
-
-    for (auto it = m_started.begin(); it != m_started.end();) {
-        const auto found = now.find(it->first);
-        if (found == now.end() || found->second != it->second) {   // destroyed, component removed, or class changed
-            m_managed->DestroyScript(it->first);
-            it = m_started.erase(it);
-        } else {
-            ++it;
+        for (auto it = m_started.begin(); it != m_started.end();) {
+            const auto found = now.find(it->first);
+            if (found == now.end() || found->second != it->second) {   // destroyed, component removed, or class changed
+                m_managed->DestroyScript(it->first);
+                it = m_started.erase(it);
+            }
+            else {
+                ++it;
+            }
+        }
+        for (const auto& [id, name] : now) {
+            if (m_started.count(id)) continue;
+            m_started.emplace(id, name);                  // recorded even if creation fails, so errors are not repeated every frame
+            m_managed->CreateScript(id, name.c_str());
         }
     }
-    for (const auto& [id, name] : now) {
-        if (m_started.count(id)) continue;
-        m_started.emplace(id, name);                  // recorded even if creation fails, so errors are not repeated every frame
-        m_managed->CreateScript(id, name.c_str());
+
+    void ScriptEngine::Update(float dt) {
+        if (!m_ready) return;
+        SAGE_ZONE_N("Scripts update");
+        PollReload(dt);
+        Sync();
+        m_managed->Update(dt);
     }
-}
 
-void ScriptEngine::Update(float dt) {
-    if (!m_ready) return;
-    SAGE_ZONE_N("Scripts update");
-    PollReload(dt);
-    Sync();
-    m_managed->Update(dt);
-}
+    void ScriptEngine::FixedUpdate(float dt) {
+        if (!m_ready) return;
+        SAGE_ZONE_N("Scripts fixed update");
+        m_managed->FixedUpdate(dt);
+    }
 
-void ScriptEngine::FixedUpdate(float dt) {
-    if (!m_ready) return;
-    SAGE_ZONE_N("Scripts fixed update");
-    m_managed->FixedUpdate(dt);
-}
-
-void ScriptEngine::Render() {
-    if (!m_ready || !m_managed->Render || !g.game) return;
-    SAGE_ZONE_N("Scripts render");
-    g.game->rendering = true;
-    m_managed->Render();
-    g.game->rendering = false;
-}
+    void ScriptEngine::Render() {
+        if (!m_ready || !m_managed->Render || !g.game) return;
+        SAGE_ZONE_N("Scripts render");
+        g.game->rendering = true;
+        m_managed->Render();
+        g.game->rendering = false;
+    }
 
 } // namespace Sage

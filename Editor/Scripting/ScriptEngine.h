@@ -18,86 +18,86 @@ class InputManager;
 
 namespace Sage {
 
-class Physics2D;
+    class Physics2D;
 
-struct ScriptEngineConfig {
-    std::filesystem::path runtimeConfig;   // SageScriptCore.runtimeconfig.json
-    std::filesystem::path coreAssembly;    // SageScriptCore.dll
-    std::filesystem::path gameAssembly;    // GameScripts.dll (watched for hot reload)
-};
+    struct ScriptEngineConfig {
+        std::filesystem::path runtimeConfig;   // SageScriptCore.runtimeconfig.json
+        std::filesystem::path coreAssembly;    // SageScriptCore.dll
+        std::filesystem::path gameAssembly;    // GameScripts.dll (watched for hot reload)
+    };
 
-// ============================================================================
-//  Shared state between the game layer (C++) and the game scripts (C#).
-//  The game layer owns it and fills the first block; scripts write the second block through native calls.
-// ============================================================================
-struct ScriptGameContext {
-    // ---- set by the game layer ----
-    Camera2D*   camera   = nullptr;
-    Level*      level    = nullptr;
-    Renderer2D* renderer = nullptr;
-    Font*       font     = nullptr;
-    Guid        atlas{};                 // texture used by CreateSprite
-    float       screenWidth  = 0.0f;
-    float       screenHeight = 0.0f;
-    float       pixelDensity = 1.0f;
-    bool        rendering    = false;    // true only while ScriptEngine::Render runs (DrawText is valid then)
+    // ============================================================================
+    //  Shared state between the game layer (C++) and the game scripts (C#).
+    //  The game layer owns it and fills the first block; scripts write the second block through native calls.
+    // ============================================================================
+    struct ScriptGameContext {
+        // ---- set by the game layer ----
+        Camera2D* camera = nullptr;
+        Level* level = nullptr;
+        Renderer2D* renderer = nullptr;
+        Font* font = nullptr;
+        Guid        atlas{};                 // texture used by CreateSprite
+        float       screenWidth = 0.0f;
+        float       screenHeight = 0.0f;
+        float       pixelDensity = 1.0f;
+        bool        rendering = false;    // true only while ScriptEngine::Render runs (DrawText is valid then)
 
-    // ---- written by scripts, read by the game layer ----
-    int   coins = 0, coinsTotal = 0, deaths = 0;
-    float time = 0.0f;
-    bool  debugDraw = false;
-    bool  restartRequested = false;
-    bool  crateRainRequested = false;    // also set by the ImGui button, consumed by the script
-};
+        // ---- written by scripts, read by the game layer ----
+        int   coins = 0, coinsTotal = 0, deaths = 0;
+        float time = 0.0f;
+        bool  debugDraw = false;
+        bool  restartRequested = false;
+        bool  crateRainRequested = false;    // also set by the ImGui button, consumed by the script
+    };
 
-// ============================================================================
-//  ScriptEngine: hosts .NET, mirrors entities that have a Script component into managed
-//  ScriptBehaviour instances, forwards Update / FixedUpdate / Render, reloads the game DLL when it changes.
-//  Main thread only. Destroy it BEFORE the Scene it was created with.
-// ============================================================================
-class ScriptEngine {
-public:
-    ScriptEngine(Scene& scene, InputManager& input);
-    ~ScriptEngine();
+    // ============================================================================
+    //  ScriptEngine: hosts .NET, mirrors entities that have a Script component into managed
+    //  Script instances, forwards Update / FixedUpdate / Render, reloads the game DLL when it changes.
+    //  Main thread only. Destroy it BEFORE the Scene it was created with.
+    // ============================================================================
+    class ScriptEngine {
+    public:
+        ScriptEngine(Scene& scene, InputManager& input);
+        ~ScriptEngine();
 
-    ScriptEngine(const ScriptEngine&) = delete;
-    ScriptEngine& operator=(const ScriptEngine&) = delete;
+        ScriptEngine(const ScriptEngine&) = delete;
+        ScriptEngine& operator=(const ScriptEngine&) = delete;
 
-    bool Start(const ScriptEngineConfig& config);
-    bool IsReady() const { return m_ready; }
+        bool Start(const ScriptEngineConfig& config);
+        bool IsReady() const { return m_ready; }
 
-    void SetPhysics(Physics2D* physics);              // the game may recreate it (level reload)
-    void SetGameContext(ScriptGameContext* context);  // camera / level / text / stats shared with scripts
-    void SetReloadHandler(std::function<void()> fn);  // called after the game DLL was unloaded, before it is loaded again
+        void SetPhysics(Physics2D* physics);              // the game may recreate it (level reload)
+        void SetGameContext(ScriptGameContext* context);  // camera / level / text / stats shared with scripts
+        void SetReloadHandler(std::function<void()> fn);  // called after the game DLL was unloaded, before it is loaded again
 
-    void Update(float dt);                 // frame update: hot reload check, start/stop scripts, OnUpdate
-    void FixedUpdate(float dt);
-    void Render();                         // OnRender of every script; call between Renderer2D Begin/End
-    void Reload();                         // unload + load the game assembly, scripts restart
+        void Update(float dt);                 // frame update: hot reload check, start/stop scripts, Update
+        void FixedUpdate(float dt);
+        void Render();                         // Draw() of every script; call between Renderer2D Begin/End
+        void Reload();                         // unload + load the game assembly, scripts restart
 
-private:
-    struct NativeApi;
-    struct ManagedApi;
+    private:
+        struct NativeApi;
+        struct ManagedApi;
 
-    void Sync();
-    void PollReload(float dt);
-    bool LoadGameAssembly();
+        void Sync();
+        void PollReload(float dt);
+        bool LoadGameAssembly();
 
-    Scene&        m_scene;
-    InputManager& m_input;
-    flecs::query<const Script> m_query;
-    ScriptEngineConfig m_cfg;
+        Scene& m_scene;
+        InputManager& m_input;
+        flecs::query<const Script> m_query;
+        ScriptEngineConfig m_cfg;
 
-    NativeApi*  m_native  = nullptr;
-    ManagedApi* m_managed = nullptr;
-    bool        m_ready   = false;
+        NativeApi* m_native = nullptr;
+        ManagedApi* m_managed = nullptr;
+        bool        m_ready = false;
 
-    std::function<void()> m_onReload;
+        std::function<void()> m_onReload;
 
-    std::unordered_map<uint64_t, std::string> m_started;   // entity id -> class name
-    std::filesystem::file_time_type m_loadedWrite{}, m_pendingWrite{};
-    bool  m_pending = false;
-    float m_pollTimer = 0.0f;
-};
+        std::unordered_map<uint64_t, std::string> m_started;   // entity id -> class name
+        std::filesystem::file_time_type m_loadedWrite{}, m_pendingWrite{};
+        bool  m_pending = false;
+        float m_pollTimer = 0.0f;
+    };
 
 } // namespace Sage

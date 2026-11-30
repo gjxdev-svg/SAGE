@@ -56,18 +56,18 @@ struct InputInfo {
     InputDevice device;
     InputState  state;
     const char* name;           // static / SDL-owned string, never allocated per frame
-    float       value    = 0.0f; // 1 for buttons, -1..1 sticks, 0..1 triggers/pressure
-    int         slot     = -1;   // gamepad / joystick / touch-finger slot, -1 otherwise
+    float       value = 0.0f; // 1 for buttons, -1..1 sticks, 0..1 triggers/pressure
+    int         slot = -1;   // gamepad / joystick / touch-finger slot, -1 otherwise
     float       duration = 0.0f; // seconds held (Held / Released)
 };
 
 // Modifier flags for bindings. "Shortcut" = Cmd on macOS, Ctrl everywhere else.
 namespace InputMod {
-    constexpr uint8_t None     = 0;
-    constexpr uint8_t Ctrl     = 1;
-    constexpr uint8_t Shift    = 2;
-    constexpr uint8_t Alt      = 4;
-    constexpr uint8_t Super    = 8;   // Win / Cmd key
+    constexpr uint8_t None = 0;
+    constexpr uint8_t Ctrl = 1;
+    constexpr uint8_t Shift = 2;
+    constexpr uint8_t Alt = 4;
+    constexpr uint8_t Super = 8;   // Win / Cmd key
     constexpr uint8_t Shortcut = 16;
 }
 
@@ -105,15 +105,16 @@ struct InputBinding {
         PenTouch, PenButton, PenAxis
     };
 
-    Type    type       = Type::Key;
-    int     code       = 0;
-    int     aux        = 0;      // hat direction mask / sensor component
-    float   scale      = 1.0f;
-    int     slot       = -1;
-    bool    halfAxis   = false;
-    uint8_t modifiers  = 0;
-    bool    exactMods  = false;
+    Type    type = Type::Key;
+    int     code = 0;
+    int     aux = 0;      // hat direction mask / sensor component
+    float   scale = 1.0f;
+    int     slot = -1;
+    bool    halfAxis = false;
+    uint8_t modifiers = 0;
+    bool    exactMods = false;
     int     requireKey = 0;      // SDL_Scancode, 0 = none
+    bool    absolute = false;  // count the size of the input, ignoring its sign (2D / 3D actions)
 
     // ---- Keyboard ----
     static InputBinding Key(SDL_Scancode sc, float scale = 1.0f) {
@@ -181,17 +182,17 @@ struct InputBinding {
 
 class InputManager {
 public:
-    static constexpr int kMaxGamepads      = 4;
-    static constexpr int kMaxJoysticks     = 4;
-    static constexpr int kMaxTouchPoints   = 10;
+    static constexpr int kMaxGamepads = 4;
+    static constexpr int kMaxJoysticks = 4;
+    static constexpr int kMaxTouchPoints = 10;
     static constexpr int kMouseButtonCount = 6;   // indices 1..5 valid (SDL_BUTTON_LEFT..X2)
-    static constexpr int kMaxJoyAxes       = 16;
-    static constexpr int kMaxJoyButtons    = 64;
-    static constexpr int kMaxJoyHats       = 4;
-    static constexpr int kMaxJoyBalls      = 2;
-    static constexpr int kPadTouchpads     = 2;
-    static constexpr int kPadFingers       = 2;
-    static constexpr int kPenButtons       = 8;
+    static constexpr int kMaxJoyAxes = 16;
+    static constexpr int kMaxJoyButtons = 64;
+    static constexpr int kMaxJoyHats = 4;
+    static constexpr int kMaxJoyBalls = 2;
+    static constexpr int kPadTouchpads = 2;
+    static constexpr int kPadFingers = 2;
+    static constexpr int kPenButtons = 8;
 
     using ActionId = uint32_t;
     static constexpr ActionId kInvalidAction = 0xFFFFFFFFu;
@@ -221,14 +222,14 @@ public:
     void SetMouseCaptured(bool captured);
     bool IsMouseCaptured() const;
     void SetAutoMouseCapture(bool enable) { m_autoCapture = enable; }   // false = Escape/click do nothing special
-    bool IsAutoMouseCapture() const       { return m_autoCapture; }
+    bool IsAutoMouseCapture() const { return m_autoCapture; }
 
     // Edge wrapping (like Snake without walls): while the mouse is captured, pushing the cursor
     // against a window edge puts it on the opposite edge and it keeps moving. GetMouseDelta()
     // stays continuous across the wrap (no jump). Off when the mouse is released with Escape.
-    void SetMouseWrap(bool enable)        { m_wrapMouse = enable; }
-    bool IsMouseWrapEnabled() const       { return m_wrapMouse; }
-    bool IsMouseWrapped() const           { return !m_blockMouse && m_mouseWrapped; }   // wrapped this frame
+    void SetMouseWrap(bool enable) { m_wrapMouse = enable; }
+    bool IsMouseWrapEnabled() const { return m_wrapMouse; }
+    bool IsMouseWrapped() const { return !m_blockMouse && m_mouseWrapped; }   // wrapped this frame
 
     // ---- Event list (editor console / debugging) ---------------------------
     // Pressed/Released are always recorded (nearly free); Held entries only if enabled.
@@ -239,35 +240,35 @@ public:
     // Hook to ImGui WantCaptureKeyboard / WantCaptureMouse. State is still tracked;
     // queries just report nothing. "Mouse" blocks all pointer devices (mouse, touch, pen).
     void SetBlockKeyboard(bool block) { m_blockKeyboard = block; }
-    void SetBlockMouse(bool block)    { m_blockMouse = block; }
-    bool IsKeyboardBlocked() const    { return m_blockKeyboard; }
-    bool IsMouseBlocked() const       { return m_blockMouse; }
+    void SetBlockMouse(bool block) { m_blockMouse = block; }
+    bool IsKeyboardBlocked() const { return m_blockKeyboard; }
+    bool IsMouseBlocked() const { return m_blockMouse; }
 
     // ========================================================================
     //  Keyboard
     // ========================================================================
-    bool IsKeyDown(SDL_Scancode k) const     { return !m_blockKeyboard && Test(m_keyDown, static_cast<int>(k)); }
-    bool IsKeyPressed(SDL_Scancode k) const  { return !m_blockKeyboard && Test(m_keyPressed, static_cast<int>(k)); }
+    bool IsKeyDown(SDL_Scancode k) const { return !m_blockKeyboard && Test(m_keyDown, static_cast<int>(k)); }
+    bool IsKeyPressed(SDL_Scancode k) const { return !m_blockKeyboard && Test(m_keyPressed, static_cast<int>(k)); }
     bool IsKeyReleased(SDL_Scancode k) const { return !m_blockKeyboard && Test(m_keyReleased, static_cast<int>(k)); }
     // Seconds the key has been held (0 if not down)
     float GetKeyHeldTime(SDL_Scancode k) const { return IsKeyDown(k) ? SecondsSince(m_keyDownNs[static_cast<size_t>(k)]) : 0.0f; }
 
     // Layout-aware variants (SDLK_a etc.)
-    bool IsKeyCodeDown(SDL_Keycode kc) const     { return IsKeyDown(SDL_GetScancodeFromKey(kc, nullptr)); }
-    bool IsKeyCodePressed(SDL_Keycode kc) const  { return IsKeyPressed(SDL_GetScancodeFromKey(kc, nullptr)); }
+    bool IsKeyCodeDown(SDL_Keycode kc) const { return IsKeyDown(SDL_GetScancodeFromKey(kc, nullptr)); }
+    bool IsKeyCodePressed(SDL_Keycode kc) const { return IsKeyPressed(SDL_GetScancodeFromKey(kc, nullptr)); }
     bool IsKeyCodeReleased(SDL_Keycode kc) const { return IsKeyReleased(SDL_GetScancodeFromKey(kc, nullptr)); }
 
     // Multiple keys at once
-    bool   AnyKeyDown() const        { return !m_blockKeyboard && m_keyDown.any(); }
-    bool   AnyKeyPressed() const     { return !m_blockKeyboard && m_keyPressed.any(); }
-    size_t GetDownKeyCount() const   { return m_blockKeyboard ? 0 : m_keyDown.count(); }
+    bool   AnyKeyDown() const { return !m_blockKeyboard && m_keyDown.any(); }
+    bool   AnyKeyPressed() const { return !m_blockKeyboard && m_keyPressed.any(); }
+    size_t GetDownKeyCount() const { return m_blockKeyboard ? 0 : m_keyDown.count(); }
     void   GetDownKeys(std::vector<SDL_Scancode>& out) const;     // appends every key currently down
     void   GetPressedKeys(std::vector<SDL_Scancode>& out) const;  // keys pressed this frame
 
     bool IsShiftDown() const { return IsKeyDown(SDL_SCANCODE_LSHIFT) || IsKeyDown(SDL_SCANCODE_RSHIFT); }
-    bool IsCtrlDown()  const { return IsKeyDown(SDL_SCANCODE_LCTRL)  || IsKeyDown(SDL_SCANCODE_RCTRL); }
-    bool IsAltDown()   const { return IsKeyDown(SDL_SCANCODE_LALT)   || IsKeyDown(SDL_SCANCODE_RALT); }
-    bool IsSuperDown() const { return IsKeyDown(SDL_SCANCODE_LGUI)   || IsKeyDown(SDL_SCANCODE_RGUI); }
+    bool IsCtrlDown()  const { return IsKeyDown(SDL_SCANCODE_LCTRL) || IsKeyDown(SDL_SCANCODE_RCTRL); }
+    bool IsAltDown()   const { return IsKeyDown(SDL_SCANCODE_LALT) || IsKeyDown(SDL_SCANCODE_RALT); }
+    bool IsSuperDown() const { return IsKeyDown(SDL_SCANCODE_LGUI) || IsKeyDown(SDL_SCANCODE_RGUI); }
     bool IsShortcutDown() const {
 #if defined(__APPLE__)
         return IsSuperDown();
@@ -278,29 +279,29 @@ public:
 
     // Text input (editor fields, console, chat)
     void StartTextInput(SDL_Window* window) { SDL_StartTextInput(window); }
-    void StopTextInput(SDL_Window* window)  { SDL_StopTextInput(window); }
+    void StopTextInput(SDL_Window* window) { SDL_StopTextInput(window); }
     const std::string& GetTextInput() const { return m_textInput; }   // UTF-8, this frame only
 
     // ========================================================================
     //  Mouse   (button: SDL_BUTTON_LEFT / MIDDLE / RIGHT / X1 / X2)
     // ========================================================================
-    bool  IsMouseDown(int b) const       { return !m_blockMouse && Test(m_mouseDown, b); }
-    bool  IsMousePressed(int b) const    { return !m_blockMouse && Test(m_mousePressed, b); }
-    bool  IsMouseReleased(int b) const   { return !m_blockMouse && Test(m_mouseReleased, b); }
-    float GetMouseHeldTime(int b) const  { return IsMouseDown(b) ? SecondsSince(m_mouseDownNs[b]) : 0.0f; }
+    bool  IsMouseDown(int b) const { return !m_blockMouse && Test(m_mouseDown, b); }
+    bool  IsMousePressed(int b) const { return !m_blockMouse && Test(m_mousePressed, b); }
+    bool  IsMouseReleased(int b) const { return !m_blockMouse && Test(m_mouseReleased, b); }
+    float GetMouseHeldTime(int b) const { return IsMouseDown(b) ? SecondsSince(m_mouseDownNs[b]) : 0.0f; }
     bool  IsMouseDoubleClicked(int b) const { return IsMousePressed(b) && m_mouseClicks[b] >= 2; }
     int   GetMouseClickCount(int b) const { return (!m_blockMouse && IsValidMouseButton(b)) ? m_mouseClicks[b] : 0; }
 
     InputVec2 GetMousePosition() const { return m_mousePos; }
-    InputVec2 GetMouseDelta() const    { return m_blockMouse ? InputVec2{} : m_mouseDelta; }
-    InputVec2 GetMouseWheel() const    { return m_blockMouse ? InputVec2{} : m_mouseWheel; }
+    InputVec2 GetMouseDelta() const { return m_blockMouse ? InputVec2{} : m_mouseDelta; }
+    InputVec2 GetMouseWheel() const { return m_blockMouse ? InputVec2{} : m_mouseWheel; }
 
     // Wheel ticks this frame (true on any frame the wheel moved in that direction).
     // Works for notched wheels and for smooth trackpads (fractional values).
-    bool IsMouseWheelUp() const    { return !m_blockMouse && m_mouseWheel.y > 0.0f; }   // scrolled away from the user
-    bool IsMouseWheelDown() const  { return !m_blockMouse && m_mouseWheel.y < 0.0f; }
+    bool IsMouseWheelUp() const { return !m_blockMouse && m_mouseWheel.y > 0.0f; }   // scrolled away from the user
+    bool IsMouseWheelDown() const { return !m_blockMouse && m_mouseWheel.y < 0.0f; }
     bool IsMouseWheelRight() const { return !m_blockMouse && m_mouseWheel.x > 0.0f; }
-    bool IsMouseWheelLeft() const  { return !m_blockMouse && m_mouseWheel.x < 0.0f; }
+    bool IsMouseWheelLeft() const { return !m_blockMouse && m_mouseWheel.x < 0.0f; }
     bool IsMouseWheelMoved() const { return IsMouseWheelUp() || IsMouseWheelDown() || IsMouseWheelLeft() || IsMouseWheelRight(); }
 
     bool SetRelativeMouseMode(SDL_Window* window, bool enabled) { return SDL_SetWindowRelativeMouseMode(window, enabled); }
@@ -314,8 +315,8 @@ public:
     const char* GetGamepadTypeName(int pad) const;   // "ps5", "xbox360", "switchpro", ...
     int         GetGamepadBatteryPercent(int pad) const; // -1 if unknown / wired
 
-    bool  IsGamepadButtonDown(SDL_GamepadButton b, int pad = 0) const     { return PadConnected(pad) && Test(m_pads[pad].down, static_cast<int>(b)); }
-    bool  IsGamepadButtonPressed(SDL_GamepadButton b, int pad = 0) const  { return PadConnected(pad) && Test(m_pads[pad].pressed, static_cast<int>(b)); }
+    bool  IsGamepadButtonDown(SDL_GamepadButton b, int pad = 0) const { return PadConnected(pad) && Test(m_pads[pad].down, static_cast<int>(b)); }
+    bool  IsGamepadButtonPressed(SDL_GamepadButton b, int pad = 0) const { return PadConnected(pad) && Test(m_pads[pad].pressed, static_cast<int>(b)); }
     bool  IsGamepadButtonReleased(SDL_GamepadButton b, int pad = 0) const { return PadConnected(pad) && Test(m_pads[pad].released, static_cast<int>(b)); }
     float GetGamepadButtonHeldTime(SDL_GamepadButton b, int pad = 0) const {
         return IsGamepadButtonDown(b, pad) ? SecondsSince(m_pads[pad].downNs[static_cast<size_t>(b)]) : 0.0f;
@@ -353,8 +354,8 @@ public:
     int         GetJoystickButtonCount(int joy) const;
     int         GetJoystickHatCount(int joy) const;
 
-    bool  IsJoystickButtonDown(int button, int joy = 0) const     { return JoyConnected(joy) && Test(m_joys[joy].down, button); }
-    bool  IsJoystickButtonPressed(int button, int joy = 0) const  { return JoyConnected(joy) && Test(m_joys[joy].pressed, button); }
+    bool  IsJoystickButtonDown(int button, int joy = 0) const { return JoyConnected(joy) && Test(m_joys[joy].down, button); }
+    bool  IsJoystickButtonPressed(int button, int joy = 0) const { return JoyConnected(joy) && Test(m_joys[joy].pressed, button); }
     bool  IsJoystickButtonReleased(int button, int joy = 0) const { return JoyConnected(joy) && Test(m_joys[joy].released, button); }
     float GetJoystickButtonHeldTime(int button, int joy = 0) const {
         return IsJoystickButtonDown(button, joy) ? SecondsSince(m_joys[joy].downNs[button]) : 0.0f;
@@ -377,42 +378,42 @@ public:
     int  GetTouchCount() const;                                   // fingers currently down
     const std::array<InputTouchPoint, kMaxTouchPoints>& GetTouchPoints() const { return m_touch; }
     const InputTouchPoint& GetTouchPoint(int slot) const;         // check .active
-    bool  IsTouchDown(int slot) const     { return !m_blockMouse && TouchValid(slot) && m_touch[slot].active; }
-    bool  IsTouchPressed(int slot) const  { return !m_blockMouse && TouchValid(slot) && m_touch[slot].pressed; }
+    bool  IsTouchDown(int slot) const { return !m_blockMouse && TouchValid(slot) && m_touch[slot].active; }
+    bool  IsTouchPressed(int slot) const { return !m_blockMouse && TouchValid(slot) && m_touch[slot].pressed; }
     bool  IsTouchReleased(int slot) const { return !m_blockMouse && TouchValid(slot) && m_touch[slot].released; }
     float GetTouchHeldTime(int slot) const { return IsTouchDown(slot) ? SecondsSince(m_touch[slot].downNs) : 0.0f; }
 
     // Two-finger gestures (normalized window units / radians), valid for this frame
-    float     GetPinchDelta() const    { return m_blockMouse ? 0.0f : m_pinchDelta; }    // >0 = fingers spreading
+    float     GetPinchDelta() const { return m_blockMouse ? 0.0f : m_pinchDelta; }    // >0 = fingers spreading
     float     GetRotationDelta() const { return m_blockMouse ? 0.0f : m_rotationDelta; }
-    InputVec2 GetTouchPan() const      { return m_blockMouse ? InputVec2{} : m_touchPan; } // avg finger movement
+    InputVec2 GetTouchPan() const { return m_blockMouse ? InputVec2{} : m_touchPan; } // avg finger movement
 
     // ========================================================================
     //  Pen / stylus / drawing tablet
     // ========================================================================
     bool  IsPenInProximity() const { return m_pen.inProximity; }
-    bool  IsPenDown() const        { return !m_blockMouse && m_pen.down; }
-    bool  IsPenPressed() const     { return !m_blockMouse && m_pen.pressed; }
-    bool  IsPenReleased() const    { return !m_blockMouse && m_pen.released; }
-    bool  IsPenEraser() const      { return m_pen.eraser; }
-    float GetPenHeldTime() const   { return IsPenDown() ? SecondsSince(m_pen.downNs) : 0.0f; }
+    bool  IsPenDown() const { return !m_blockMouse && m_pen.down; }
+    bool  IsPenPressed() const { return !m_blockMouse && m_pen.pressed; }
+    bool  IsPenReleased() const { return !m_blockMouse && m_pen.released; }
+    bool  IsPenEraser() const { return m_pen.eraser; }
+    float GetPenHeldTime() const { return IsPenDown() ? SecondsSince(m_pen.downNs) : 0.0f; }
     InputVec2 GetPenPosition() const { return { m_pen.x, m_pen.y }; }
     // Pressure, tilt, distance, rotation, slider, tangential pressure
     float GetPenAxis(SDL_PenAxis axis) const {
         const int a = static_cast<int>(axis);
         return (a >= 0 && static_cast<size_t>(a) < kPenAxisCount) ? m_pen.axes[a] : 0.0f;
     }
-    bool  IsPenButtonDown(int b) const     { return !m_blockMouse && Test(m_pen.buttons, b); }
-    bool  IsPenButtonPressed(int b) const  { return !m_blockMouse && Test(m_pen.buttonsPressed, b); }
+    bool  IsPenButtonDown(int b) const { return !m_blockMouse && Test(m_pen.buttons, b); }
+    bool  IsPenButtonPressed(int b) const { return !m_blockMouse && Test(m_pen.buttonsPressed, b); }
     bool  IsPenButtonReleased(int b) const { return !m_blockMouse && Test(m_pen.buttonsReleased, b); }
 
     // ========================================================================
     //  Tuning
     // ========================================================================
-    void SetStickDeadzone(float dz)   { m_stickDeadzone   = Clamp(dz, 0.95f); }
+    void SetStickDeadzone(float dz) { m_stickDeadzone = Clamp(dz, 0.95f); }
     void SetTriggerDeadzone(float dz) { m_triggerDeadzone = Clamp(dz, 0.95f); }
-    void SetPressThreshold(float t)   { m_pressThreshold  = Clamp(t, 1.0f); }   // analog -> digital
-    void SetDoubleTapWindow(float s)  { m_doubleTapWindow = s < 0.0f ? 0.0f : s; }
+    void SetPressThreshold(float t) { m_pressThreshold = Clamp(t, 1.0f); }   // analog -> digital
+    void SetDoubleTapWindow(float s) { m_doubleTapWindow = s < 0.0f ? 0.0f : s; }
 
     // ========================================================================
     //  Action mapping
@@ -428,13 +429,13 @@ public:
     size_t GetActionCount() const { return m_actions.size(); }
 
     // Values
-    float GetActionValue(ActionId id) const    { return id < m_actions.size() ? m_actions[id].value : 0.0f; }    // clamped -1..1
+    float GetActionValue(ActionId id) const { return id < m_actions.size() ? m_actions[id].value : 0.0f; }    // clamped -1..1
     float GetActionRawValue(ActionId id) const { return id < m_actions.size() ? m_actions[id].rawValue : 0.0f; } // unclamped (mouse delta, gyro)
 
     // States
-    bool IsActionDown(ActionId id) const      { return id < m_actions.size() && m_actions[id].down; }
-    bool IsActionPressed(ActionId id) const   { return id < m_actions.size() && m_actions[id].pressed; }
-    bool IsActionReleased(ActionId id) const  { return id < m_actions.size() && m_actions[id].released; }
+    bool IsActionDown(ActionId id) const { return id < m_actions.size() && m_actions[id].down; }
+    bool IsActionPressed(ActionId id) const { return id < m_actions.size() && m_actions[id].pressed; }
+    bool IsActionReleased(ActionId id) const { return id < m_actions.size() && m_actions[id].released; }
 
     // Timing: hold / tap / double tap
     float GetActionHeldTime(ActionId id) const { return id < m_actions.size() ? m_actions[id].heldTime : 0.0f; }
@@ -445,7 +446,7 @@ public:
     // True for exactly ONE frame, the moment the hold time is reached (charge attacks, "hold to confirm")
     bool  IsActionHoldTriggered(ActionId id, float seconds) const {
         return id < m_actions.size() && m_actions[id].down &&
-               m_actions[id].heldTime >= seconds && m_actions[id].prevHeldTime < seconds;
+            m_actions[id].heldTime >= seconds && m_actions[id].prevHeldTime < seconds;
     }
     // Released quickly: true on the release frame if the press lasted <= maxSeconds
     bool  IsActionTapped(ActionId id, float maxSeconds = 0.25f) const {
@@ -457,33 +458,33 @@ public:
     float GetActionLastHoldDuration(ActionId id) const { return id < m_actions.size() ? m_actions[id].lastHeldDuration : 0.0f; }
 
     // String convenience overloads (map lookup, cache the id for hot paths)
-    float GetActionValue(std::string_view n) const          { return GetActionValue(FindAction(n)); }
-    float GetActionRawValue(std::string_view n) const       { return GetActionRawValue(FindAction(n)); }
-    bool  IsActionDown(std::string_view n) const            { return IsActionDown(FindAction(n)); }
-    bool  IsActionPressed(std::string_view n) const         { return IsActionPressed(FindAction(n)); }
-    bool  IsActionReleased(std::string_view n) const        { return IsActionReleased(FindAction(n)); }
-    bool  IsActionDoubleTapped(std::string_view n) const    { return IsActionDoubleTapped(FindAction(n)); }
-    float GetActionHeldTime(std::string_view n) const       { return GetActionHeldTime(FindAction(n)); }
+    float GetActionValue(std::string_view n) const { return GetActionValue(FindAction(n)); }
+    float GetActionRawValue(std::string_view n) const { return GetActionRawValue(FindAction(n)); }
+    bool  IsActionDown(std::string_view n) const { return IsActionDown(FindAction(n)); }
+    bool  IsActionPressed(std::string_view n) const { return IsActionPressed(FindAction(n)); }
+    bool  IsActionReleased(std::string_view n) const { return IsActionReleased(FindAction(n)); }
+    bool  IsActionDoubleTapped(std::string_view n) const { return IsActionDoubleTapped(FindAction(n)); }
+    float GetActionHeldTime(std::string_view n) const { return GetActionHeldTime(FindAction(n)); }
 
     // Display text for UI, e.g. "Ctrl+S", "Left Mouse", "leftx+", "Hat 0 Up"
     static std::string DescribeBinding(const InputBinding& binding);
 
     // ---- Rebinding ("press any input...") ------------------------------------
     // Captures keyboard, mouse buttons, gamepad buttons/axes, joystick buttons/hats, pen buttons.
-    void StartCapture()      { m_capturing = true; m_capturePending = false; }
-    void CancelCapture()     { m_capturing = false; m_capturePending = false; }
+    void StartCapture() { m_capturing = true; m_capturePending = false; }
+    void CancelCapture() { m_capturing = false; m_capturePending = false; }
     bool IsCapturing() const { return m_capturing; }
     bool PollCapture(InputBinding& out);   // true once with the first input pressed after StartCapture()
 
 private:
-    static constexpr size_t kKeyCount       = static_cast<size_t>(SDL_SCANCODE_COUNT);
+    static constexpr size_t kKeyCount = static_cast<size_t>(SDL_SCANCODE_COUNT);
     static constexpr size_t kPadButtonCount = static_cast<size_t>(SDL_GAMEPAD_BUTTON_COUNT);
-    static constexpr size_t kPadAxisCount   = static_cast<size_t>(SDL_GAMEPAD_AXIS_COUNT);
-    static constexpr size_t kPenAxisCount   = static_cast<size_t>(SDL_PEN_AXIS_COUNT);
+    static constexpr size_t kPadAxisCount = static_cast<size_t>(SDL_GAMEPAD_AXIS_COUNT);
+    static constexpr size_t kPenAxisCount = static_cast<size_t>(SDL_PEN_AXIS_COUNT);
 
     struct GamepadSlot {
-        SDL_Gamepad*   handle = nullptr;
-        SDL_JoystickID id     = 0;
+        SDL_Gamepad* handle = nullptr;
+        SDL_JoystickID id = 0;
         std::bitset<kPadButtonCount> down, pressed, released;
         std::bitset<kPadAxisCount>   axisActive, axisPressed;
         std::array<float, kPadAxisCount>    axes{};      // raw -1..1
@@ -493,8 +494,8 @@ private:
     };
 
     struct JoystickSlot {
-        SDL_Joystick*  handle = nullptr;
-        SDL_JoystickID id     = 0;
+        SDL_Joystick* handle = nullptr;
+        SDL_JoystickID id = 0;
         std::bitset<kMaxJoyButtons> down, pressed, released;
         std::array<uint64_t, kMaxJoyButtons> downNs{};
         std::array<float, kMaxJoyAxes> axes{};
@@ -524,7 +525,7 @@ private:
         return static_cast<unsigned>(i) < N && bits[static_cast<size_t>(i)];
     }
     static float Clamp(float v, float maxV) { return v < 0.0f ? 0.0f : (v > maxV ? maxV : v); }
-    static bool  IsValidMouseButton(int b)  { return b >= 1 && b < kMouseButtonCount; }
+    static bool  IsValidMouseButton(int b) { return b >= 1 && b < kMouseButtonCount; }
     static float SecondsBetween(uint64_t later, uint64_t earlier) {
         return later > earlier ? static_cast<float>(static_cast<double>(later - earlier) * 1e-9) : 0.0f;
     }
@@ -571,27 +572,27 @@ private:
     void AppendHeldInputs();
 
 private:
-    bool m_shouldQuit    = false;
-    bool m_collectHeld   = true;
+    bool m_shouldQuit = false;
+    bool m_collectHeld = true;
     bool m_blockKeyboard = false;
-    bool m_blockMouse    = false;
+    bool m_blockMouse = false;
 
     // Window / mouse capture
-    SDL_Window* m_window            = nullptr;
-    bool        m_autoCapture       = true;
-    bool        m_recaptureOnFocus  = false;
-    bool        m_wrapMouse         = true;
-    bool        m_mouseWrapped      = false;   // wrapped during this frame
+    SDL_Window* m_window = nullptr;
+    bool        m_autoCapture = true;
+    bool        m_recaptureOnFocus = false;
+    bool        m_wrapMouse = true;
+    bool        m_mouseWrapped = false;   // wrapped during this frame
     InputVec2   m_warpTarget;                  // where our last warp put the cursor
-    int         m_warpFramesLeft    = 0;       // frames during which the warp's own motion event is ignored
+    int         m_warpFramesLeft = 0;       // frames during which the warp's own motion event is ignored
 
-    float m_stickDeadzone   = 0.20f;
+    float m_stickDeadzone = 0.20f;
     float m_triggerDeadzone = 0.10f;
-    float m_pressThreshold  = 0.50f;
+    float m_pressThreshold = 0.50f;
     float m_doubleTapWindow = 0.30f;
 
     uint64_t m_eventNs = 0;  // timestamp of the event being processed
-    uint64_t m_nowNs   = 0;  // sampled at EndFrame
+    uint64_t m_nowNs = 0;  // sampled at EndFrame
 
     // Keyboard
     std::bitset<kKeyCount> m_keyDown, m_keyPressed, m_keyReleased;

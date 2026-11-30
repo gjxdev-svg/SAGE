@@ -269,6 +269,8 @@ file(GLOB_RECURSE SAGE_UI_SOURCES CONFIGURE_DEPENDS
 )
 
 add_executable(MyEngine
+    Input/ControlsFile.cpp
+    Input/ControlsFile.h
     main.cpp
     InputManager.cpp
     InputManager.h
@@ -298,6 +300,7 @@ target_include_directories(MyEngine PRIVATE
 target_compile_definitions(MyEngine PRIVATE
     SAGE_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/Shaders"
     SAGE_ASSET_DIR="${SAGE_ROOT}/Assets"
+    SAGE_CONTROLS_FILE="${SAGE_ROOT}/Scripts/GameScripts/controls.input"
     $<$<CONFIG:Debug>:SAGE_DEBUG>
 )
 if(SAGE_VULKAN_SDK)

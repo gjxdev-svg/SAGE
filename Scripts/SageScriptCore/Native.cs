@@ -46,6 +46,19 @@ internal unsafe struct NativeApi
     public delegate* unmanaged<int> ConsumeCrateRain;
     public delegate* unmanaged<void> RequestRestart;
     public delegate* unmanaged<void> ToggleDebugDraw;
+    // ---- added with the flat script API ----
+    public delegate* unmanaged<uint, int> IsActionReleased;
+    public delegate* unmanaged<byte*, int, int> GetKeyState;
+    public delegate* unmanaged<int, int, int> GetMouseState;
+    public delegate* unmanaged<int, float, float, int, void> Rumble;
+    public delegate* unmanaged<ulong, float, float, float, float, int> SetSpriteColor;
+    public delegate* unmanaged<ulong, int, int> SetSpriteLayer;
+    public delegate* unmanaged<float, float, void> SetGravity;
+    public delegate* unmanaged<ulong, byte*, int> HasName;
+    public delegate* unmanaged<ulong, byte*, int> AddScript;
+    public delegate* unmanaged<void> ResetControls;
+    public delegate* unmanaged<byte*, void> ClearControl;
+    public delegate* unmanaged<byte*, int, byte*, int> BindInput;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -121,6 +134,43 @@ internal static unsafe class Native
     public static float ActionValue(uint action) => Api.GetActionValue(action);
     public static bool ActionDown(uint action) => Api.IsActionDown(action) != 0;
     public static bool ActionPressed(uint action) => Api.IsActionPressed(action) != 0;
+
+    public static bool ActionReleased(uint action) => Api.IsActionReleased(action) != 0;
+    public static bool MouseState(int button, int state) => Api.GetMouseState(button, state) != 0;
+
+    public static bool HasName(ulong id, string name)
+    {
+        fixed (byte* p = Utf8Z(name)) return Api.HasName(id, p) != 0;
+    }
+
+    public static void AddScript(ulong id, string className)
+    {
+        fixed (byte* p = Utf8Z(className)) Api.AddScript(id, p);
+    }
+    public static void Rumble(int pad, float low, float high, int ms) => Api.Rumble(pad, low, high, ms);
+    public static void SetSpriteColor(ulong id, Vector4 c) => Api.SetSpriteColor(id, c.X, c.Y, c.Z, c.W);
+    public static void SetSpriteLayer(ulong id, int layer) => Api.SetSpriteLayer(id, layer);
+    public static void SetGravity(float x, float y) => Api.SetGravity(x, y);
+
+    // state: 0 held, 1 pressed, 2 released. Returns 1 yes, 0 no, -1 no key has that name.
+    public static int KeyState(string name, int state)
+    {
+        fixed (byte* p = Utf8Z(name)) return Api.GetKeyState(p, state);
+    }
+
+    public static void ResetControls() => Api.ResetControls();
+
+    public static void ClearControl(string control)
+    {
+        fixed (byte* p = Utf8Z(control)) Api.ClearControl(p);
+    }
+
+    public static bool BindInput(string control, int type, string input)
+    {
+        fixed (byte* c = Utf8Z(control))
+        fixed (byte* i = Utf8Z(input))
+            return Api.BindInput(c, type, i) != 0;
+    }
 
     // ---- entities / physics ----
     public static ulong CreateSprite(string name, Vector2 position, Vector2 size, int cell, int layer)

@@ -9,8 +9,15 @@ public static class Bootstrap
 {
     /// <summary>Called once by the native host: receives the native table, fills the managed one.</summary>
     [UnmanagedCallersOnly]
-    public static unsafe void Initialize(nint native, nint managed)
+    public static unsafe void Initialize(nint native, nint managed, int nativeSize)
     {
+        // A size mismatch means the C++ and C# tables are out of sync: leave 'managed' empty so the engine reports it.
+        if (nativeSize != sizeof(NativeApi))
+        {
+            Console.Error.WriteLine($"SAGE: native API table is {nativeSize} bytes, C# expects {sizeof(NativeApi)}. Rebuild both.");
+            return;
+        }
+
         Native.Api = *(NativeApi*)native;
 
         var m = (ManagedApi*)managed;
@@ -27,11 +34,11 @@ public static class Bootstrap
 /// <summary>
 /// Collectible context that holds the game's scripts. SageScriptCore (this assembly) is loaded by the native host into its
 /// own context, so the game DLL cannot find it by file name. Resolve it to the instance that is already running: that is also
-/// what makes <c>typeof(ScriptBehaviour).IsAssignableFrom(...)</c> and the native function table work for game scripts.
+/// what makes <c>typeof(Script).IsAssignableFrom(...)</c> and the native function table work for game scripts.
 /// </summary>
 internal sealed class ScriptLoadContext : AssemblyLoadContext
 {
-    static readonly Assembly s_core = typeof(ScriptBehaviour).Assembly;
+    static readonly Assembly s_core = typeof(Script).Assembly;
 
     public ScriptLoadContext() : base("GameScripts", isCollectible: true) { }
 
@@ -44,8 +51,8 @@ internal static unsafe class ScriptRuntime
 {
     static ScriptLoadContext? s_context;
     static readonly Dictionary<string, Type> s_types = [];
-    static readonly Dictionary<ulong, ScriptBehaviour> s_byEntity = [];
-    static readonly List<ScriptBehaviour> s_list = [];
+    static readonly Dictionary<ulong, Instance> s_byEntity = [];
+    static readonly List<Instance> s_list = [];
 
     [UnmanagedCallersOnly]
     public static int LoadGameAssembly(byte* path)
@@ -73,17 +80,21 @@ internal static unsafe class ScriptRuntime
 
             foreach (Type t in asm.GetTypes())
             {
-                if (t is { IsAbstract: false } && typeof(ScriptBehaviour).IsAssignableFrom(t))
+                if (t is { IsAbstract: false } && typeof(Script).IsAssignableFrom(t))
                     s_types[t.Name] = t;
             }
 
             s_context = ctx;
-            Log.Info($"Scripts loaded: {s_types.Count} script class(es) from {Path.GetFileName(p)}");
+
+            // The Actions class generated from controls.input binds its keys here, also after a hot reload.
+            Native.ResetControls();
+            asm.GetType("Actions")?.GetMethod("Register", BindingFlags.Static | BindingFlags.NonPublic)?.Invoke(null, null);
+            Api.Print($"Scripts loaded: {s_types.Count} script class(es) from {Path.GetFileName(p)}");
             return 1;
         }
         catch (Exception e)
         {
-            Log.Error($"LoadGameAssembly failed: {e}");
+            Api.PrintError($"LoadGameAssembly failed: {e}");
             return 0;
         }
     }
@@ -100,25 +111,22 @@ internal static unsafe class ScriptRuntime
                 GC.WaitForPendingFinalizers();
             }
             if (weak is { IsAlive: true })
-                Log.Warn("Script assembly was not fully unloaded (a static field, thread or timer still references its types).");
+                Api.PrintWarning("Script assembly was not fully unloaded (a static field, thread or timer still references its types).");
         }
         catch (Exception e)
         {
-            Log.Error($"UnloadGameAssembly failed: {e}");
+            Api.PrintError($"UnloadGameAssembly failed: {e}");
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static WeakReference? UnloadInternal()
     {
-        foreach (ScriptBehaviour s in s_list)
-        {
-            try { s.OnDestroy(); }
-            catch (Exception e) { Log.Error($"{s.GetType().Name}.OnDestroy: {e}"); }
-        }
+        foreach (Instance s in s_list) s.Run(s.End, "End", 0f);
         s_list.Clear();
         s_byEntity.Clear();
         s_types.Clear();
+        Api.Reset();
 
         if (s_context is null) return null;
         var weak = new WeakReference(s_context);
@@ -135,20 +143,19 @@ internal static unsafe class ScriptRuntime
         {
             if (!s_types.TryGetValue(name, out Type? type))
             {
-                Log.Error($"Script class '{name}' not found (entity {entity})");
+                Api.PrintError($"Script class '{name}' not found (entity {entity})");
                 return 0;
             }
 
-            var script = (ScriptBehaviour)Activator.CreateInstance(type)!;
-            script.Entity = new Entity(entity);
-            s_byEntity[entity] = script;
-            s_list.Add(script);
-            script.OnStart();
+            var instance = new Instance(type, new Entity(entity));
+            s_byEntity[entity] = instance;
+            s_list.Add(instance);
+            instance.Run(instance.Start, "Start", 0f);
             return 1;
         }
         catch (Exception e)
         {
-            Log.Error($"Creating script '{name}': {e}");
+            Api.PrintError($"Creating script '{name}': {e}");
             return 0;
         }
     }
@@ -156,54 +163,129 @@ internal static unsafe class ScriptRuntime
     [UnmanagedCallersOnly]
     public static void DestroyScript(ulong entity)
     {
-        if (!s_byEntity.Remove(entity, out ScriptBehaviour? s)) return;
+        if (!s_byEntity.Remove(entity, out Instance? s)) return;
         s_list.Remove(s);
-        try { s.OnDestroy(); }
-        catch (Exception e) { Log.Error($"{s.GetType().Name}.OnDestroy: {e}"); }
+        s.Run(s.End, "End", 0f);
     }
 
     [UnmanagedCallersOnly]
     public static void Update(float dt)
     {
-        foreach (ScriptBehaviour s in s_list)
-        {
-            if (s.Faulted) continue;
-            try { s.OnUpdate(dt); }
-            catch (Exception e)
-            {
-                s.Faulted = true;
-                Log.Error($"{s.GetType().Name}.OnUpdate threw, script disabled: {e}");
-            }
-        }
+        Api.ElapsedTime += dt;
+        foreach (Instance s in s_list) s.Run(s.Update, "Update", dt);
     }
 
     [UnmanagedCallersOnly]
     public static void FixedUpdate(float dt)
     {
-        foreach (ScriptBehaviour s in s_list)
-        {
-            if (s.Faulted) continue;
-            try { s.OnFixedUpdate(dt); }
-            catch (Exception e)
-            {
-                s.Faulted = true;
-                Log.Error($"{s.GetType().Name}.OnFixedUpdate threw, script disabled: {e}");
-            }
-        }
+        DispatchHits(dt);
+        foreach (Instance s in s_list) s.Run(s.FixedUpdate, "FixedUpdate", dt);
     }
 
     [UnmanagedCallersOnly]
     public static void Render()
     {
-        foreach (ScriptBehaviour s in s_list)
+        foreach (Instance s in s_list) s.Run(s.Draw, "Draw", 0f);
+    }
+
+    static readonly ulong[] s_contacts = new ulong[4096];   // 2048 pairs per physics step
+
+    // Calls Hit(other) on both sides of every contact that began in the last physics step.
+    static void DispatchHits(float dt)
+    {
+        try
         {
-            if (s.Faulted) continue;
-            try { s.OnRender(); }
-            catch (Exception e)
+            int count = Native.GetContacts(s_contacts);
+            for (int i = 0; i < count; i++)
             {
-                s.Faulted = true;
-                Log.Error($"{s.GetType().Name}.OnRender threw, script disabled: {e}");
+                ulong a = s_contacts[2 * i], b = s_contacts[2 * i + 1];
+                Deliver(a, b, dt);
+                Deliver(b, a, dt);
             }
+        }
+        catch (Exception e) { Api.PrintError($"Hit detection: {e}"); }
+    }
+
+    // 'other' is 0 for the level's own walls and floors. A destroyed object gets no more hits.
+    static void Deliver(ulong self, ulong other, float dt)
+    {
+        if (s_byEntity.TryGetValue(self, out Instance? s) && Native.IsAlive(self)) s.RunHit(new Entity(other), dt);
+    }
+
+    // One running script and the methods it chose to define.
+    sealed class Instance
+    {
+        public readonly Action? Start, Update, FixedUpdate, Draw, End;
+        readonly Action<Entity>? _hit;
+        readonly Entity _entity;
+        readonly string _name;
+        bool _faulted;
+
+        public Instance(Type type, Entity entity)
+        {
+            _entity = entity;
+            _name = type.Name;
+
+            Api.Current = entity;   // so field initializers and constructors can call the API
+            object script;
+            try { script = Activator.CreateInstance(type)!; }
+            finally { Api.Current = default; }
+
+            Start       = Find<Action>(script, "Start", "void Start()");
+            Update      = Find<Action>(script, "Update", "void Update()");
+            FixedUpdate = Find<Action>(script, "FixedUpdate", "void FixedUpdate()");
+            Draw        = Find<Action>(script, "Draw", "void Draw()");
+            End         = Find<Action>(script, "End", "void End()");
+            _hit        = Find<Action<Entity>>(script, "Hit", "void Hit(Entity other)", typeof(Entity));
+        }
+
+        // Runs one method with this script's object as "self". A script that throws is disabled.
+        public void Run(Action? method, string methodName, float dt)
+        {
+            if (method is null || _faulted) return;
+            Enter(dt);
+            try { method(); }
+            catch (Exception e) { Fault(methodName, e); }
+            finally { Api.Current = default; }
+        }
+
+        public void RunHit(Entity other, float dt)
+        {
+            if (_hit is null || _faulted) return;
+            Enter(dt);
+            try { _hit(other); }
+            catch (Exception e) { Fault("Hit", e); }
+            finally { Api.Current = default; }
+        }
+
+        void Enter(float dt)
+        {
+            Api.Current = _entity;
+            Api.FrameTime = dt;
+        }
+
+        void Fault(string methodName, Exception e)
+        {
+            _faulted = true;
+            Api.PrintError($"{_name}.{methodName} threw, script disabled: {e}");
+        }
+
+        static T? Find<T>(object script, string name, string signature, params Type[] parameters) where T : Delegate
+        {
+            // Walk the base classes too: private methods are not returned for derived types.
+            for (Type? t = script.GetType(); t is not null && t != typeof(Script); t = t.BaseType)
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public |
+                                           BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                foreach (MethodInfo m in t.GetMethods(flags))
+                {
+                    if (m.Name != name) continue;
+                    if (m.ReturnType == typeof(void) && m.GetParameters().Select(p => p.ParameterType).SequenceEqual(parameters))
+                        return m.CreateDelegate<T>(script);
+                    Api.PrintWarning($"{t.Name}.{name} is ignored: it must be '{signature}'");
+                }
+            }
+            return null;
         }
     }
 }

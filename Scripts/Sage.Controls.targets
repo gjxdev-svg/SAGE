@@ -1,0 +1,98 @@
+<Project>
+  <!-- Turns controls.input into the Actions class (names, hover text and key bindings) before C# compiles. -->
+  <UsingTask TaskName="GenerateSageControls" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Destination ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Collections.Generic" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        Func<string, string> xml = s => s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+        Func<string, string> str = s => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        var reserved = new[] { "Actions", "Register", "Equals", "GetHashCode", "ToString", "GetType", "ReferenceEquals", "MemberwiseClone" };
+        var typeNames = new[] { "Button", "Axis", "2D", "3D" };
+        var classes = new[] { "ButtonAction", "AxisAction", "Vector2Action", "Vector3Action" };
+        var members = new StringBuilder();
+        var binds = new StringBuilder();
+        var notes = new List<string>();
+        var seen = new HashSet<string>();
+        string map = "Gameplay";
+        var lines = File.ReadAllLines(Source);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i].Trim();
+            if (line.Length == 0) { notes.Clear(); continue; }
+            if (line.StartsWith("#")) { notes.Add(line.Substring(1).Trim()); continue; }
+            int trailing = line.IndexOf(" #", StringComparison.Ordinal);
+            if (trailing >= 0) line = line.Substring(0, trailing).TrimEnd();
+            if (line.StartsWith("[") && line.EndsWith("]")) { map = line.Substring(1, line.Length - 2).Trim(); notes.Clear(); continue; }
+
+            int eq = line.IndexOf('=');
+            string name = eq < 0 ? "" : line.Substring(0, eq).Trim();
+            string typeName = "";
+            int open = name.IndexOf('(');
+            if (open >= 0 && name.EndsWith(")"))
+            {
+                typeName = name.Substring(open + 1, name.Length - open - 2).Trim();
+                name = name.Substring(0, open).Trim();
+            }
+            var inputs = eq < 0 ? new string[0]
+                : line.Substring(eq + 1).Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+            bool three = inputs.Any(x => x.StartsWith("Forward:", StringComparison.OrdinalIgnoreCase) || x.StartsWith("Backward:", StringComparison.OrdinalIgnoreCase));
+            bool vector = inputs.Any(x => System.Text.RegularExpressions.Regex.IsMatch(x, "^((Up|Down|Left|Right|Forward|Backward):|Pad:(Left|Right)Stick$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+            bool axis = inputs.Any(x => x.Length > 1 && (x[0] == '-' || x[0] == '+'));
+            int type = typeName.Length == 0 ? (three ? 3 : vector ? 2 : axis ? 1 : 0)
+                : Array.FindIndex(typeNames, t => string.Equals(t, typeName, StringComparison.OrdinalIgnoreCase));
+            string problem = null;
+            if (eq < 0) problem = "expected 'Name = input, input'";
+            else if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z_][A-Za-z0-9_]*$")) problem = "an action name uses only letters, digits and _";
+            else if (reserved.Contains(name)) problem = "'" + name + "' is reserved";
+            else if (type < 0) problem = "unknown action type (use Button, Axis, 2D or 3D)";
+            else if (!seen.Add(name)) problem = "'" + name + "' is defined twice";
+            if (problem != null)
+            {
+                Log.LogError(null, null, null, Source, i + 1, 1, 0, 0, problem);
+                notes.Clear();
+                continue;
+            }
+
+            members.AppendLine("    /// <summary>");
+            foreach (var n in notes) members.AppendLine("    /// <para>" + xml(n) + "</para>");
+            var keys = inputs.Where(x => x.IndexOf("Pad:", StringComparison.OrdinalIgnoreCase) < 0).ToArray();
+            var pad = inputs.Where(x => x.IndexOf("Pad:", StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+            if (keys.Length > 0) members.AppendLine("    /// <para>Keyboard and mouse: " + xml(string.Join(", ", keys)) + "</para>");
+            if (pad.Length > 0) members.AppendLine("    /// <para>Gamepad: " + xml(string.Join(", ", pad)) + "</para>");
+            if (inputs.Length == 0) members.AppendLine("    /// <para>No inputs yet.</para>");
+            members.AppendLine("    /// <para>" + typeNames[type] + " action in map " + xml(map) + ".</para>");
+            members.AppendLine("    /// </summary>");
+            members.AppendLine("    public static global::Sage." + classes[type] + " @" + name + " => new(" + str(name) + ");");
+            binds.AppendLine("        global::Sage.Api.Declare(" + str(name) + ", " + type + string.Concat(inputs.Select(x => ", " + str(x))) + ");");
+            notes.Clear();
+        }
+        if (!Log.HasLoggedErrors)
+        {
+            string code = "// Generated from controls.input. Edit that file (or use the Input Actions window), not this one.\n"
+                + "/// <summary>The game's input actions. Hover one to see its inputs.</summary>\n"
+                + "static class Actions\n{\n" + members
+                + "\n    internal static void Register()\n    {\n" + binds + "    }\n}\n";
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(Destination)));
+            if (!File.Exists(Destination) || File.ReadAllText(Destination) != code) File.WriteAllText(Destination, code);
+        }
+        Success = !Log.HasLoggedErrors;
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="SageControls" BeforeTargets="BeforeCompile" Condition="Exists('$(MSBuildProjectDirectory)/controls.input')">
+    <GenerateSageControls Source="$(MSBuildProjectDirectory)/controls.input" Destination="$(IntermediateOutputPath)Actions.g.cs" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)Actions.g.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)Actions.g.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

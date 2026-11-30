@@ -20,6 +20,7 @@
 #include "UI/EditorContext.h"
 #include "UI/EditorPanels.h"
 #include "UI/EditorShell.h"
+#include "UI/InputActionsPanel.h"
 #include "UI/Profiler2DPanel.h"
 
 #include "imgui.h"
@@ -34,11 +35,11 @@
 // ----------------------------------------------------------------------------
 //  Phase 4 test game: the engine side of a small platformer. The GAME RULES are C#: Scripts/GameScripts/Platformer.cs.
 //    C++ (this file): tilemap level -> Box2D static colliders, Renderer2D batching, SpriteSystem, Physics2D step,
-//                     input action bindings, hot reload of the level file, ImGui panels, collider debug drawing.
+//                     hot reload of the level file, ImGui panels, collider debug drawing.
 //    C#  (Platformer.cs): spawning from level symbols, movement, jump feel, coins, goal, death, camera, HUD, crate rain.
 //  Phase 5 (started): the EditorShell (dockspace, menus, panel registry, undo/redo stack, suggestions inbox) is drawn in OnUI,
 //  and the game is rendered only inside the free area of the dockspace (EditorShell::GameViewport).
-//  Keys: A/D or arrows move, Space/W/Up jump, R restart, F1 colliders, F2 crate rain, F3 stats.
+//  Controls live in Scripts/GameScripts/controls.input. Defaults: A/D or arrows move, Space/W/Up jump, R restart, F1 colliders, F2 crate rain, F3 stats.
 //  Rebuild the C# project while the game runs (cmake --build ... --target SageScripts) and it hot reloads.
 // ----------------------------------------------------------------------------
 
@@ -68,12 +69,14 @@ public:
         m_fontLoaded = m_font.Load(device, fontPath, 48.0f);
         if (!m_fontLoaded) SAGE_LOG_WARN("HUD text disabled: copy Roboto-Medium.ttf to %s", fontPath.string().c_str());
 
-        RegisterInput(app.GetInput());
-
         // Editor shell. The suggestions inbox is stored next to the Assets folder (<repo>/Suggestions/suggestions.json)
         // so it survives restarts and is tracked in Git.
         m_editor = std::make_unique<Sage::EditorShell>((assets.Root() / "..").lexically_normal() / "Suggestions" / "suggestions.json");
         m_editor->DeclarePlannedPanel("Scene View", "The scene rendered inside the editor, with camera controls and gizmos.");
+
+        // Window > Input Actions edits Scripts/GameScripts/controls.input.
+        m_inputActions = std::make_unique<Sage::InputActionsPanel>(app.GetInput(), *m_editor, SAGE_CONTROLS_FILE, fontPath);
+        m_editor->RegisterPanel("Input Actions", [this] { m_inputActions->Draw(); });
 
         // The level is a plain text file next to the other assets. Edit it while the game runs.
         const std::filesystem::path levelPath = assets.Root() / "Levels" / "level1.txt";
@@ -120,9 +123,11 @@ public:
         m_scripts = std::make_unique<Sage::ScriptEngine>(*m_scene, app.GetInput());
         m_scripts->SetGameContext(&m_ctx);
         m_scripts->SetReloadHandler([this] {   // C# was rebuilt: restart the level so the new scripts spawn into a clean world
+            m_inputActions->ApplySaved();       // the saved file wins over the keys built into the older scripts
             if (!(m_levelAsset && LoadLevel(m_levelAsset->text))) LoadLevel(kDefaultLevelText);
             });
         if (!m_scripts->Start(cfg)) SAGE_LOG_ERROR("The game rules are C# scripts, and scripting did not start: nothing will move");
+        m_inputActions->ApplySaved();
 
         if (!LoadLevel(m_levelAsset ? m_levelAsset->text : std::string(kDefaultLevelText)))
             LoadLevel(kDefaultLevelText);
@@ -130,8 +135,9 @@ public:
 
     void OnDetach() override {
         GetApp().GetAssets().RemoveListener(m_listener);
+        m_inputActions.reset();
         m_editor.reset();
-        m_scripts.reset();    // first: runs OnDestroy on the scripts while the scene and physics still exist
+        m_scripts.reset();    // first: runs End() on the scripts while the scene and physics still exist
         m_sprites.reset();
         m_physics.reset();
         m_scene.reset();
@@ -159,7 +165,7 @@ public:
             if (m_levelAsset) LoadLevel(m_levelAsset->text);
         }
 
-        if (m_scripts) m_scripts->Update(dt);   // starts the Platformer script after a (re)load, then runs OnUpdate
+        if (m_scripts) m_scripts->Update(dt);   // starts the Platformer script after a (re)load, then runs Update
         m_scene->UpdateTransforms();
     }
 
@@ -215,7 +221,7 @@ public:
         if (m_ctx.debugDraw) DrawColliders();
         m_renderer->End();
 
-        // HUD in pixels, laid out inside the game area: drawn by the C# scripts (OnRender)
+        // HUD in pixels, laid out inside the game area: drawn by the C# scripts (Draw)
         if (m_fontLoaded && m_scripts) {
             m_renderer->Begin(*cmd, Sage::Camera2D::Screen(area.w, area.h), area.w, area.h);
             applyArea();
@@ -229,6 +235,7 @@ public:
     void OnUI() override {
         if (!ImGui::GetCurrentContext() || !m_renderer || !m_physics) return;
 
+        if (m_inputActions) m_inputActions->Update();
         if (m_editor) m_editor->Draw();   // dockspace, menu bar, registered panels, suggestions inbox
 
         ImGui::SetNextWindowPos(ImVec2(20, 140), ImGuiCond_FirstUseEver);
@@ -243,6 +250,7 @@ public:
             if (ImGui::Button("Crate rain (F2)")) m_ctx.crateRainRequested = true;
             ImGui::SameLine();
             if (ImGui::Button("Restart (R)")) m_ctx.restartRequested = true;
+            if (m_editor && ImGui::Button("Edit input actions")) m_editor->OpenPanel("Input Actions", "Platformer window");
             ImGui::TextWrapped("Edit Assets/Levels/level1.txt while the game runs: it reloads when you save. "
                 "Rebuild Scripts/GameScripts and the C# rules reload too.");
         }
@@ -275,36 +283,9 @@ private:
         return a;
     }
 
-    // Actions are bound here; the C# scripts look them up by name (Input.GetAxis("Game.Move") ...).
-    void RegisterInput(InputManager& input) {
-        const InputManager::ActionId move = input.RegisterAction("Game.Move");
-        const InputManager::ActionId jump = input.RegisterAction("Game.Jump");
-        const InputManager::ActionId restart = input.RegisterAction("Game.Restart");
-        const InputManager::ActionId debug = input.RegisterAction("Game.Debug");
-        const InputManager::ActionId crates = input.RegisterAction("Game.Crates");
-
-        input.BindAction(move, InputBinding::Key(SDL_SCANCODE_A, -1.0f));
-        input.BindAction(move, InputBinding::Key(SDL_SCANCODE_D, +1.0f));
-        input.BindAction(move, InputBinding::Key(SDL_SCANCODE_LEFT, -1.0f));
-        input.BindAction(move, InputBinding::Key(SDL_SCANCODE_RIGHT, +1.0f));
-        input.BindAction(move, InputBinding::GamepadAxis(SDL_GAMEPAD_AXIS_LEFTX));
-        input.BindAction(move, InputBinding::GamepadButton(SDL_GAMEPAD_BUTTON_DPAD_LEFT, -1.0f));
-        input.BindAction(move, InputBinding::GamepadButton(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, +1.0f));
-
-        input.BindAction(jump, InputBinding::Key(SDL_SCANCODE_SPACE));
-        input.BindAction(jump, InputBinding::Key(SDL_SCANCODE_W));
-        input.BindAction(jump, InputBinding::Key(SDL_SCANCODE_UP));
-        input.BindAction(jump, InputBinding::GamepadButton(SDL_GAMEPAD_BUTTON_SOUTH));
-
-        input.BindAction(restart, InputBinding::Key(SDL_SCANCODE_R));
-        input.BindAction(restart, InputBinding::GamepadButton(SDL_GAMEPAD_BUTTON_START));
-        input.BindAction(debug, InputBinding::Key(SDL_SCANCODE_F1));
-        input.BindAction(crates, InputBinding::Key(SDL_SCANCODE_F2));
-    }
-
     // ---- level -------------------------------------------------------------------------------------------------
     // Parses the level, rebuilds the physics world and its static colliders, and creates the one entity that carries
-    // the C# game script. Everything else (player, coins, spikes ...) is spawned by Platformer.OnStart.
+    // the C# game script. Everything else (player, coins, spikes ...) is spawned by Platformer.Start.
     bool LoadLevel(const std::string& text) {
         Sage::Level level;
         std::string error;
@@ -367,6 +348,7 @@ private:
     std::unique_ptr<Sage::ScriptEngine> m_scripts;
     std::unique_ptr<Sage::EditorShell>  m_editor;
     Sage::EditorContext                 m_editorCtx;     // what the editor panels edit (separate from m_ctx, the script context)
+    std::unique_ptr<Sage::InputActionsPanel> m_inputActions;
     Profiler2DPanel                     m_profiler;
 
     std::shared_ptr<Sage::TextAsset> m_levelAsset;
