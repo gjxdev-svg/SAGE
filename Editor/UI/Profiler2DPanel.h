@@ -27,7 +27,12 @@ public:
         ImGui::SetNextWindowPos(ImVec2(400, 20), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowSize(ImVec2(380, 560), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin("2D Profiler", open)) { ImGui::End(); return; }
+        DrawContents();
+        ImGui::End();
+    }
 
+    // Just the widgets (call between ImGui::Begin / End, e.g. from a docked editor panel).
+    void DrawContents() {
         const Renderer2DStats& r = m_renderer;
         const Sage::PhysicsStats& p = m_physics;
 
@@ -63,7 +68,6 @@ public:
         }
 
         ImGui::TextDisabled("Tracy shows the same data as plots, plus every CPU zone.");
-        ImGui::End();
     }
 
 private:

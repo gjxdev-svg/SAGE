@@ -4,9 +4,66 @@
 #include "Core/Log.h"
 
 #include "imgui.h"
-#include "imgui_internal.h"   // DockBuilderGetCentralNode: the free area in the middle of the dockspace
+#include "imgui_internal.h"   // DockBuilder*: the free area in the middle of the dockspace, the default layout
+
+#include <fstream>
 
 namespace Sage {
+
+    namespace {
+
+        // Bump this whenever the default layout below changes: the next start rebuilds the layout once, replacing whatever
+        // an older imgui.ini remembered. (After that the user's own changes are kept as usual.)
+        constexpr int kLayoutVersion = 2;
+
+        std::string LayoutMarkerPath() {
+            const char* ini = ImGui::GetIO().IniFilename;
+            return std::string(ini ? ini : "imgui.ini") + ".layout";
+        }
+
+    } // namespace
+
+    bool EditorShell::LayoutIsCurrent() const {
+        std::ifstream in(LayoutMarkerPath());
+        int version = 0;
+        return (in >> version) && version == kLayoutVersion;
+    }
+
+    void EditorShell::MarkLayoutCurrent() const {
+        std::ofstream out(LayoutMarkerPath(), std::ios::trunc);
+        if (out) out << kLayoutVersion << "\n";
+    }
+
+    // Unity-like: Hierarchy on the left, Inspector on the right, Scene / Game / scripting tabs in the middle,
+    // Project / Console / profiler tabs along the bottom.
+    void EditorShell::BuildDefaultLayout(unsigned int dockspaceId) {
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+
+        ImGui::DockBuilderRemoveNode(dockspaceId);
+        ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->WorkSize);
+
+        ImGuiID center = dockspaceId, left = 0, right = 0, bottom = 0;
+        left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.17f, nullptr, &center);
+        right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.24f, nullptr, &center);
+        bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.30f, nullptr, &center);
+
+        ImGui::DockBuilderDockWindow("Hierarchy", left);
+        ImGui::DockBuilderDockWindow("Inspector", right);
+
+        ImGui::DockBuilderDockWindow("Scene", center);
+        ImGui::DockBuilderDockWindow("Game", center);
+        ImGui::DockBuilderDockWindow("Visual Scripting", center);
+        ImGui::DockBuilderDockWindow("Script Editor", center);
+
+        ImGui::DockBuilderDockWindow("Project", bottom);
+        ImGui::DockBuilderDockWindow("Console", bottom);
+        ImGui::DockBuilderDockWindow("2D Profiler", bottom);
+        ImGui::DockBuilderDockWindow("Platformer", bottom);
+        ImGui::DockBuilderDockWindow("Suggestions Inbox", bottom);
+
+        ImGui::DockBuilderFinish(dockspaceId);
+    }
 
     EditorShell::EditorShell(std::filesystem::path suggestionsFile) : m_inbox(std::move(suggestionsFile)) {
         Panel inbox;
@@ -22,17 +79,22 @@ namespace Sage {
     }
 
     // ---- registry --------------------------------------------------------------------------------------------------
-    void EditorShell::RegisterPanel(const std::string& name, std::function<void()> draw, bool openByDefault) {
+    void EditorShell::RegisterPanel(const std::string& name, std::function<void()> draw, bool openByDefault,
+        int windowFlags, bool noPadding) {
         if (Panel* p = Find(name)) {   // replaces a planned placeholder
             p->draw = std::move(draw);
             p->planned = false;
             p->description.clear();
+            p->flags = windowFlags;
+            p->noPadding = noPadding;
             return;
         }
         Panel p;
         p.name = name;
         p.draw = std::move(draw);
         p.open = openByDefault;
+        p.flags = windowFlags;
+        p.noPadding = noPadding;
         m_panels.push_back(std::move(p));
     }
 
@@ -72,6 +134,18 @@ namespace Sage {
 
         DrawMenuBar();   // first, so the dockspace below starts under it
         const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+
+        // First frame: imgui.ini has been loaded by now. Build the default layout when it is from an older layout
+        // version (or missing), or when the user asked for a reset.
+        if (!m_layoutChecked) {
+            m_layoutChecked = true;
+            if (!LayoutIsCurrent()) m_applyLayout = true;
+        }
+        if (m_applyLayout) {
+            m_applyLayout = false;
+            BuildDefaultLayout(dockspace);
+            MarkLayoutCurrent();
+        }
 
         // The central node is the part of the window that no panel covers. The game belongs there.
         m_gameViewport = ViewportRect{};
@@ -124,6 +198,8 @@ namespace Sage {
                         else openName = p.name;
                     }
                 }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Reset Layout")) m_applyLayout = true;
                 ImGui::EndMenu();
             }
 
@@ -135,6 +211,8 @@ namespace Sage {
             const int fresh = m_inbox.Count(SuggestionStatus::New);
             const std::string inboxLabel = "Inbox (" + std::to_string(fresh) + " new)";
             if (ImGui::MenuItem(inboxLabel.c_str())) openName = "Suggestions Inbox";
+
+            if (m_menuWidget) m_menuWidget();   // play / pause / step
 
             ImGui::EndMainMenuBar();
         }
@@ -177,7 +255,12 @@ namespace Sage {
             const bool planned = m_panels[i].planned;
             bool open = true;
 
-            if (ImGui::Begin(name.c_str(), &open)) {
+            const bool noPadding = m_panels[i].noPadding;
+            if (noPadding) ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            const bool visible = ImGui::Begin(name.c_str(), &open, static_cast<ImGuiWindowFlags>(m_panels[i].flags));
+            if (noPadding) ImGui::PopStyleVar();
+
+            if (visible) {
                 if (planned) {
                     ImGui::TextWrapped("The \"%s\" tool does not exist yet.", name.c_str());
                     if (!m_panels[i].description.empty()) ImGui::TextDisabled("%s", m_panels[i].description.c_str());
