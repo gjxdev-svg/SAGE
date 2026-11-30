@@ -22,6 +22,7 @@
 #include "UI/EditorContext.h"
 #include "UI/EditorPanels.h"
 #include "UI/EditorShell.h"
+#include "UI/InputActionsPanel.h"
 #include "UI/Profiler2DPanel.h"
 #include "UI/ScriptBuild.h"
 #include "UI/ScriptEditorPanel.h"
@@ -41,13 +42,15 @@
 //    C++ (this file): tilemap level -> Box2D static colliders, Renderer2D batching, SpriteSystem, Physics2D step,
 //                     input action bindings, hot reload of the level file, collider debug drawing.
 //    C#  (Platformer.cs): spawning from level symbols, movement, jump feel, coins, goal, death, camera, HUD, crate rain.
-//  Phase 5: the editor. Panels (Hierarchy, Inspector, Project, Console, Scene, Game, Script Editor, Visual Scripting)
-//  are registered with the EditorShell. The Scene and Game panels show offscreen render targets.
+//  Phase 5: the editor. Panels (Hierarchy, Inspector, Project, Console, Scene, Game, Script Editor, Visual Scripting,
+//  Input Actions) are registered with the EditorShell. The Scene and Game panels show offscreen render targets.
 //
 //  PLAY MODE: the game does nothing until you press Play (menu bar). Play takes a snapshot of the scene, starts the C#
 //  scripts and physics; Stop throws everything the game made away and restores the snapshot, so what you edited in the
 //  Hierarchy / Inspector while stopped is kept, and what happened while playing is not.
-//  Keys while playing: A/D or arrows move, Space/W/Up jump, R restart, F1 colliders, F2 crate rain, F3 stats.
+//  Controls live in Scripts/GameScripts/controls.input (Window > Input Actions). Defaults: A/D or arrows move,
+//  Space/W/Up jump, R restart, F1 colliders, F2 crate rain.
+//  The keyboard only reaches the game while the Game panel has focus (Play focuses it; click it to focus it again).
 // ----------------------------------------------------------------------------
 
 class PlatformerGame : public Layer {
@@ -82,12 +85,15 @@ public:
         m_fontLoaded = m_font.Load(device, fontPath, 48.0f);
         if (!m_fontLoaded) SAGE_LOG_WARN("HUD text disabled: copy Roboto-Medium.ttf to %s", fontPath.string().c_str());
 
-        RegisterInput(app.GetInput());
-
         // Editor shell. The suggestions inbox is stored next to the Assets folder (<repo>/Suggestions/suggestions.json)
         // so it survives restarts and is tracked in Git.
         m_repoRoot = (assets.Root() / "..").lexically_normal();
         m_editor = std::make_unique<Sage::EditorShell>(m_repoRoot / "Suggestions" / "suggestions.json");
+
+        // Window > Input Actions edits Scripts/GameScripts/controls.input and binds its actions in the engine.
+        // The scripts look the actions up by name (Actions.Jump, Pressed("Jump") ...), so this panel must exist.
+        m_inputActions = std::make_unique<Sage::InputActionsPanel>(app.GetInput(), *m_editor, SAGE_CONTROLS_FILE, fontPath);
+        m_editor->RegisterPanel("Input Actions", [this] { m_inputActions->Draw(); });
 
         // The level is a plain text file next to the other assets. Edit it while the game runs.
         const std::filesystem::path levelPath = assets.Root() / "Levels" / "level1.txt";
@@ -123,9 +129,11 @@ public:
         m_scripts = std::make_unique<Sage::ScriptEngine>(*m_scene, app.GetInput());
         m_scripts->SetGameContext(&m_ctx);
         m_scripts->SetReloadHandler([this] {   // C# was rebuilt: restart the run so the new scripts spawn into a clean world
+            if (m_inputActions) m_inputActions->ApplySaved();   // the saved file wins over the keys built into the older scripts
             if (m_playing) RestoreScene(/*stopScripts=*/false);
             });
         if (!m_scripts->Start(cfg)) SAGE_LOG_ERROR("The game rules are C# scripts, and scripting did not start: nothing will move");
+        m_inputActions->ApplySaved();
 
         if (!LoadLevel(m_levelAsset ? m_levelAsset->text : std::string(kDefaultLevelText)))
             LoadLevel(kDefaultLevelText);
@@ -185,6 +193,7 @@ public:
     void OnDetach() override {
         GetApp().GetAssets().RemoveListener(m_listener);
         Sage::Log::SetSink(nullptr);   // the console is about to go away
+        m_inputActions.reset();
         m_editor.reset();
         m_scripts.reset();    // first: runs OnDestroy on the scripts while the scene and physics still exist
         m_sprites.reset();
@@ -202,6 +211,7 @@ public:
     void OnUpdate(float dt) override {
         SAGE_ZONE_N("Game update");
         PollBuild();
+        GiveGameTheKeyboard();
 
         // The scripts size the camera and the HUD from the Game panel (pixels), not from the whole window.
         m_ctx.screenWidth = m_gameView.w > 1.0f ? m_gameView.w : 1280.0f;
@@ -241,6 +251,7 @@ public:
     void OnFixedUpdate(float dt) override {
         if (!m_physics || !m_playing || m_paused) return;
         SAGE_ZONE_N("Game fixed update");
+        GiveGameTheKeyboard();
         m_physics->Update(dt);
         if (m_scripts) m_scripts->FixedUpdate(dt);
     }
@@ -279,6 +290,7 @@ public:
     void OnUI() override {
         if (!ImGui::GetCurrentContext() || !m_renderer || !m_physics) return;
 
+        if (m_inputActions) m_inputActions->Update();   // before EditorShell::Draw, open or not
         if (m_editor) m_editor->Draw();   // dockspace, menu bar, registered panels
 
         m_profiler.Record(static_cast<float>(GetApp().GetTime().delta * 1000.0), m_renderer->GetStats(), m_physics->Stats());
@@ -289,31 +301,12 @@ private:
 
     static Sage::Guid AtlasGuid() { return Sage::Guid{ 0x5341474500000001ull, 0x41544c4153000001ull }; }
 
-    // Actions are bound here; the C# scripts look them up by name (Input.GetAxis("Game.Move") ...).
-    void RegisterInput(InputManager& input) {
-        const InputManager::ActionId move = input.RegisterAction("Game.Move");
-        const InputManager::ActionId jump = input.RegisterAction("Game.Jump");
-        const InputManager::ActionId restart = input.RegisterAction("Game.Restart");
-        const InputManager::ActionId debug = input.RegisterAction("Game.Debug");
-        const InputManager::ActionId crates = input.RegisterAction("Game.Crates");
-
-        input.BindAction(move, InputBinding::Key(SDL_SCANCODE_A, -1.0f));
-        input.BindAction(move, InputBinding::Key(SDL_SCANCODE_D, +1.0f));
-        input.BindAction(move, InputBinding::Key(SDL_SCANCODE_LEFT, -1.0f));
-        input.BindAction(move, InputBinding::Key(SDL_SCANCODE_RIGHT, +1.0f));
-        input.BindAction(move, InputBinding::GamepadAxis(SDL_GAMEPAD_AXIS_LEFTX));
-        input.BindAction(move, InputBinding::GamepadButton(SDL_GAMEPAD_BUTTON_DPAD_LEFT, -1.0f));
-        input.BindAction(move, InputBinding::GamepadButton(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, +1.0f));
-
-        input.BindAction(jump, InputBinding::Key(SDL_SCANCODE_SPACE));
-        input.BindAction(jump, InputBinding::Key(SDL_SCANCODE_W));
-        input.BindAction(jump, InputBinding::Key(SDL_SCANCODE_UP));
-        input.BindAction(jump, InputBinding::GamepadButton(SDL_GAMEPAD_BUTTON_SOUTH));
-
-        input.BindAction(restart, InputBinding::Key(SDL_SCANCODE_R));
-        input.BindAction(restart, InputBinding::GamepadButton(SDL_GAMEPAD_BUTTON_START));
-        input.BindAction(debug, InputBinding::Key(SDL_SCANCODE_F1));
-        input.BindAction(crates, InputBinding::Key(SDL_SCANCODE_F2));
+    // The Game panel is an ImGui window and ImGui keyboard navigation is on, so ImGui "wants" the keyboard whenever a
+    // panel has focus and the engine hides the keys from the game. While playing with the Game panel focused (and no
+    // text box active) the game gets them. Called before the scripts run, in both OnUpdate and OnFixedUpdate.
+    void GiveGameTheKeyboard() {
+        if (m_playing && m_gameFocused && ImGui::GetCurrentContext() && !ImGui::GetIO().WantTextInput)
+            GetApp().GetInput().SetBlockKeyboard(false);
     }
 
     // ---- level and play mode ---------------------------------------------------------------------------------------
@@ -391,6 +384,7 @@ private:
         m_paused = false;
         m_editorCtx.mode = Sage::EditorMode::Play;
         m_status = "Playing";
+        m_gameFocused = true;   // Play focuses the Game panel (below), so the keys work from the first frame
         ImGui::SetWindowFocus("Game");
     }
 
@@ -710,6 +704,8 @@ private:
 
     // ---- Game view -----------------------------------------------------------------------------------------------
     void DrawGameView() {
+        m_gameFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+
         ImVec2 size;
         const ImVec2 p0 = BeginView(m_gameView, size);
 
@@ -726,6 +722,8 @@ private:
         }
         if (m_playing && m_paused)
             ImGui::GetWindowDrawList()->AddText(ImVec2(p0.x + 10.0f, p0.y + 8.0f), IM_COL32(255, 210, 90, 255), "Paused  (the step button runs one frame)");
+        else if (m_playing && !m_gameFocused)
+            ImGui::GetWindowDrawList()->AddText(ImVec2(p0.x + 10.0f, p0.y + 8.0f), IM_COL32(255, 210, 90, 255), "Click here to give the game the keyboard");
     }
 
     void RenderGameView(RHI::CommandList& cmd) {
@@ -790,6 +788,7 @@ private:
         if (ImGui::Button("Crate rain (F2)")) m_ctx.crateRainRequested = true;
         ImGui::SameLine();
         if (ImGui::Button("Restart (R)")) m_ctx.restartRequested = true;
+        if (ImGui::Button("Edit input actions")) m_editor->OpenPanel("Input Actions", "Platformer panel");
         ImGui::TextWrapped("Edit Assets/Levels/level1.txt while the game runs: it reloads when you save.");
     }
 
@@ -805,6 +804,7 @@ private:
     std::unique_ptr<SpriteSystem>       m_sprites;
     std::unique_ptr<Sage::ScriptEngine> m_scripts;
     std::unique_ptr<Sage::EditorShell>  m_editor;
+    std::unique_ptr<Sage::InputActionsPanel> m_inputActions;
     Sage::EditorContext                 m_editorCtx;     // what the editor panels edit (separate from m_ctx, the script context)
     Sage::ConsoleLog                    m_console;
     std::unique_ptr<Sage::ScriptEditorPanel> m_scriptEditor;
@@ -834,6 +834,7 @@ private:
     bool           m_paused = false;
     bool           m_stepRequested = false;
     bool           m_restoring = false;
+    bool           m_gameFocused = false;   // the Game panel has keyboard focus
     nlohmann::json m_playSnapshot;   // the scene as it was when Play was pressed
 
     // the two views
