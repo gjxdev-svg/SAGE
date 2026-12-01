@@ -33,6 +33,9 @@ namespace Sage {
         // Binds the inputs saved in the file to the game. Call after the scripts (re)load. Does nothing without a file.
         void ApplySaved();
 
+        // Selects the action with this name (does nothing if there is none).
+        void Show(const std::string& action);
+
     private:
         // Shared with the undo commands, which may outlive a single frame.
         struct Document { Controls::File file; };

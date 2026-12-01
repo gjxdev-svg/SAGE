@@ -538,6 +538,15 @@ namespace Sage {
         if (LoadGameAssembly()) SAGE_LOG_INFO("Scripting: reloaded");
     }
 
+    void ScriptEngine::ReloadIfChanged() {
+        if (!m_ready) return;
+        std::error_code ec;
+        const auto t = fs::last_write_time(m_cfg.gameAssembly, ec);
+        if (ec || t == m_loadedWrite) return;
+        m_pending = false;
+        Reload();
+    }
+
     void ScriptEngine::PollReload(float dt) {
         m_pollTimer += dt;
         if (m_pollTimer < 0.5f) return;

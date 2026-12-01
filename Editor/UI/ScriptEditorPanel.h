@@ -5,10 +5,12 @@
 // A code editor for the game's C# scripts (Scripts/GameScripts/**/*.cs): file list, tabs, save, build.
 //   * colored C#
 //   * hold the mouse over a name to see what it is and what it does (engine API, your scripts, Actions.<Name>)
-//   * Ctrl+click (Cmd+click on a Mac) goes to where it is defined; engine API files open read only
+//   * Ctrl+click (Cmd+click on a Mac) goes to where it is defined; engine API files open read only, input actions open
+//     the Input Actions window (controls.input belongs to the engine and is not edited here)
 // Edits are written to disk; "Build" compiles them and the running game hot reloads the new DLL.
 // Needs UI/CodeEditor.h/.cpp and UI/CodeIndex.h/.cpp.
 
+#include "Core/Log.h"
 #include "UI/CodeEditor.h"
 #include "UI/CodeIndex.h"
 
@@ -30,6 +32,22 @@ namespace Sage {
     public:
         std::function<void()> onBuild;          // the Build button
         std::function<bool()> isBuilding;       // disables the button while true
+        std::function<void(const std::string& action)> onOpenInput;   // Ctrl+click on an input action: show where it is set up
+
+        // Saves every edited file (before a build). A file that also changed on disk is left for the user to sort out.
+        void SaveAll() {
+            for (auto& d : m_docs) {
+                if (!d->dirty || d->readOnly) continue;
+                std::error_code ec;
+                const auto t = std::filesystem::last_write_time(d->path, ec);
+                if (!ec && t != d->mtime) {
+                    SAGE_LOG_WARN("%s was not saved: it changed on disk while you were editing it (Script Editor: Save or Revert)",
+                        d->name.c_str());
+                    continue;
+                }
+                if (!Save(*d)) SAGE_LOG_ERROR("Could not save %s", d->name.c_str());
+            }
+        }
 
         explicit ScriptEditorPanel(std::filesystem::path scriptsDir)
             : m_dir(std::move(scriptsDir)), m_apiDir(m_dir.parent_path() / "SageScriptCore") {
@@ -124,7 +142,7 @@ namespace Sage {
 
         // What the mouse is on, remembered so it is only looked up when it changes.
         struct Hover {
-            const Doc*              doc = nullptr;
+            const Doc* doc = nullptr;
             int                     offset = -1, version = -1, index = -1;
             size_t                  begin = 0, end = 0;
             std::vector<CodeSymbol> symbols;
@@ -134,6 +152,9 @@ namespace Sage {
             const std::u8string s = p.u8string();
             return std::string(s.begin(), s.end());
         }
+
+        // Input actions come from controls.input, which only the engine reads and writes.
+        static bool IsInputSymbol(const CodeSymbol& s) { return s.file.extension() == ".input"; }
 
         static const char* ClickName() {
             return ImGui::GetIO().ConfigMacOSXBehaviors ? "Cmd+click" : "Ctrl+click";
@@ -209,7 +230,7 @@ namespace Sage {
                     if (d->dirty && std::filesystem::equivalent(d->path, file, ec2)) label += " *";
                 }
                 if (ImGui::Selectable((label + "##" + Utf8(file)).c_str(), false)) toOpen = file;
-            };
+                };
 
             ImGui::BeginChild("##scriptfiles", ImVec2(width, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX);
             if (ImGui::Button("Refresh")) { Refresh(); m_signature = 0; m_lastPoll = -10.0; }
@@ -218,8 +239,6 @@ namespace Sage {
             ImGui::Separator();
             if (m_files.empty()) ImGui::TextWrapped("No .cs files in %s", Utf8(m_dir).c_str());
             for (const std::filesystem::path& file : m_files) entry(file, m_dir);
-            std::error_code ec;
-            if (std::filesystem::exists(m_dir / "controls.input", ec)) entry(m_dir / "controls.input", m_dir);
             ImGui::Spacing();
             if (ImGui::TreeNodeEx("Engine API (read only)", ImGuiTreeNodeFlags_SpanAvailWidth)) {
                 for (const std::filesystem::path& file : m_apiFiles) entry(file, m_apiDir);
@@ -298,7 +317,6 @@ namespace Sage {
             CodeEditor::Options options;
             options.font = m_font;
             options.readOnly = d.readOnly;
-            options.plainText = d.path.extension() != ".cs";
             options.highlight = &mark;
             // underline the word under the mouse while Ctrl / Cmd is held (found on the previous frame)
             if (io.KeyCtrl && m_hover.doc == &d && !m_hover.symbols.empty() && m_hover.version == d.version) {
@@ -327,7 +345,7 @@ namespace Sage {
         void HandleMouse(Doc& d) {
             const ImGuiIO& io = ImGui::GetIO();
             const int offset = d.editor.Hovered();
-            if (offset < 0 || d.path.extension() != ".cs") {
+            if (offset < 0) {
                 if (m_hover.doc == &d) m_hover = Hover{};
                 return;
             }
@@ -352,8 +370,14 @@ namespace Sage {
             }
             if (m_pressed >= 0 && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {   // on release, so nothing gets selected there
                 if (m_pressed == static_cast<int>(m_hover.begin)) {
-                    m_goTo = m_hover.symbols.front().file;
-                    m_goToLine = m_hover.symbols.front().line;
+                    const CodeSymbol& target = m_hover.symbols.front();
+                    if (IsInputSymbol(target)) {
+                        if (onOpenInput) onOpenInput(target.kind == CodeSymbol::Kind::Action ? target.name : std::string());
+                    }
+                    else {
+                        m_goTo = target.file;
+                        m_goToLine = target.line;
+                    }
                 }
                 m_pressed = -1;
             }
@@ -386,7 +410,8 @@ namespace Sage {
             }
             if (m_hover.symbols.size() > shown) ImGui::TextDisabled("+ %zu more", m_hover.symbols.size() - shown);
             const CodeSymbol& first = m_hover.symbols.front();
-            ImGui::TextDisabled("%s: %s, line %d", ClickName(), Utf8(first.file.filename()).c_str(), first.line);
+            if (IsInputSymbol(first)) ImGui::TextDisabled("Set up in Input Actions (%s opens it)", ClickName());
+            else ImGui::TextDisabled("%s: %s, line %d", ClickName(), Utf8(first.file.filename()).c_str(), first.line);
             ImGui::EndTooltip();
         }
 
@@ -411,7 +436,7 @@ namespace Sage {
                 const auto t = std::filesystem::last_write_time(file, ec);
                 signature = signature * 1099511628211ull + std::filesystem::hash_value(file);
                 if (!ec) signature = signature * 1099511628211ull + static_cast<std::uint64_t>(t.time_since_epoch().count());
-            };
+                };
             for (const auto& f : m_apiFiles) add(f);
             for (const auto& f : m_files) add(f);
             add(m_dir / "controls.input");
@@ -441,7 +466,7 @@ namespace Sage {
         std::string                        m_status;
         double                             m_lastPoll = -10.0;
 
-        ImFont*               m_font = nullptr;
+        ImFont* m_font = nullptr;
         CodeIndex             m_index;
         std::uint64_t         m_signature = 0;
         int                   m_indexVersion = 0;

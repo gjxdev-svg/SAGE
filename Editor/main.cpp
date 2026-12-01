@@ -124,6 +124,7 @@ public:
 };
 
 int main(int argc, char* argv[]) {
+    Sage::ConsoleLog::CaptureEngineMessages();   // so the Console panel also shows what is logged during startup
 
     ApplicationConfig config;
     config.title = std::string("SAGE Editor v") + SAGE_VERSION + " [" + CMAKE_BUILD_CONFIG + "] HelloWorld";

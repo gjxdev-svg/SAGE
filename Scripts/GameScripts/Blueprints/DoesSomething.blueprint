@@ -2,12 +2,6 @@
   "format": "sage.blueprint",
   "links": [
     {
-      "from": 1,
-      "fromPin": "then",
-      "to": 2,
-      "toPin": "in"
-    },
-    {
       "from": 3,
       "fromPin": "value",
       "to": 2,
@@ -20,9 +14,9 @@
       "toPin": "in"
     },
     {
-      "from": 2,
-      "fromPin": "False",
-      "to": 5,
+      "from": 1,
+      "fromPin": "then",
+      "to": 2,
       "toPin": "in"
     }
   ],
@@ -37,8 +31,8 @@
     {
       "id": 2,
       "type": "Flow.If",
-      "x": 340.0,
-      "y": 53.0
+      "x": 332.47357177734375,
+      "y": -103.79998779296875
     },
     {
       "id": 3,
@@ -58,8 +52,14 @@
     {
       "id": 5,
       "type": "Debug.PrintWarning",
-      "x": 599.0,
-      "y": 146.0
+      "x": 795.0,
+      "y": 162.0
+    },
+    {
+      "id": 6,
+      "type": "Flow.If",
+      "x": 413.6558837890625,
+      "y": 125.88482666015625
     }
   ],
   "version": 1

@@ -78,12 +78,23 @@ namespace Sage {
 
     void Log::Write(LogLevel level, const char* fmt, ...) {
         char message[1024];
-        va_list args;
+        va_list args, again;
         va_start(args, fmt);
-        std::vsnprintf(message, sizeof(message), fmt, args);
+        va_copy(again, args);
+        const int length = std::vsnprintf(message, sizeof(message), fmt, args);
         va_end(args);
 
-        const std::string line = "[" + Timestamp() + "] [" + LevelName(level) + "] " + message;
+        std::string line = "[" + Timestamp() + "] [" + LevelName(level) + "] ";
+        if (length >= static_cast<int>(sizeof(message))) {   // long messages (a script's stack trace) are kept whole
+            std::string whole(static_cast<size_t>(length) + 1, '\0');
+            std::vsnprintf(whole.data(), whole.size(), fmt, again);
+            whole.resize(static_cast<size_t>(length));
+            line += whole;
+        }
+        else {
+            line += message;
+        }
+        va_end(again);
 
         std::lock_guard<std::mutex> lock(SinkMutex());
         if (SinkRef()) SinkRef()(level, line);

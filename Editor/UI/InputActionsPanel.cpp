@@ -256,6 +256,18 @@ namespace Sage {
         m_applied = std::move(now);
     }
 
+    void InputActionsPanel::Show(const std::string& action) {
+        const auto& maps = m_doc->file.maps;
+        for (int m = 0; m < static_cast<int>(maps.size()); ++m) {
+            for (int a = 0; a < static_cast<int>(maps[m].actions.size()); ++a) {
+                if (maps[m].actions[a].name != action) continue;
+                m_sel = Selection{ m, a, -1 };
+                m_search[0] = '\0';   // a search could hide it
+                return;
+            }
+        }
+    }
+
     void InputActionsPanel::Update() {
         if (m_listening && !m_drawn) StopListening();   // the window was closed while waiting for a key
         m_drawn = false;

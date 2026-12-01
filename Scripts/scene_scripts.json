@@ -1,0 +1,10 @@
+{
+  "format": "sage.attachments",
+  "objects": [
+    {
+      "name": "Empty",
+      "script": "DoesSomething"
+    }
+  ],
+  "spawned": []
+}

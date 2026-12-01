@@ -74,6 +74,7 @@ namespace Sage {
         void FixedUpdate(float dt);
         void Render();                         // Draw() of every script; call between Renderer2D Begin/End
         void Reload();                         // unload + load the game assembly, scripts restart
+        void ReloadIfChanged();                // reload now if the game DLL was rebuilt (call before starting to play)
 
     private:
         struct NativeApi;

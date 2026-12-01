@@ -20,6 +20,10 @@ public static class Bootstrap
 
         Native.Api = *(NativeApi*)native;
 
+        // Console.WriteLine and Console.Error from scripts show up in the editor's Console too.
+        Console.SetOut(new ConsoleWriter(LogLevel.Info));
+        Console.SetError(new ConsoleWriter(LogLevel.Error));
+
         var m = (ManagedApi*)managed;
         m->LoadGameAssembly   = &ScriptRuntime.LoadGameAssembly;
         m->UnloadGameAssembly = &ScriptRuntime.UnloadGameAssembly;
@@ -28,6 +32,37 @@ public static class Bootstrap
         m->Update             = &ScriptRuntime.Update;
         m->FixedUpdate        = &ScriptRuntime.FixedUpdate;
         m->Render             = &ScriptRuntime.Render;
+    }
+}
+
+/// <summary>Sends what is written to System.Console to the engine log, one line at a time.</summary>
+internal sealed class ConsoleWriter(LogLevel level) : TextWriter
+{
+    readonly System.Text.StringBuilder _line = new();
+
+    public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+
+    public override void Write(char value)
+    {
+        if (value == '\n') Send();
+        else if (value != '\r') _line.Append(value);
+    }
+
+    public override void Write(string? value)
+    {
+        if (value is null) return;
+        foreach (char c in value) Write(c);
+    }
+
+    public override void Flush()
+    {
+        if (_line.Length > 0) Send();
+    }
+
+    void Send()
+    {
+        Native.Log(level, _line.ToString());
+        _line.Clear();
     }
 }
 
@@ -267,8 +302,12 @@ internal static unsafe class ScriptRuntime
         void Fault(string methodName, Exception e)
         {
             _faulted = true;
-            Api.PrintError($"{_name}.{methodName} threw, script disabled: {e}");
+            Api.PrintError($"{_name}.{methodName} threw, script disabled: {Describe(e)}");
         }
+
+        // The exception and where it happened in the game's code, without the engine's own stack frames.
+        static string Describe(Exception e) =>
+            string.Join('\n', e.ToString().Split('\n').Where(line => !line.Contains("at Sage.Interop."))).TrimEnd();
 
         static T? Find<T>(object script, string name, string signature, params Type[] parameters) where T : Delegate
         {
