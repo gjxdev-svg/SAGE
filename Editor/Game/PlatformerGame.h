@@ -182,7 +182,8 @@ public:
         m_editor->RegisterPanel("Project", [this] { Sage::DrawAssetBrowserPanel(m_editorCtx); }, true);
         m_editor->RegisterPanel("Console", [this] { m_console.Draw(); }, true);
         m_editor->RegisterPanel("Scene", [this] { DrawSceneView(); }, true, kViewFlags, /*noPadding=*/true);
-        m_editor->RegisterPanel("Game", [this] { DrawGameView(); }, true, kViewFlags, /*noPadding=*/true);
+        m_editor->RegisterPanel("Game", [this] { DrawGameView(); }, true, kViewFlags | ImGuiWindowFlags_NoNavInputs,
+                                /*noPadding=*/true);
         m_editor->RegisterPanel("Visual Scripting", [this] { m_visual->Draw(); }, true, ImGuiWindowFlags_NoScrollbar);
         m_editor->RegisterPanel("Script Editor", [this] { m_scriptEditor->Draw(); }, true, ImGuiWindowFlags_NoScrollbar);
         m_editor->RegisterPanel("Platformer", [this] { DrawGameInfo(); }, true);
@@ -211,7 +212,6 @@ public:
     void OnUpdate(float dt) override {
         SAGE_ZONE_N("Game update");
         PollBuild();
-        GiveGameTheKeyboard();
 
         // The scripts size the camera and the HUD from the Game panel (pixels), not from the whole window.
         m_ctx.screenWidth = m_gameView.w > 1.0f ? m_gameView.w : 1280.0f;
@@ -251,7 +251,6 @@ public:
     void OnFixedUpdate(float dt) override {
         if (!m_physics || !m_playing || m_paused) return;
         SAGE_ZONE_N("Game fixed update");
-        GiveGameTheKeyboard();
         m_physics->Update(dt);
         if (m_scripts) m_scripts->FixedUpdate(dt);
     }
@@ -300,14 +299,6 @@ private:
     static constexpr float kGravity = -25.0f;
 
     static Sage::Guid AtlasGuid() { return Sage::Guid{ 0x5341474500000001ull, 0x41544c4153000001ull }; }
-
-    // The Game panel is an ImGui window and ImGui keyboard navigation is on, so ImGui "wants" the keyboard whenever a
-    // panel has focus and the engine hides the keys from the game. While playing with the Game panel focused (and no
-    // text box active) the game gets them. Called before the scripts run, in both OnUpdate and OnFixedUpdate.
-    void GiveGameTheKeyboard() {
-        if (m_playing && m_gameFocused && ImGui::GetCurrentContext() && !ImGui::GetIO().WantTextInput)
-            GetApp().GetInput().SetBlockKeyboard(false);
-    }
 
     // ---- level and play mode ---------------------------------------------------------------------------------------
     // Parses the level and rebuilds the physics world with its static colliders. Entities are not touched.
@@ -705,6 +696,12 @@ private:
     // ---- Game view -----------------------------------------------------------------------------------------------
     void DrawGameView() {
         m_gameFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+
+        // The Game panel is an ImGui window, so ImGui "wants" the keyboard and mouse, and the engine hides them from the
+        // game. The engine reads them at the start of a frame, before any game code runs, so the request to let them
+        // through has to be made here, during the UI, every frame.
+        if (m_playing && m_gameFocused && !ImGui::GetIO().WantTextInput) ImGui::SetNextFrameWantCaptureKeyboard(false);
+        if (m_playing && ImGui::IsWindowHovered()) ImGui::SetNextFrameWantCaptureMouse(false);
 
         ImVec2 size;
         const ImVec2 p0 = BeginView(m_gameView, size);

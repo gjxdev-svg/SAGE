@@ -1,0 +1,66 @@
+{
+  "format": "sage.blueprint",
+  "links": [
+    {
+      "from": 1,
+      "fromPin": "then",
+      "to": 2,
+      "toPin": "in"
+    },
+    {
+      "from": 3,
+      "fromPin": "value",
+      "to": 2,
+      "toPin": "Condition"
+    },
+    {
+      "from": 2,
+      "fromPin": "True",
+      "to": 4,
+      "toPin": "in"
+    },
+    {
+      "from": 2,
+      "fromPin": "False",
+      "to": 5,
+      "toPin": "in"
+    }
+  ],
+  "name": "DoesSomething",
+  "nodes": [
+    {
+      "id": 1,
+      "type": "Event.Update",
+      "x": 60.0,
+      "y": 50.0
+    },
+    {
+      "id": 2,
+      "type": "Flow.If",
+      "x": 340.0,
+      "y": 53.0
+    },
+    {
+      "id": 3,
+      "type": "Input.Pressed",
+      "values": {
+        "key": "Ctrl"
+      },
+      "x": 96.0,
+      "y": 173.0
+    },
+    {
+      "id": 4,
+      "type": "Debug.Print",
+      "x": 613.0,
+      "y": 19.0
+    },
+    {
+      "id": 5,
+      "type": "Debug.PrintWarning",
+      "x": 599.0,
+      "y": 146.0
+    }
+  ],
+  "version": 1
+}

@@ -281,7 +281,7 @@ add_executable(MyEngine
     StatsOverlay.h
     RHIDemoLayer.h
     SceneDemoLayer.h
-    Game/PlatformerGame.h
+    
     Game/PlaceholderArt.h
     Game/DefaultLevel.h
     ${SAGE_RHI_SOURCES}
