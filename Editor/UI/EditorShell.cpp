@@ -133,6 +133,7 @@ namespace Sage {
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
         DrawMenuBar();   // first, so the dockspace below starts under it
+        DrawStatusBar(); // before the dockspace too: the dockspace ends above it
         const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
 
         // First frame: imgui.ini has been loaded by now. Build the default layout when it is from an older layout
@@ -176,6 +177,17 @@ namespace Sage {
         else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) {
             m_commands.Redo();
         }
+    }
+
+    void EditorShell::DrawStatusBar() {
+        if (!m_statusWidget) return;
+        ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const float height = ImGui::GetFrameHeight() + 2.0f;
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 3.0f));
+        if (ImGui::BeginViewportSideBar("##statusbar", viewport, ImGuiDir_Down, height, flags)) m_statusWidget();
+        ImGui::End();
+        ImGui::PopStyleVar();
     }
 
     void EditorShell::DrawMenuBar() {

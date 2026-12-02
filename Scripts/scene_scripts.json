@@ -3,7 +3,7 @@
   "objects": [
     {
       "name": "Empty",
-      "script": "DoesSomething"
+      "script": "ConsoleTest"
     }
   ],
   "spawned": []

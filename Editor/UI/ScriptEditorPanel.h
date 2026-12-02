@@ -61,6 +61,7 @@ namespace Sage {
 
         // Opens a file in a tab (or selects its tab).
         void Open(const std::filesystem::path& file) { OpenAt(file, 0); }
+        void Open(const std::filesystem::path& file, int line) { OpenAt(file, line); }   // the Console jumps to an error
 
         // The file changed on disk (for example the Visual Scripting panel regenerated it).
         void Reload(const std::filesystem::path& file) {

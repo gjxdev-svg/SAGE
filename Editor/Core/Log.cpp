@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <ctime>
 #include <mutex>
 
@@ -21,6 +22,7 @@ namespace Sage {
 
         std::mutex& SinkMutex() { static std::mutex m; return m; }
         Log::Sink& SinkRef() { static Log::Sink s; return s; }
+        Log::EntrySink& EntrySinkRef() { static Log::EntrySink s; return s; }
 
         const char* LevelName(LogLevel l) {
             switch (l) {
@@ -29,6 +31,11 @@ namespace Sage {
             case LogLevel::Error: return "ERROR";
             }
             return "?????";
+        }
+
+        std::string Lower(std::string s) {
+            for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
         }
 
         std::string Timestamp() {
@@ -76,6 +83,107 @@ namespace Sage {
         SinkRef() = std::move(sink);
     }
 
+    void Log::SetEntrySink(EntrySink sink) {
+        std::lock_guard<std::mutex> lock(SinkMutex());
+        EntrySinkRef() = std::move(sink);
+    }
+
+    std::string Log::Clock() { return Timestamp(); }
+
+    LogLevel Log::GuessLevel(const std::string& raw) {
+        const std::string text = Lower(raw);
+        auto has = [&](const char* word) { return text.find(word) != std::string::npos; };
+        if (has("warning") || has("ignored") || has("disabled") || has("skipped") || has("requested but")) return LogLevel::Warn;
+        if (has("failed") || has("error") || has("could not") || has("cannot") || has("invalid") || has("not available"))
+            return LogLevel::Error;
+        return LogLevel::Info;
+    }
+
+    void Log::Split(const std::string& raw, std::string& source, std::string& text) {
+        source = "engine";
+        text = raw;
+
+        auto alpha = [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; };
+        auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '-' || c == '/'; };
+        auto alias = [](std::string name) {
+            const size_t slash = name.find('/');
+            if (slash != std::string::npos) name.resize(slash);   // "rhi/vulkan" -> "rhi"
+            if (name == "scripts") return std::string("script");
+            return name;
+            };
+
+        // "[source] text" and "[Vulkan ERROR] text"
+        if (raw.size() > 3 && raw[0] == '[' && alpha(raw[1])) {
+            const size_t close = raw.find(']');
+            if (close != std::string::npos && close <= 25) {
+                size_t end = 1;
+                while (end < close && word(raw[end])) ++end;
+                if (end > 1) {
+                    source = alias(Lower(raw.substr(1, end - 1)));
+                    size_t at = close + 1;
+                    while (at < raw.size() && raw[at] == ' ') ++at;
+                    text = raw.substr(at);
+                    return;
+                }
+            }
+        }
+
+        // "Scripts: build failed", "RHI/Vulkan: no window": a short single word, a colon and a space
+        const size_t colon = raw.find(": ");
+        if (colon != std::string::npos && colon >= 3 && colon <= 24 && alpha(raw[0])) {
+            bool single = true;
+            for (size_t i = 0; i < colon; ++i) if (!word(raw[i])) { single = false; break; }
+            if (single && colon + 2 < raw.size()) {
+                source = alias(Lower(raw.substr(0, colon)));
+                text = raw.substr(colon + 2);
+            }
+        }
+    }
+
+    LogEntry Log::MakeEntry(LogLevel level, const std::string& raw) {
+        LogEntry entry;
+        entry.level = level;
+        std::string body;
+        Split(raw, entry.source, body);
+        while (!body.empty() && (body.back() == '\n' || body.back() == '\r')) body.pop_back();
+        const size_t nl = body.find('\n');
+        if (nl == std::string::npos) {
+            entry.text = body;
+        }
+        else {
+            entry.text = body.substr(0, nl);
+            entry.detail = body.substr(nl + 1);
+            while (!entry.text.empty() && entry.text.back() == '\r') entry.text.pop_back();
+        }
+        return entry;
+    }
+
+    std::string Log::FormatLine(const LogEntry& entry) {
+        std::string line = "[" + (entry.clock.empty() ? Timestamp() : entry.clock) + "] [" + LevelName(entry.level) + "] ";
+        if (entry.source != "engine" && !entry.source.empty()) line += "[" + entry.source + "] ";
+        line += entry.text;
+        if (!entry.detail.empty()) line += "\n" + entry.detail;
+        return line;
+    }
+
+    void Log::WriteEntry(LogEntry entry) {
+        if (entry.clock.empty()) entry.clock = Timestamp();
+        if (entry.source.empty()) entry.source = "engine";
+        const std::string line = FormatLine(entry);
+
+        std::lock_guard<std::mutex> lock(SinkMutex());
+        if (SinkRef()) {
+            SinkRef()(entry.level, line);   // the old line sink replaces stderr
+        }
+        else if (UseColor() && entry.level != LogLevel::Info) {
+            std::fprintf(stderr, "%s%s\033[0m\n", LevelColor(entry.level), line.c_str());
+        }
+        else {
+            std::fprintf(stderr, "%s\n", line.c_str());
+        }
+        if (EntrySinkRef()) EntrySinkRef()(entry);
+    }
+
     void Log::Write(LogLevel level, const char* fmt, ...) {
         char message[1024];
         va_list args, again;
@@ -84,23 +192,19 @@ namespace Sage {
         const int length = std::vsnprintf(message, sizeof(message), fmt, args);
         va_end(args);
 
-        std::string line = "[" + Timestamp() + "] [" + LevelName(level) + "] ";
+        std::string text;
         if (length >= static_cast<int>(sizeof(message))) {   // long messages (a script's stack trace) are kept whole
             std::string whole(static_cast<size_t>(length) + 1, '\0');
             std::vsnprintf(whole.data(), whole.size(), fmt, again);
             whole.resize(static_cast<size_t>(length));
-            line += whole;
+            text = std::move(whole);
         }
         else {
-            line += message;
+            text = message;
         }
         va_end(again);
 
-        std::lock_guard<std::mutex> lock(SinkMutex());
-        if (SinkRef()) SinkRef()(level, line);
-        else if (UseColor() && level != LogLevel::Info)
-            std::fprintf(stderr, "%s%s\033[0m\n", LevelColor(level), line.c_str());
-        else           std::fprintf(stderr, "%s\n", line.c_str());
+        WriteEntry(MakeEntry(level, text));
     }
 
 } // namespace Sage

@@ -44,6 +44,10 @@ namespace Sage {
         // Drawn in the middle of the main menu bar every frame (the play / pause / step buttons).
         void SetMenuBarWidget(std::function<void()> draw) { m_menuWidget = std::move(draw); }
 
+        // Drawn inside the status bar along the bottom edge of the window every frame (build status, console counts).
+        // Without a widget there is no status bar.
+        void SetStatusBarWidget(std::function<void()> draw) { m_statusWidget = std::move(draw); }
+
         // Rebuilds the default dock layout on the next frame (also available as Window > Reset Layout).
         void ResetLayout() { m_applyLayout = true; }
 
@@ -72,6 +76,7 @@ namespace Sage {
 
         Panel* Find(const std::string& name);
         void   DrawMenuBar();
+        void   DrawStatusBar();
         void   DrawIdeaPopup();
         void   DrawPanels();
         void   HandleShortcuts();
@@ -80,6 +85,7 @@ namespace Sage {
         void   MarkLayoutCurrent() const;
 
         std::function<void()> m_menuWidget;
+        std::function<void()> m_statusWidget;
         bool m_layoutChecked = false;
         bool m_applyLayout = false;
         bool m_blockShortcuts = false;

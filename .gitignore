@@ -16,3 +16,4 @@ imgui.ini
 *.db
 build/
 Library/Tools/
+/Logs/

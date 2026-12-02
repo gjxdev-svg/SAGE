@@ -20,6 +20,7 @@
 #include "Scene/ScriptComponent.h"
 #include "Scene/Tilemap.h"
 #include "Scripting/ScriptEngine.h"
+#include "UI/ConsolePanel.h"
 #include "UI/EditorContext.h"
 #include "UI/EditorPanels.h"
 #include "UI/EditorShell.h"
@@ -69,9 +70,12 @@ public:
         Sage::AssetManager& assets = app.GetAssets();
 
         // Everything that is logged (engine, scripts, builds) also goes to the Console panel and, as before, to stderr.
-        Sage::Log::SetSink([this](Sage::LogLevel level, const std::string& line) {
-            std::fprintf(stderr, "%s\n", line.c_str());
-            m_console.Add(level, ShortPaths(line));
+        // (Log prints to stderr itself; the entry sink adds the Console.)
+        Sage::Log::SetEntrySink([this](const Sage::LogEntry& entry) {
+            Sage::LogEntry copy = entry;
+            copy.text = ShortPaths(copy.text);
+            copy.detail = ShortPaths(copy.detail);
+            m_console.Add(std::move(copy));
             });
 
         // Image assets (png / jpg / bmp / tga) become texture assets, hot-reloaded like everything else.
@@ -95,6 +99,23 @@ public:
         // so it survives restarts and is tracked in Git.
         m_repoRoot = (assets.Root() / "..").lexically_normal();
         m_scriptsDir = m_repoRoot / "Scripts" / "GameScripts";
+
+        // Console: session log file + saved settings in <repo>/Logs, and what a click on a message opens.
+        m_console.SetStorageFolder(m_repoRoot / "Logs");
+        m_console.onOpenFile = [this](const std::string& file, int line) {
+            std::filesystem::path path(reinterpret_cast<const char8_t*>(file.c_str()));   // the Console text is UTF-8
+            if (path.is_relative()) path = m_scriptsDir / path;   // build errors are shown relative to Scripts/GameScripts
+            std::error_code ec;
+            if (!std::filesystem::exists(path, ec)) { SAGE_LOG_WARN("[console] cannot open %s: the file does not exist", file.c_str()); return; }
+            m_editor->OpenPanel("Script Editor", "Console");
+            ImGui::SetWindowFocus("Script Editor");
+            m_scriptEditor->Open(path, line);
+            };
+        m_console.onSelectObject = [this](const std::string& guid) {
+            const Sage::Guid g = Sage::Guid::FromString(guid);
+            if (g.IsValid() && m_scene->FindByGuid(g).id()) m_editorCtx.selected = g;
+            else SAGE_LOG_WARN("[console] that object no longer exists");
+            };
         m_editor = std::make_unique<Sage::EditorShell>(m_repoRoot / "Suggestions" / "suggestions.json");
 
         // Window > Input Actions edits Scripts/GameScripts/controls.input and binds its actions in the engine.
@@ -200,12 +221,13 @@ public:
         m_editor->RegisterPanel("Platformer", [this] { DrawGameInfo(); }, true);
         m_editor->RegisterPanel("2D Profiler", [this] { m_profiler.DrawContents(); }, false);
         m_editor->SetMenuBarWidget([this] { DrawPlayControls(); });
+        m_editor->SetStatusBarWidget([this] { DrawStatusBarContents(); });
     }
 
     void OnDetach() override {
         if (!m_playing && m_attachments && m_scene) m_attachments->SyncFrom(*m_scene);
         GetApp().GetAssets().RemoveListener(m_listener);
-        Sage::Log::SetSink(nullptr);   // the console is about to go away
+        Sage::Log::SetEntrySink(nullptr);   // the console is about to go away
         m_inputActions.reset();
         m_editor.reset();
         m_scripts.reset();    // first: runs OnDestroy on the scripts while the scene and physics still exist
@@ -310,6 +332,11 @@ public:
     }
 
     void OnUI() override {
+        m_console.Update();   // queued messages become rows (also when the Console panel is closed)
+        if (m_console.TakePauseRequest() && m_playing && !m_paused) {
+            m_paused = true;
+            SAGE_LOG_WARN("[editor] paused: an error was logged (Console > Options > Pause on Error)");
+        }
         if (!ImGui::GetCurrentContext() || !m_renderer || !m_physics) return;
 
         if (m_startAfterBuild) {   // the build that Play started has finished
@@ -427,6 +454,8 @@ private:
 
     void StartPlay() {
         if (m_playing) return;
+        m_console.OnPlayStarted();   // clears the Console when "Clear on Play" is on
+        SAGE_LOG_INFO("[editor] Play started");
         if (m_scripts) m_scripts->ReloadIfChanged();   // use what was just built
         m_attachments->SyncFrom(*m_scene);
         WarnAboutIdleBlueprints();
@@ -445,6 +474,7 @@ private:
 
     void StopPlay() {
         if (!m_playing) return;
+        SAGE_LOG_INFO("[editor] Play stopped");
         m_playing = false;
         m_paused = false;
         m_holdAttach = false;
@@ -628,6 +658,41 @@ private:
         }
         else {
             SAGE_LOG_ERROR("Scripts: cannot build: %s", error.c_str());
+        }
+    }
+
+    // The strip along the bottom of the window: script build status, how many errors / warnings / messages the Console
+    // holds (click to open it) and the newest message.
+    void DrawStatusBarContents() {
+        ImGui::AlignTextToFramePadding();
+        if (m_build.IsRunning())               ImGui::TextColored(ImVec4(1.0f, 0.81f, 0.29f, 1.0f), "Scripts: building...");
+        else if (!m_failedStamp.empty())       ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.38f, 1.0f), "Scripts: build errors");
+        else                                   ImGui::TextColored(ImVec4(0.55f, 0.85f, 0.55f, 1.0f), "Scripts: OK");
+
+        const Sage::ConsoleCounts counts = m_console.Counts();
+        auto chip = [&](const char* word, int n, ImVec4 color) {
+            ImGui::SameLine(0.0f, 14.0f);
+            char label[48];
+            std::snprintf(label, sizeof(label), "%s %d###status_%s", word, n, word);
+            ImGui::PushStyleColor(ImGuiCol_Text, n > 0 ? color : ImVec4(color.x, color.y, color.z, 0.45f));
+            if (ImGui::SmallButton(label)) m_showConsole = true;
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open the Console");
+            };
+        chip("Errors", counts.errors, ImVec4(1.0f, 0.42f, 0.38f, 1.0f));
+        chip("Warnings", counts.warnings, ImVec4(1.0f, 0.81f, 0.29f, 1.0f));
+        chip("Messages", counts.messages, ImVec4(0.68f, 0.69f, 0.72f, 1.0f));
+
+        Sage::LogLevel level{};
+        std::string latest;
+        if (m_console.Latest(level, latest)) {
+            ImGui::SameLine(0.0f, 18.0f);
+            const ImVec4 color = level == Sage::LogLevel::Error ? ImVec4(1.0f, 0.42f, 0.38f, 1.0f)
+                : level == Sage::LogLevel::Warn ? ImVec4(1.0f, 0.81f, 0.29f, 1.0f)
+                : ImVec4(0.68f, 0.69f, 0.72f, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, color);
+            ImGui::TextUnformatted(latest.c_str());   // clipped by the bar when it is too long
+            ImGui::PopStyleColor();
         }
     }
 
