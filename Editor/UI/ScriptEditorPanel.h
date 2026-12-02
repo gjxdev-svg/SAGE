@@ -238,7 +238,7 @@ namespace Sage {
             if (ImGui::Button("Refresh")) { Refresh(); m_signature = 0; m_lastPoll = -10.0; }
             ImGui::SameLine();
             if (ImGui::Button("New script")) { m_newName[0] = 0; m_newError.clear(); m_openNew = true; }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Makes the script's code file (Name.cs) and its blueprint (Blueprints/Name.blueprint + Name.g.cs).");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Makes a new script: one file, Name.cs. Open it in Visual Scripting to see and edit the same code as nodes.");
             ImGui::SameLine();
             ImGui::TextDisabled("%zu files", m_files.size());
             DrawNewScriptPopup(toOpen);
@@ -254,7 +254,7 @@ namespace Sage {
             if (!toOpen.empty()) Open(toOpen);
         }
 
-        // "New script": one class in two files. The code half opens, ready to type in.
+        // "New script": one file, Name.cs. It opens, ready to type in; Visual Scripting shows the same code as nodes.
         void DrawNewScriptPopup(std::filesystem::path& toOpen) {
             if (m_openNew) { ImGui::OpenPopup("New script##scriptnew"); m_openNew = false; }
             if (!ImGui::BeginPopup("New script##scriptnew")) return;
@@ -272,7 +272,7 @@ namespace Sage {
                 }
                 else {
                     for (const std::string& f : made.created) SAGE_LOG_INFO("[script] created %s", f.c_str());
-                    m_status = std::string("Created ") + m_newName + ".cs and its blueprint";
+                    m_status = std::string("Created ") + m_newName + ".cs";
                     Refresh();
                     toOpen = ScriptFiles::HandPath(m_dir, m_newName);
                     ImGui::CloseCurrentPopup();

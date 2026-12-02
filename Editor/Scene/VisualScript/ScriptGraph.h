@@ -15,6 +15,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <list>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -32,6 +33,7 @@ namespace Sage {
         PinType        type = PinType::Float;
         nlohmann::json defaultValue;      // data inputs only
         std::string    suggest;           // string pins: "inputs" (keys / mouse buttons / actions) or "actions"
+        bool           acceptsAny = false; // Print and friends: any value (number, true/false, text) plugs in and is shown
     };
 
     struct NodeDesc {
@@ -51,14 +53,27 @@ namespace Sage {
         bool        pure = true;
     };
 
-    const NodeDesc* FindNodeDesc(const std::string& type);
-    const std::vector<NodeDesc>& AllNodeDescs();
+    const NodeDesc* FindNodeDesc(const std::string& type);   // the built-in library, then the open script's own functions
+    const std::vector<NodeDesc>& AllNodeDescs();                          // the built-in library only
+
+    // The methods you wrote in the open script ("My Functions"). ScriptSource finds them in the .cs and registers them when it
+    // reads or writes it, so they can be placed as nodes. They are not part of AllNodeDescs(); use AllNodeDescPtrs() to see both.
+    // Setting an identical list again changes nothing (pointers stay valid).
+    void                         SetUserNodeDescs(std::vector<NodeDesc> descs);
+    const std::list<NodeDesc>& UserNodeDescs();
+    std::vector<const NodeDesc*> AllNodeDescPtrs();                       // library + the script's own functions
     const std::vector<std::string>& NodeCategories();   // in palette order
 
     const char* PinTypeName(PinType type);
 
-    // Can a value of type 'from' be plugged into a pin of type 'to'? (Int fits a Float pin, nothing else converts.)
+    // {"expr": "..."}: a value that is C# text, not a literal
+    bool IsExprValue(const nlohmann::json& v);
+    nlohmann::json MakeExprValue(const std::string& text);
+
+    // Can a value of type 'from' be plugged into a pin of type 'to'? (Int fits a Float pin, nothing else converts.) A pin that
+    // acceptsAny (Print) takes every data type.
     bool PinTypesCompatible(PinType from, PinType to);
+    bool PinAccepts(PinType from, const PinDesc& pin);
 
     // Plain-English help for a pin, for its hover tooltip. Examples:
     //   input  Float: "Float input. Accepts a Float or an Int value."
@@ -73,8 +88,19 @@ namespace Sage {
         int         id = 0;
         std::string type;
         float       x = 0.0f, y = 0.0f;                        // position on the canvas
-        std::map<std::string, nlohmann::json> values;          // typed values of unconnected data inputs (missing = the pin's default)
+        // Typed values of unconnected data inputs (missing = the pin's default). A value can also be {"expr": "C# text"}: an
+        // expression that was written in the code and has no node. It is emitted exactly as written.
+        std::map<std::string, nlohmann::json> values;
+
+        // What keeps the code you wrote byte for byte when the graph writes it back (set when a script is read from its .cs):
+        std::string lead;       // comment lines written right above the statement (event nodes: unused)
+        std::string trail;      // a comment after the statement on the same line (event nodes: comments at the end of the method)
+        std::string raw;        // the statement exactly as written (actions only)
+        std::string rawHash;    // HashText() of what the generator would write for it then; the raw text is used while they match
     };
+
+    // A short stable hash of a text (16 hex digits). Used to notice that code changed.
+    std::string HashText(const std::string& text);
 
     struct GraphLink {
         int         from = 0;      // node that owns the output (flow out or data out)
@@ -99,6 +125,14 @@ namespace Sage {
         std::unordered_map<int, std::vector<int>> nodeLines;   // node id -> 0-based line numbers in 'text'
         std::vector<Diagnostic> diagnostics;
         bool HasErrors() const;
+
+        // The inside of each event method ("Start", "Update" ...), indented for a method at the left edge (8 spaces). A method
+        // that has an event node but nothing connected is here with no lines. ScriptSource writes these into the script's .cs.
+        struct Body {
+            std::vector<std::string>                   lines;
+            std::unordered_map<int, std::vector<int>>  nodeLines;   // node id -> 0-based line numbers in 'lines'
+        };
+        std::map<std::string, Body> bodies;
     };
 
     class ScriptGraph {

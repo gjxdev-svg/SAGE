@@ -176,15 +176,25 @@ namespace Sage {
             v.push_back(ValueNode("Time.GameTime", "GameTime", "Time", "Seconds of gameplay since the scripts were loaded.", {}, T::Float, "GameTime()"));
 
             // ---- Debug ----
-            v.push_back(ActionNode("Debug.Print", "Print", "Debug", "Writes a message to the Console.",
+            v.push_back(ActionNode("Debug.Print", "Print", "Debug", "Writes a message to the Console. Plug in any value: text, a number, true/false.",
                 { In("text", T::String, "Hello") }, "Print({text})"));
-            v.push_back(ActionNode("Debug.PrintWarning", "PrintWarning", "Debug", "Writes a yellow warning to the Console.",
+            v.back().inputs[0].acceptsAny = true;
+            v.push_back(ActionNode("Debug.PrintWarning", "PrintWarning", "Debug", "Writes a yellow warning to the Console. Plug in any value.",
                 { In("text", T::String, "Careful") }, "PrintWarning({text})"));
+            v.back().inputs[0].acceptsAny = true;
 
             // ---- Screen ----
             v.push_back(ActionNode("Screen.DrawText", "DrawText", "Screen", "Draws text on screen; (0, 0) is the bottom-left corner. Use it in Draw.",
                 { In("text", T::String, "Text"), In("x", T::Float, 20.0), In("y", T::Float, 20.0), In("size", T::Float, 24.0) },
                 "DrawText({text}, {x}, {y}, {size})"));
+
+            // ---- Code: a line of your own C# in the middle of the flow ----
+            {
+                NodeDesc d = ActionNode("Code.Statement", "Code", "Code",
+                    "Your own C# code. Edit it in the code editor; it is written to the script exactly as it is here.",
+                    { In("code", T::String, "// your code") }, "{code}");
+                v.push_back(std::move(d));
+            }
 
             // ---- Objects ----
             v.push_back(ActionNode("Objects.Destroy", "Destroy", "Objects", "Removes this object.", {}, "Destroy()"));
@@ -207,6 +217,7 @@ namespace Sage {
         }
 
         bool ValueMatches(PinType t, const json& v) {
+            if (IsExprValue(v)) return true;   // C# text written in the code: any pin takes it
             switch (t) {
             case PinType::Bool:   return v.is_boolean();
             case PinType::Int:
@@ -223,18 +234,64 @@ namespace Sage {
 
     } // namespace
 
+    namespace {
+        std::list<NodeDesc>& UserDescs() { static std::list<NodeDesc> list; return list; }
+
+        bool SameDesc(const NodeDesc& a, const NodeDesc& b) {
+            if (a.type != b.type || a.title != b.title || a.doc != b.doc || a.kind != b.kind || a.emit != b.emit || a.pure != b.pure) return false;
+            if (a.inputs.size() != b.inputs.size() || a.outputs.size() != b.outputs.size()) return false;
+            for (size_t i = 0; i < a.inputs.size(); ++i)
+                if (a.inputs[i].name != b.inputs[i].name || a.inputs[i].type != b.inputs[i].type || a.inputs[i].defaultValue != b.inputs[i].defaultValue) return false;
+            for (size_t i = 0; i < a.outputs.size(); ++i)
+                if (a.outputs[i].name != b.outputs[i].name || a.outputs[i].type != b.outputs[i].type) return false;
+            return true;
+        }
+    }
+
     const NodeDesc* FindNodeDesc(const std::string& type) {
         for (const NodeDesc& d : Library()) if (d.type == type) return &d;
+        for (const NodeDesc& d : UserDescs()) if (d.type == type) return &d;
         return nullptr;
+    }
+
+    void SetUserNodeDescs(std::vector<NodeDesc> descs) {
+        std::list<NodeDesc>& now = UserDescs();
+        bool same = now.size() == descs.size();
+        if (same) {
+            size_t i = 0;
+            for (const NodeDesc& d : now) if (!SameDesc(d, descs[i++])) { same = false; break; }
+        }
+        if (same) return;
+        now.assign(descs.begin(), descs.end());
+    }
+
+    const std::list<NodeDesc>& UserNodeDescs() { return UserDescs(); }
+
+    std::vector<const NodeDesc*> AllNodeDescPtrs() {
+        std::vector<const NodeDesc*> all;
+        for (const NodeDesc& d : Library()) all.push_back(&d);
+        for (const NodeDesc& d : UserDescs()) all.push_back(&d);
+        return all;
     }
 
     const std::vector<NodeDesc>& AllNodeDescs() { return Library(); }
 
     const std::vector<std::string>& NodeCategories() {
         static const std::vector<std::string> cats = {
-            "Events", "Logic", "Input", "Movement", "Physics", "Sprites", "Camera", "Math", "Time", "Debug", "Screen", "Objects" };
+            "Events", "Logic", "Input", "Movement", "Physics", "Sprites", "Camera", "Math", "Time", "Debug", "Screen", "Objects", "Code", "My Functions", "My Variables" };
         return cats;
     }
+
+    std::string HashText(const std::string& text) {
+        unsigned long long h = 1469598103934665603ULL;
+        for (const char c : text) { h ^= static_cast<unsigned char>(c); h *= 1099511628211ULL; }
+        char buf[24];
+        std::snprintf(buf, sizeof(buf), "%016llx", h);
+        return buf;
+    }
+
+    bool IsExprValue(const json& v) { return v.is_object() && v.contains("expr") && v["expr"].is_string(); }
+    json MakeExprValue(const std::string& text) { return json{ { "expr", text } }; }
 
     const char* PinTypeName(PinType t) {
         switch (t) {
@@ -250,6 +307,11 @@ namespace Sage {
     bool PinTypesCompatible(PinType from, PinType to) {
         if (from == to) return true;
         return from == PinType::Int && to == PinType::Float;
+    }
+
+    bool PinAccepts(PinType from, const PinDesc& pin) {
+        if (pin.acceptsAny && from != PinType::Flow) return true;
+        return PinTypesCompatible(from, pin.type);
     }
 
     std::string PinHelpText(PinType type, bool isOutput) {
@@ -392,6 +454,7 @@ namespace Sage {
 
         bool inFlow = false;
         PinType inType = PinType::Flow;
+        bool inAny = false;
         if (toPin == kFlowInPin && db->flowIn) {
             inFlow = true;
         }
@@ -399,10 +462,11 @@ namespace Sage {
             const PinDesc* p = FindInput(*db, toPin);
             if (!p) return fail("That is not an input pin.");
             inType = p->type;
+            inAny = p->acceptsAny;
         }
 
         if (outFlow != inFlow) return fail("Flow pins connect to flow pins, value pins to value pins.");
-        if (!outFlow && !PinTypesCompatible(outType, inType)) {
+        if (!outFlow && !inAny && !PinTypesCompatible(outType, inType)) {
             if (why) *why = std::string(PinTypeName(outType)) + " cannot plug into a " + PinTypeName(inType) + " pin.";
             return false;
         }
@@ -478,6 +542,9 @@ namespace Sage {
             o["type"] = n.type;
             o["x"] = n.x;
             o["y"] = n.y;
+            if (!n.lead.empty())    o["lead"] = n.lead;
+            if (!n.trail.empty())   o["trail"] = n.trail;
+            if (!n.raw.empty()) { o["raw"] = n.raw; o["rawHash"] = n.rawHash; }
             if (!n.values.empty()) {
                 json vals = json::object();
                 for (const auto& [k, v] : n.values) vals[k] = v;
@@ -521,6 +588,10 @@ namespace Sage {
                 n.y = static_cast<float>(GetNumber(o, "y", 0.0));
                 if (n.id <= 0 || n.type.empty() || g.Find(n.id)) { warn("Skipped a node with a missing or repeated id."); continue; }
 
+                n.lead = GetString(o, "lead", "");
+                n.trail = GetString(o, "trail", "");
+                n.raw = GetString(o, "raw", "");
+                n.rawHash = GetString(o, "rawHash", "");
                 if (const auto vt = o.find("values"); vt != o.end() && vt->is_object())
                     for (const auto& [k, v] : vt->items()) n.values[k] = v;
 
@@ -653,6 +724,29 @@ namespace Sage {
             return r;
         }
 
+        bool IsBlank(char c) { return c == ' ' || c == '\t'; }
+
+        // A comment after a statement: as typed (with its leading spaces) when read from code, one space otherwise.
+        std::string TrailText(const std::string& trail) {
+            if (trail.empty()) return "";
+            return IsBlank(trail.front()) ? trail : " " + trail;
+        }
+
+        std::vector<std::string> SplitLines(const std::string& text) {
+            std::vector<std::string> v;
+            if (text.empty()) return v;
+            size_t at = 0;
+            while (at <= text.size()) {
+                const size_t nl = text.find('\n', at);
+                std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                v.push_back(std::move(line));
+                if (nl == std::string::npos) break;
+                at = nl + 1;
+            }
+            return v;
+        }
+
         // "(a > b)" -> "a > b" (only when the first '(' closes at the very end).
         std::string StripOuterParens(const std::string& s) {
             if (s.size() < 2 || s.front() != '(' || s.back() != ')') return s;
@@ -714,7 +808,12 @@ namespace Sage {
                         EmitFlows(g.FlowTargets(events[i]->id, "then"), 2);
                     }
 
-                    if (lines.size() == bodyStart) {   // nothing connected: no method
+                    // trailing comments of the method (kept on the event node when the script was read)
+                    for (const GraphNode* e : events)
+                        for (const std::string& tl : SplitLines(e->trail)) Add(2, tl == " " ? std::string() : tl, { e->id });
+
+                    if (lines.size() == bodyStart) {   // nothing connected: no method (but ScriptSource still knows the event exists)
+                        out.bodies[desc->emit] = {};
                         lines.resize(mark);
                         lineNodes.resize(mark);
                         continue;
@@ -725,6 +824,13 @@ namespace Sage {
                         lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(at), std::string(8, ' ') + "var " + local.name + " = " + local.expr + ";");
                         lineNodes.insert(lineNodes.begin() + static_cast<std::ptrdiff_t>(at), WithUsed(local.node, local.used));
                         ++at;
+                    }
+                    {
+                        GeneratedCode::Body& body = out.bodies[desc->emit];
+                        for (size_t li = bodyStart; li < lines.size(); ++li) {
+                            body.lines.push_back(lines[li]);
+                            for (const int id : lineNodes[li]) body.nodeLines[id].push_back(static_cast<int>(li - bodyStart));
+                        }
                     }
                     Add(1, "}", {});
                     for (const GraphNode* e : events) lineNodes[methodStart].push_back(e->id);   // selecting the event lights up the signature
@@ -770,6 +876,7 @@ namespace Sage {
 
             std::string Literal(const PinDesc& pin, const GraphNode& node, bool force) const {
                 const json v = g.GetValue(node, pin);
+                if (IsExprValue(v)) return v["expr"].get<std::string>();
                 switch (pin.type) {
                 case PinType::Bool:   return v.get<bool>() ? "true" : "false";
                 case PinType::Int:    return std::to_string(static_cast<long long>(std::llround(v.get<double>())));
@@ -872,8 +979,9 @@ namespace Sage {
                         const std::vector<int> t = g.FlowTargets(cur, "True");
                         const std::vector<int> f = g.FlowTargets(cur, "False");
 
-                        if (t.empty() && !f.empty()) Add(indent, "if (!(" + cond + "))", WithUsed(cur, used));
-                        else                         Add(indent, "if (" + cond + ")", WithUsed(cur, used));
+                        for (const std::string& ll : SplitLines(node->lead)) Add(indent, ll == " " ? std::string() : ll, { cur });
+                        if (t.empty() && !f.empty()) Add(indent, "if (!(" + cond + "))" + TrailText(node->trail), WithUsed(cur, used));
+                        else                         Add(indent, "if (" + cond + ")" + TrailText(node->trail), WithUsed(cur, used));
                         Add(indent, "{", { cur });
                         EmitFlows(t.empty() ? f : t, indent + 1);
                         Add(indent, "}", { cur });
@@ -887,8 +995,24 @@ namespace Sage {
                     }
 
                     std::vector<int> used;
-                    const std::string stmt = Fill(*node, *desc, used, 0);
-                    Add(indent, stmt + ";", WithUsed(cur, used));
+                    for (const std::string& ll : SplitLines(node->lead)) Add(indent, ll == " " ? std::string() : ll, { cur });
+                    if (node->type == "Code.Statement") {
+                        // your own code, exactly as written (all its lines)
+                        const PinDesc* codePin = FindInput(*desc, "code");
+                        const json cv = codePin ? g.GetValue(*node, *codePin) : json("");
+                        const std::string codeText = cv.is_string() ? cv.get<std::string>() : std::string();
+                        std::vector<std::string> codeLines = SplitLines(codeText);
+                        if (codeLines.empty()) codeLines.push_back("");
+                        for (size_t ci = 0; ci < codeLines.size(); ++ci)
+                            Add(indent, codeLines[ci] + (ci + 1 == codeLines.size() ? TrailText(node->trail) : std::string()), { cur });
+                    }
+                    else {
+                        const std::string stmt = Fill(*node, *desc, used, 0);
+                        // A statement that still reads the same as when it was read from the code keeps the way you wrote it.
+                        std::string text = stmt + ";";
+                        if (!node->raw.empty() && HashText(text) == node->rawHash) text = node->raw;
+                        Add(indent, text + TrailText(node->trail), WithUsed(cur, used));
+                    }
 
                     const std::vector<int> next = g.FlowTargets(cur, "then");
                     if (next.size() == 1) { cur = next[0]; continue; }

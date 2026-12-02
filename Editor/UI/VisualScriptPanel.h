@@ -10,9 +10,11 @@
 // The "Runs on" row says which objects run the blueprint: a blueprint that is on no object does nothing.
 
 #include "Scene/VisualScript/ScriptGraph.h"
+#include "Scene/VisualScript/ScriptSource.h"
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -34,8 +36,8 @@ namespace Sage {
 
         std::function<void()>                              onBuild;       // the Build button
         std::function<bool()>                              isBuilding;
-        std::function<void(const std::filesystem::path&)>  onGenerated;   // a .g.cs was (re)written
-        std::function<void(const std::filesystem::path&)>  onOpenCode;    // "View C#": show the generated file in the Script Editor
+        std::function<void(const std::filesystem::path&)>  onGenerated;   // the script's .cs was changed by the graph (not just its layout)
+        std::function<void(const std::filesystem::path&)>  onOpenCode;    // "Code": show the script in the Script Editor
 
         // Which objects run a script class, and changing that.
         std::function<std::vector<RunTarget>(const std::string& className)>     runsOn;
@@ -60,10 +62,12 @@ namespace Sage {
         void Rescan();
         void Open(const std::filesystem::path& path);
         bool Save();
-        void UpgradeFiles();
+        void LoadFromText(bool resetView);   // m_source -> m_graph
+        std::filesystem::path LayoutPath() const;   // <scripts>/Layout/<Name>.layout.json
+        void RefreshCode();                  // the C# shown underneath, and which lines belong to which node
+        void PollDisk();                     // the code editor (or Visual Studio) changed the file
         bool Create(const std::string& name, bool example, std::string& error);
-        std::filesystem::path BlueprintsDir() const { return m_dir / "Blueprints"; }
-        static std::filesystem::path GeneratedPath(const std::filesystem::path& blueprint);
+        std::filesystem::path BlueprintsDir() const { return m_dir / "Blueprints"; }   // old three-file scripts only
         void LoadSuggestions();
         void SetStatus(std::string text, bool error);
 
@@ -99,6 +103,16 @@ namespace Sage {
         bool                  m_statusError = false;
         double                m_statusTime = 0.0;
         bool                  m_autoOpened = false;
+
+        std::set<std::string> m_loggedWarnings;         // read warnings already shown in the Console (once each)
+        std::string           m_layout;                 // Layout/<Name>.layout.json: where the nodes sit (not part of the .cs)
+        std::string           m_source;                 // the .cs as it is on disk (what Save() rewrites the event methods of)
+        std::filesystem::file_time_type m_mtime{};
+        double                m_saveAt = 0.0;
+        double                m_lastPoll = 0.0;
+        std::set<std::string> m_migrateFailed;          // old scripts that could not be merged (reported once)
+        bool                  m_saveBlocked = false;    // the graph has problems: it is not written until they are fixed
+        std::map<std::string, std::pair<std::filesystem::file_time_type, bool>> m_scriptCache;   // path -> (mtime, derives from Script)
 
         ScriptGraph           m_graph;
         GeneratedCode         m_code;

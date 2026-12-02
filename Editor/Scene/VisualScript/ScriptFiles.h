@@ -23,19 +23,25 @@ namespace Sage {
         };
 
         // The new-script template (the user can edit it in preferences later; $SCRIPTNAME$ is replaced).
-        static const char*  DefaultScriptTemplate();
+        static const char* DefaultScriptTemplate();
         static std::string  ApplyTemplate(const std::string& templateText, const std::string& className);
 
         static std::filesystem::path HandPath(const std::filesystem::path& scriptsDir, const std::string& name);
         static std::filesystem::path BlueprintPath(const std::filesystem::path& scriptsDir, const std::string& name);
+        // <Scripts>/Layout/<Name>.layout.json: where the nodes sit on the canvas (kept out of the .cs).
+        static std::filesystem::path LayoutPath(const std::filesystem::path& scriptsDir, const std::string& name);
         static std::filesystem::path GeneratedPath(const std::filesystem::path& scriptsDir, const std::string& name);
 
         // Why a name cannot be used for a new script ("" = fine).
         static std::string  CheckNewName(const std::filesystem::path& scriptsDir, const std::string& name);
 
-        // A new script: the code half, the blueprint and the generated half. Nothing is overwritten.
+        // A new script: just <n>.cs. Nothing is overwritten.
         static Result Create(const std::filesystem::path& scriptsDir, const std::string& name, bool jumpExample = false,
-                             const std::string& templateText = "");
+            const std::string& templateText = "");
+
+        // Old three-file script -> one .cs. The blueprint's code runs first in each event, as it did when the two halves
+        // were combined. ok = false and no error: nothing to migrate.
+        static Result MigrateLegacy(const std::filesystem::path& scriptsDir, const std::string& name);
 
         // A blueprint that has no code half yet (made by an older editor): writes <Name>.cs. true when it was written.
         static bool   EnsureCodeHalf(const std::filesystem::path& scriptsDir, const std::string& name, const std::string& templateText = "");

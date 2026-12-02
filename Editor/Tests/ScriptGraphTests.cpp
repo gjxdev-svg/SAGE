@@ -407,18 +407,17 @@ namespace {
     std::string Slurp(const std::filesystem::path& p) { std::ifstream in(p, std::ios::binary); std::stringstream ss; ss << in.rdbuf(); return ss.str(); }
 }
 
-TEST(ScriptFiles_CreateMakesBothHalvesAndTheBlueprint) {
+TEST(ScriptFiles_CreateMakesOneFile) {
     const auto dir = Fresh("sage_scriptfiles_1");
     const ScriptFiles::Result r = ScriptFiles::Create(dir, "Hero");
     CHECK(r.ok);
-    CHECK(r.created.size() == 3);
+    CHECK(r.created.size() == 1);
     const std::string hand = Slurp(ScriptFiles::HandPath(dir, "Hero"));
     CHECK(Contains(hand, "public sealed partial class Hero : Script"));
     CHECK(Contains(hand, "void Start()") && Contains(hand, "void Update()"));
     CHECK(!Contains(hand, "$SCRIPTNAME$"));
-    const std::string gen = Slurp(ScriptFiles::GeneratedPath(dir, "Hero"));
-    CHECK(Contains(gen, "public sealed partial class Hero : Script"));
-    CHECK(std::filesystem::exists(ScriptFiles::BlueprintPath(dir, "Hero")));
+    CHECK(!std::filesystem::exists(ScriptFiles::GeneratedPath(dir, "Hero")));     // no second half
+    CHECK(!std::filesystem::exists(ScriptFiles::BlueprintPath(dir, "Hero")));     // no separate blueprint file
 
     CHECK(!ScriptFiles::Create(dir, "Hero").ok);                       // never overwrites
     CHECK(!ScriptFiles::Create(dir, "hero").ok);                       // same name in another case

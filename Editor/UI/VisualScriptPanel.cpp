@@ -3,6 +3,7 @@
 
 #include "Core/Log.h"
 #include "Scene/VisualScript/ScriptFiles.h"
+#include "Scene/VisualScript/ScriptSource.h"
 #include "UI/EditorProject.h"   // PathToUtf8
 
 #ifndef IMGUI_DEFINE_MATH_OPERATORS
@@ -125,6 +126,8 @@ namespace Sage {
             if (c == "Time")     return IM_COL32(70, 70, 120, 255);
             if (c == "Screen")   return IM_COL32(50, 92, 118, 255);
             if (c == "Objects")  return IM_COL32(120, 52, 78, 255);
+            if (c == "My Functions") return IM_COL32(110, 70, 150, 255);   // your own methods
+            if (c == "My Variables") return IM_COL32(150, 90, 60, 255);    // your own fields and properties
             return IM_COL32(80, 80, 80, 255);
         }
 
@@ -237,10 +240,10 @@ namespace Sage {
     }
 
     void VisualScriptPanel::SaveIfDirty() {
-        if (!m_dirty || !m_loadError.empty() || m_path.empty()) return;
+        if (!m_dirty || !m_loadError.empty() || m_path.empty() || m_saveBlocked) return;
         Save();
         if (m_code.HasErrors())
-            SAGE_LOG_WARN("Blueprint '%s' has problems (marked ! in Visual Scripting), so its C# was not updated",
+            SAGE_LOG_WARN("Script '%s' has graph problems (marked ! in Visual Scripting), so the graph was not written to its .cs",
                 PathToUtf8(m_path.stem()).c_str());
     }
 
@@ -248,10 +251,6 @@ namespace Sage {
         m_status = std::move(text);
         m_statusError = error;
         m_statusTime = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
-    }
-
-    fs::path VisualScriptPanel::GeneratedPath(const fs::path& blueprint) {
-        return blueprint.parent_path() / (blueprint.stem().string() + ".g.cs");
     }
 
     void VisualScriptPanel::LoadSuggestions() {
@@ -274,14 +273,39 @@ namespace Sage {
         }
     }
 
+    // The scripts: every .cs that has a class deriving from Script. Old three-file scripts are folded into one first.
     void VisualScriptPanel::Rescan() {
-        m_entries.clear();
         std::error_code ec;
-        const fs::path dir = BlueprintsDir();
-        if (fs::exists(dir, ec)) {
-            for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-                if (!it->is_regular_file(ec) || it->path().extension() != ".blueprint") continue;
-                m_entries.push_back({ fs::relative(it->path(), dir, ec).replace_extension("").generic_string(), it->path() });
+        const fs::path blueprints = BlueprintsDir();
+        if (fs::exists(blueprints, ec)) {
+            std::vector<std::string> legacy;
+            for (fs::directory_iterator it(blueprints, ec), end; !ec && it != end; it.increment(ec))
+                if (it->is_regular_file(ec) && it->path().extension() == ".blueprint") legacy.push_back(it->path().stem().string());
+            for (const std::string& name : legacy) {
+                if (m_migrateFailed.count(name)) continue;
+                const ScriptFiles::Result r = ScriptFiles::MigrateLegacy(m_dir, name);
+                if (r.ok) {
+                    SAGE_LOG_INFO("[script] %s is one file now: its blueprint was merged into %s.cs (the old files were kept as .migrated)", name.c_str(), name.c_str());
+                    if (m_path == ScriptFiles::HandPath(m_dir, name)) m_mtime = {};   // reload it
+                    if (onGenerated) onGenerated(ScriptFiles::HandPath(m_dir, name));
+                }
+                else { m_migrateFailed.insert(name); SAGE_LOG_ERROR("[script] could not merge blueprint %s into one file: %s", name.c_str(), r.error.c_str()); }
+            }
+        }
+
+        m_entries.clear();
+        if (fs::exists(m_dir, ec)) {
+            for (fs::recursive_directory_iterator it(m_dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+                const std::string dirName = it->path().filename().string();
+                if (it->is_directory(ec) && (dirName == "obj" || dirName == "bin" || dirName == "Blueprints")) { it.disable_recursion_pending(); continue; }
+                if (!it->is_regular_file(ec) || it->path().extension() != ".cs") continue;
+                const std::string key = it->path().string();
+                const auto t = fs::last_write_time(it->path(), ec);
+                auto cached = m_scriptCache.find(key);
+                if (cached == m_scriptCache.end() || cached->second.first != t)
+                    cached = m_scriptCache.insert_or_assign(key, std::make_pair(t, ScriptSource::DerivesFromScript(ReadFile(it->path())))).first;
+                if (!cached->second.second) continue;
+                m_entries.push_back({ fs::relative(it->path(), m_dir, ec).replace_extension("").generic_string(), it->path() });
             }
         }
         std::sort(m_entries.begin(), m_entries.end(), [](const Entry& a, const Entry& b) { return Lower(a.label) < Lower(b.label); });
@@ -292,85 +316,143 @@ namespace Sage {
 
         m_path = path;
         m_dirty = false;
-        m_loadError.clear();
-        m_loadWarnings.clear();
+        m_saveBlocked = false;
         m_undo.clear();
         m_redo.clear();
         m_selected.clear();
         m_order.clear();
         m_link = {};
-
-        const json doc = json::parse(ReadFile(path), nullptr, false);
-        ScriptGraph g;
-        std::string error;
-        if (doc.is_discarded()) m_loadError = "The file is not valid JSON.";
-        else if (!ScriptGraph::FromJson(doc, g, &error, &m_loadWarnings)) m_loadError = error;
-
-        if (m_loadError.empty()) m_graph = std::move(g);
-        else m_graph = ScriptGraph::MakeEmpty(path.stem().string());   // shown read-only; never saved over the broken file
-        m_graph.name = path.stem().string();                           // the file name is the class name
-
-        m_zoom = 1.0f;
-        m_panX = m_panY = 24.0f;
-        m_fitZoom = 0.7f;   // show the whole graph, without making it hard to read
-
-        m_code = m_graph.GenerateCSharp();
-        m_codeLines.clear();
-        std::istringstream in(m_code.text);
-        for (std::string l; std::getline(in, l);) m_codeLines.push_back(l);
+        m_source = ReadFile(path);
+        m_layout = ReadFile(LayoutPath());
+        std::error_code ec;
+        m_mtime = fs::last_write_time(path, ec);
         m_status.clear();
-        if (m_loadError.empty()) UpgradeFiles();
+        LoadFromText(true);
+        // An older file still ends with the "// #sage-graph" line: the next save moves it to the layout file.
+        if (m_loadError.empty() && ScriptSource::HasEmbeddedLayout(m_source)) {
+            m_dirty = true;
+            m_saveAt = ImGui::GetCurrentContext() ? ImGui::GetTime() + 0.4 : 0.0;
+        }
     }
 
-    // A blueprint made before scripts had two halves: add the code half (<Name>.cs) and write the generated half in the new
-    // "partial class / Blueprint_Update" form, so both compile together.
-    void VisualScriptPanel::UpgradeFiles() {
-        const std::string name = m_path.stem().string();
-        if (ScriptFiles::EnsureCodeHalf(m_dir, name))
-            SAGE_LOG_INFO("[script] created %s.cs, the code half of blueprint %s (write your own Start / Update there)", name.c_str(), name.c_str());
-        if (m_code.HasErrors()) return;
-        const fs::path gen = GeneratedPath(m_path);
-        if (!fs::exists(gen) || ReadFile(gen) != m_code.text) {
-            if (WriteIfChanged(gen, m_code.text) && onGenerated) onGenerated(gen);
+    fs::path VisualScriptPanel::LayoutPath() const { return m_dir / "Layout" / (m_path.stem().string() + ".layout.json"); }
+
+    // m_source -> m_graph. Used when a script is opened and whenever the file changed under us.
+    void VisualScriptPanel::LoadFromText(bool resetView) {
+        m_loadError.clear();
+        m_loadWarnings.clear();
+        const std::string cls = m_path.stem().string();
+        ScriptSource::ReadResult r = ScriptSource::Read(m_source, cls, m_layout);
+        if (!r.foundClass) m_loadError = r.warnings.empty() ? "No class that derives from Script was found." : r.warnings.front();
+        else m_loadWarnings = r.warnings;
+        for (const std::string& w : m_loadWarnings)   // e.g. "No node for 'where': ..." once per script, not on every reload
+            if (m_loggedWarnings.insert(m_path.stem().string() + "|" + w).second) SAGE_LOG_WARN("[script] %s: %s", m_path.stem().string().c_str(), w.c_str());
+
+        if (m_loadError.empty()) m_graph = std::move(r.graph);
+        else m_graph = ScriptGraph::MakeEmpty(cls);   // shown read-only; never written over the file
+        m_graph.name = cls;
+        m_selected.clear();
+        m_link = {};
+
+        if (resetView) {
+            m_zoom = 1.0f;
+            m_panX = m_panY = 24.0f;
+            m_fitZoom = 0.7f;   // show the whole graph, without making it hard to read
         }
+        RefreshCode();
+    }
+
+    // What the file would contain with the graph as it is now: shown underneath, and the source of the node -> line map.
+    void VisualScriptPanel::RefreshCode() {
+        const ScriptSource::WriteResult w = ScriptSource::Write(m_source, m_graph);
+        m_code = GeneratedCode{};
+        m_code.diagnostics = w.diagnostics;
+        const std::string& shown = w.ok ? w.text : m_source;
+        if (w.ok) m_code.nodeLines = w.nodeLines;
+        else m_code.diagnostics.push_back({ Diagnostic::Severity::Error, 0, w.error });
+        m_code.text = shown;
+        m_codeLines.clear();
+        std::istringstream in(shown);
+        for (std::string l; std::getline(in, l);) m_codeLines.push_back(l);
+    }
+
+    // The code editor (or Visual Studio, or git) changed the file: show it.
+    void VisualScriptPanel::PollDisk() {
+        if (m_path.empty()) return;
+        std::error_code ec;
+        const auto t = fs::last_write_time(m_path, ec);
+        if (ec || t == m_mtime) return;
+        m_mtime = t;
+        const std::string text = ReadFile(m_path);
+        if (text == m_source) return;
+        if (m_dirty) {
+            SAGE_LOG_WARN("[script] %s.cs changed while the graph had unsaved edits: showing the file's version", m_path.stem().string().c_str());
+            m_dirty = false;
+        }
+        m_source = text;
+        m_saveBlocked = false;
+        m_undo.clear();
+        m_redo.clear();
+        LoadFromText(false);
+        SetStatus("Updated from the code.", false);
     }
 
     bool VisualScriptPanel::Save() {
         if (m_path.empty() || !m_loadError.empty()) return false;
-        m_code = m_graph.GenerateCSharp();
-        if (!WriteIfChanged(m_path, m_graph.ToJson().dump(2) + "\n")) {
-            SetStatus("Could not write " + PathToUtf8(m_path), true);
+        std::error_code ec;
+        // somebody else wrote the file since we read it: theirs wins, so typed code is never lost
+        if (fs::exists(m_path, ec) && ReadFile(m_path) != m_source) {
+            SAGE_LOG_WARN("[script] %s.cs changed on disk; the graph edits made since were dropped", m_path.stem().string().c_str());
+            m_source = ReadFile(m_path);
+            m_mtime = fs::last_write_time(m_path, ec);
+            m_dirty = false;
+            LoadFromText(false);
             return false;
+        }
+
+        const ScriptSource::WriteResult w = ScriptSource::Write(m_source, m_graph);
+        if (!w.ok) { SetStatus(w.error, true); return false; }
+        m_code.diagnostics = w.diagnostics;
+        if (w.HasErrors()) {
+            m_saveBlocked = true;
+            SetStatus("Not written to the .cs yet: fix the problems marked ! first.", true);
+            return false;
+        }
+
+        auto withoutLayout = [](const std::string& t) {
+            const size_t at = t.rfind(ScriptSource::TrailerPrefix());
+            return at == std::string::npos ? t : t.substr(0, at);
+            };
+        const bool codeChanged = withoutLayout(w.text) != withoutLayout(m_source);
+        const bool layoutLineRemoved = ScriptSource::HasEmbeddedLayout(m_source);   // the old line at the end of the file goes away now
+        if (w.text != m_source) {
+            if (!WriteIfChanged(m_path, w.text)) {
+                SetStatus("Could not write " + PathToUtf8(m_path), true);
+                return false;
+            }
+            m_source = w.text;
+            m_mtime = fs::last_write_time(m_path, ec);
+        }
+        if (w.layout != m_layout) {   // where the nodes sit: its own small file, so the script holds only code
+            if (!WriteIfChanged(LayoutPath(), w.layout)) SAGE_LOG_WARN("[script] could not write %s (node positions are not saved)", PathToUtf8(LayoutPath()).c_str());
+            else m_layout = w.layout;
         }
         m_dirty = false;
-        if (m_code.HasErrors()) {
-            SetStatus("Saved, but the C# was not updated: fix the problems marked ! first.", true);
-            return true;
-        }
-        if (ScriptFiles::EnsureCodeHalf(m_dir, m_path.stem().string()))
-            SAGE_LOG_INFO("[script] created %s.cs, the code half of blueprint %s", m_path.stem().string().c_str(), m_path.stem().string().c_str());
-        const fs::path gen = GeneratedPath(m_path);
-        const bool existed = fs::exists(gen);
-        const bool changed = !existed || ReadFile(gen) != m_code.text;
-        if (!WriteIfChanged(gen, m_code.text)) {
-            SetStatus("Could not write " + PathToUtf8(gen), true);
-            return false;
-        }
-        SetStatus(changed ? "Saved. Press Play to use it." : "Saved.", false);
-        if (changed && onGenerated) onGenerated(gen);
+        SetStatus(codeChanged ? "Saved to the script. Press Play to use it." : "Saved.", false);
+        if ((codeChanged || layoutLineRemoved) && onGenerated) onGenerated(m_path);
         return true;
     }
 
     bool VisualScriptPanel::Create(const std::string& name, bool example, std::string& error) {
         for (const Entry& e : m_entries)
-            if (Lower(fs::path(e.label).stem().string()) == Lower(name)) { error = "A blueprint with that name already exists."; return false; }
+            if (Lower(fs::path(e.label).stem().string()) == Lower(name)) { error = "A script with that name already exists."; return false; }
 
-        // One script, two halves: Name.cs (yours), Blueprints/Name.blueprint and Blueprints/Name.g.cs (generated).
+        // One script, one file: Name.cs. The graph is a view of it.
         const ScriptFiles::Result made = ScriptFiles::Create(m_dir, name, example);
         if (!made.ok) { error = made.error; return false; }
         for (const std::string& f : made.created) SAGE_LOG_INFO("[script] created %s", f.c_str());
-        const fs::path path = BlueprintsDir() / (name + ".blueprint");
-        if (onGenerated) onGenerated(GeneratedPath(path));
+        const fs::path path = ScriptFiles::HandPath(m_dir, name);
+        if (onGenerated) onGenerated(path);
         Rescan();
         Open(path);
         return true;
@@ -381,10 +463,9 @@ namespace Sage {
     // ============================================================================================================
     void VisualScriptPanel::GraphChanged() {
         m_dirty = true;
-        m_code = m_graph.GenerateCSharp();
-        m_codeLines.clear();
-        std::istringstream in(m_code.text);
-        for (std::string l; std::getline(in, l);) m_codeLines.push_back(l);
+        m_saveBlocked = false;
+        m_saveAt = ImGui::GetCurrentContext() ? ImGui::GetTime() + 0.4 : 0.0;   // written to the .cs a moment after the last change
+        RefreshCode();
     }
 
     void VisualScriptPanel::PushUndo(json before) {
@@ -475,6 +556,8 @@ namespace Sage {
 
         const double now = ImGui::GetTime();
         if (now - m_lastScan > 2.0) { m_lastScan = now; Rescan(); }
+        if (now - m_lastPoll > 0.4) { m_lastPoll = now; PollDisk(); }
+        if (m_dirty && !m_saveBlocked && now >= m_saveAt && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) SaveIfDirty();
         if (!m_autoOpened) {
             m_autoOpened = true;
             if (!m_entries.empty()) Open(m_entries.front().path);
@@ -487,18 +570,18 @@ namespace Sage {
 
         if (m_path.empty()) {
             ImGui::Spacing();
-            ImGui::TextUnformatted("No blueprint is open.");
-            ImGui::TextWrapped("A blueprint is a graph of nodes. It turns into a normal C# script (Blueprints/<Name>.g.cs) that "
-                "runs on the objects you give it to.");
+            ImGui::TextUnformatted("No script is open.");
+            ImGui::TextWrapped("The graph is another way to see and edit a script's C# code (<Name>.cs). Nodes you add write code into the file; "
+                "code you type in the Script Editor shows up here as nodes.");
             ImGui::Spacing();
-            if (PrimaryButton("New blueprint...")) m_openNew = true;
+            if (PrimaryButton("New script...")) m_openNew = true;
             m_pinch.factor = 1.0f;
             DrawPopups();
             return;
         }
 
         if (m_loadError.empty()) DrawRunsOn();
-        else ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "Cannot open this blueprint: %s (it is shown empty and will not be saved over)", m_loadError.c_str());
+        else ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "Cannot read this script as a graph: %s (it is shown empty and the file will not be touched)", m_loadError.c_str());
 
         const float spacing = ImGui::GetStyle().ItemSpacing.y;
         const float captionH = ImGui::GetTextLineHeightWithSpacing() * 2.0f + 2.0f;
@@ -546,7 +629,7 @@ namespace Sage {
         const bool open = !m_path.empty();
         const bool editable = open && m_loadError.empty();
 
-        std::string preview = "Select a blueprint";
+        std::string preview = "Select a script";
         for (const Entry& e : m_entries) if (e.path == m_path) preview = e.label;
         if (m_dirty) preview += " *";
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 13.0f);
@@ -557,7 +640,7 @@ namespace Sage {
         }
         SameLineIfFits(ButtonWidth("New"), right);
         if (ImGui::Button("New")) m_openNew = true;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("New blueprint");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("New script");
         if (!open) return;
 
         ImGui::BeginDisabled(!editable);
@@ -575,7 +658,7 @@ namespace Sage {
 
         const bool building = isBuilding && isBuilding();
         const char* buildLabel = building ? "Building..." : "Build";
-        ToolbarDivider(ButtonWidth(buildLabel) + ButtonWidth("View C#") + ImGui::GetStyle().ItemSpacing.x, right);
+        ToolbarDivider(ButtonWidth(buildLabel) + ButtonWidth("Code") + ImGui::GetStyle().ItemSpacing.x, right);
         ImGui::BeginDisabled(!onBuild || building);
         if (ImGui::Button(buildLabel)) { SaveIfDirty(); onBuild(); }
         ImGui::EndDisabled();
@@ -583,7 +666,7 @@ namespace Sage {
             ImGui::SetTooltip("Saves, then compiles all C# scripts.\nPlay does this by itself; use it to reload a running game.");
         ImGui::SameLine();
         ImGui::BeginDisabled(!onOpenCode);
-        if (ImGui::Button("View C#")) { SaveIfDirty(); onOpenCode(GeneratedPath(m_path)); }
+        if (ImGui::Button("Code")) { SaveIfDirty(); onOpenCode(m_path); }
         ImGui::EndDisabled();
         ImGui::EndDisabled();   // editable
 
@@ -729,7 +812,8 @@ namespace Sage {
         ImGui::Spacing();
         if (!needle.empty()) {
             bool any = false;
-            for (const NodeDesc& d : AllNodeDescs()) {
+            for (const NodeDesc* dp : AllNodeDescPtrs()) {
+                const NodeDesc& d = *dp;
                 if (Lower(d.title).find(needle) == std::string::npos && Lower(d.category).find(needle) == std::string::npos) continue;
                 const ImVec2 p = ImGui::GetCursorScreenPos();
                 dot(ImVec2(p.x + ImGui::GetFontSize() * 0.4f, p.y + ImGui::GetTextLineHeight() * 0.5f), d.category);
@@ -749,7 +833,7 @@ namespace Sage {
                 dot(ImVec2(p.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::GetFontSize() * 0.35f,
                     p.y + ImGui::GetTextLineHeight() * 0.5f), cat);
                 if (!isOpen) continue;
-                for (const NodeDesc& d : AllNodeDescs()) if (d.category == cat) item(d);
+                for (const NodeDesc* d : AllNodeDescPtrs()) if (d->category == cat) item(*d);
                 ImGui::TreePop();
             }
         }
@@ -777,13 +861,13 @@ namespace Sage {
         if (needle.empty()) {
             for (const std::string& cat : NodeCategories()) {
                 if (!ImGui::BeginMenu(cat.c_str())) continue;
-                for (const NodeDesc& d : AllNodeDescs()) if (d.category == cat) item(d, false);
+                for (const NodeDesc* d : AllNodeDescPtrs()) if (d->category == cat) item(*d, false);
                 ImGui::EndMenu();
             }
         }
         else {
-            for (const NodeDesc& d : AllNodeDescs())
-                if (Lower(d.title).find(needle) != std::string::npos || Lower(d.category).find(needle) != std::string::npos) item(d, true);
+            for (const NodeDesc* d : AllNodeDescPtrs())
+                if (Lower(d->title).find(needle) != std::string::npos || Lower(d->category).find(needle) != std::string::npos) item(*d, true);
         }
         ImGui::EndPopup();
     }
@@ -1009,6 +1093,21 @@ namespace Sage {
                     const float fh = ImGui::GetFrameHeight();
                     ImGui::SetCursorScreenPos(ImVec2(box.min.x + wx, box.min.y + top * s + (kRowH * s - fh) * 0.5f));
                     const json v = m_graph.GetValue(*gn, pin);
+                    if (IsExprValue(v) || gn->type == "Code.Statement") {
+                        // C# text from the script: shown as it is. It is edited in the code editor, so a long line can never be cut here.
+                        const std::string full = IsExprValue(v) ? v["expr"].get<std::string>() : (v.is_string() ? v.get<std::string>() : std::string());
+                        std::string first = full;
+                        if (const size_t nl = first.find('\n'); nl != std::string::npos) first = first.substr(0, nl) + " ...";
+                        char shown[256];
+                        std::snprintf(shown, sizeof(shown), "%s", first.c_str());
+                        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(150, 200, 150, 255));
+                        ImGui::SetNextItemWidth(ww);
+                        ImGui::InputText("##v", shown, sizeof(shown), ImGuiInputTextFlags_ReadOnly);
+                        ImGui::PopStyleColor();
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n\nThis is C# code from your script. Edit it in the code editor (the Code button), or plug a wire into this pin.", full.c_str());
+                        ImGui::PopID();
+                        continue;
+                    }
                     json nv = v;
                     bool changed = false;
                     switch (pin.type) {
@@ -1329,10 +1428,10 @@ namespace Sage {
         if (m_openNew) {
             m_newName[0] = '\0';
             m_newError.clear();
-            ImGui::OpenPopup("New blueprint");
+            ImGui::OpenPopup("New script");
             m_openNew = false;
         }
-        if (ImGui::BeginPopupModal("New blueprint", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (ImGui::BeginPopupModal("New script", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::TextUnformatted("Name (this is also the C# class name):");
             if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
             const bool enter = ImGui::InputText("##name", m_newName, sizeof(m_newName), ImGuiInputTextFlags_EnterReturnsTrue);

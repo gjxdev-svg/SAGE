@@ -1,9 +1,11 @@
 // Put this file in Editor/Scene/VisualScript/ScriptFiles.cpp
 #include "Scene/VisualScript/ScriptFiles.h"
 #include "Scene/VisualScript/ScriptGraph.h"
+#include "Scene/VisualScript/ScriptSource.h"
 
 #include <cctype>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 namespace Sage {
@@ -92,22 +94,60 @@ namespace Sage {
         return "";
     }
 
+    fs::path ScriptFiles::LayoutPath(const fs::path& dir, const std::string& name) { return dir / "Layout" / (name + ".layout.json"); }
+
     ScriptFiles::Result ScriptFiles::Create(const fs::path& dir, const std::string& name, bool example, const std::string& templateText) {
         Result r;
         r.error = CheckNewName(dir, name);
         if (!r.error.empty()) return r;
 
-        const ScriptGraph g = example ? ScriptGraph::MakeJumpExample(name) : ScriptGraph::MakeEmpty(name);
-        const GeneratedCode code = g.GenerateCSharp();
-        const struct { fs::path path; std::string text; const char* shown; } files[] = {
-            { BlueprintPath(dir, name), g.ToJson().dump(2) + "\n", "Blueprints/" },
-            { GeneratedPath(dir, name), code.text, "Blueprints/" },
-            { HandPath(dir, name), ApplyTemplate(templateText, name), "" },
-        };
-        for (const auto& f : files) {
-            if (!Write(f.path, f.text)) { r.error = "Could not write " + f.path.string(); return r; }
-            r.created.push_back(std::string(f.shown) + f.path.filename().string());
+        std::string text = ApplyTemplate(templateText, name), layout;
+        if (example) {
+            const ScriptSource::WriteResult w = ScriptSource::Write(text, ScriptGraph::MakeJumpExample(name));
+            if (w.ok) { text = w.text; layout = w.layout; }
         }
+        const fs::path path = HandPath(dir, name);
+        if (!Write(path, text)) { r.error = "Could not write " + path.string(); return r; }
+        if (!layout.empty()) Write(LayoutPath(dir, name), layout);
+        r.created.push_back(path.filename().string());
+        r.ok = true;
+        return r;
+    }
+
+    ScriptFiles::Result ScriptFiles::MigrateLegacy(const fs::path& dir, const std::string& name) {
+        Result r;
+        std::error_code ec;
+        const fs::path bp = BlueprintPath(dir, name), gen = GeneratedPath(dir, name), hand = HandPath(dir, name);
+        if (!fs::exists(bp, ec)) return r;   // nothing to migrate
+
+        const nlohmann::json doc = nlohmann::json::parse(Read(bp), nullptr, false);
+        ScriptGraph g;
+        std::string error;
+        if (doc.is_discarded() || !ScriptGraph::FromJson(doc, g, &error)) { r.error = "Blueprint " + name + " could not be read: " + error; return r; }
+        g.name = name;
+
+        EnsureCodeHalf(dir, name);
+        std::string text = Read(hand);
+        if (text.empty()) { r.error = "Could not read " + hand.string(); return r; }
+
+        // the blueprint's code goes first in every event, like when the two halves ran one after the other
+        const GeneratedCode code = g.GenerateCSharp();
+        std::map<std::string, std::vector<std::string>> lines;
+        for (const auto& [method, body] : code.bodies) lines[method] = body.lines;
+        text = ScriptSource::PrependToMethods(text, name, lines);
+
+        if (text.find("using static Sage.Api;") == std::string::npos) text = "using static Sage.Api;\n" + text;
+
+        // read it back as a graph and write that, so the layout file is there
+        const ScriptSource::ReadResult read = ScriptSource::Read(text, name);
+        const ScriptSource::WriteResult w = ScriptSource::Write(text, read.graph);
+        if (w.ok) text = w.text;
+        if (!Write(hand, text)) { r.error = "Could not write " + hand.string(); return r; }
+        if (w.ok) Write(LayoutPath(dir, name), w.layout);
+
+        fs::rename(bp, fs::path(bp.string() + ".migrated"), ec);
+        if (fs::exists(gen, ec)) fs::rename(gen, fs::path(gen.string() + ".migrated"), ec);   // two classes with the same methods would not compile
+        r.created.push_back(hand.filename().string());
         r.ok = true;
         return r;
     }
