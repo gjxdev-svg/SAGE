@@ -60,6 +60,7 @@ namespace Sage {
         void Rescan();
         void Open(const std::filesystem::path& path);
         bool Save();
+        void UpgradeFiles();
         bool Create(const std::string& name, bool example, std::string& error);
         std::filesystem::path BlueprintsDir() const { return m_dir / "Blueprints"; }
         static std::filesystem::path GeneratedPath(const std::filesystem::path& blueprint);
@@ -123,6 +124,8 @@ namespace Sage {
         bool                  m_dragMoved = false;
         int                   m_addOffset = 0;
 
+        std::string           m_toast;                  // "Float cannot plug into a Bool pin." shown on the canvas for a moment
+        double                m_toastUntil = 0.0;
         struct LinkDrag { bool active = false; int node = 0; std::string pin; bool fromOutput = true; } m_link;
 
         float                 m_menuX = 0.0f, m_menuY = 0.0f;

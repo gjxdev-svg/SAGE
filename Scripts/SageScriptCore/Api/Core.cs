@@ -22,6 +22,7 @@ public static partial class Api
         Current = default;
         FrameTime = ElapsedTime = 0f;
         s_warned.Clear();
+        s_locations.Clear();
         s_actions.Clear();
         s_actionTypes.Clear();
     }

@@ -4,6 +4,10 @@
     {
       "name": "Empty",
       "script": "ConsoleTest"
+    },
+    {
+      "name": "Empty",
+      "script": "Test1"
     }
   ],
   "spawned": []

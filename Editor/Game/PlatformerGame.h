@@ -75,6 +75,7 @@ public:
             Sage::LogEntry copy = entry;
             copy.text = ShortPaths(copy.text);
             copy.detail = ShortPaths(copy.detail);
+            copy.file = ShortPaths(copy.file);   // scripts report absolute paths; the Console shows them relative to Scripts/GameScripts
             m_console.Add(std::move(copy));
             });
 

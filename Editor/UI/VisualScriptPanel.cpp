@@ -2,6 +2,7 @@
 #include "UI/VisualScriptPanel.h"
 
 #include "Core/Log.h"
+#include "Scene/VisualScript/ScriptFiles.h"
 #include "UI/EditorProject.h"   // PathToUtf8
 
 #ifndef IMGUI_DEFINE_MATH_OPERATORS
@@ -318,6 +319,20 @@ namespace Sage {
         std::istringstream in(m_code.text);
         for (std::string l; std::getline(in, l);) m_codeLines.push_back(l);
         m_status.clear();
+        if (m_loadError.empty()) UpgradeFiles();
+    }
+
+    // A blueprint made before scripts had two halves: add the code half (<Name>.cs) and write the generated half in the new
+    // "partial class / Blueprint_Update" form, so both compile together.
+    void VisualScriptPanel::UpgradeFiles() {
+        const std::string name = m_path.stem().string();
+        if (ScriptFiles::EnsureCodeHalf(m_dir, name))
+            SAGE_LOG_INFO("[script] created %s.cs, the code half of blueprint %s (write your own Start / Update there)", name.c_str(), name.c_str());
+        if (m_code.HasErrors()) return;
+        const fs::path gen = GeneratedPath(m_path);
+        if (!fs::exists(gen) || ReadFile(gen) != m_code.text) {
+            if (WriteIfChanged(gen, m_code.text) && onGenerated) onGenerated(gen);
+        }
     }
 
     bool VisualScriptPanel::Save() {
@@ -332,6 +347,8 @@ namespace Sage {
             SetStatus("Saved, but the C# was not updated: fix the problems marked ! first.", true);
             return true;
         }
+        if (ScriptFiles::EnsureCodeHalf(m_dir, m_path.stem().string()))
+            SAGE_LOG_INFO("[script] created %s.cs, the code half of blueprint %s", m_path.stem().string().c_str(), m_path.stem().string().c_str());
         const fs::path gen = GeneratedPath(m_path);
         const bool existed = fs::exists(gen);
         const bool changed = !existed || ReadFile(gen) != m_code.text;
@@ -345,22 +362,15 @@ namespace Sage {
     }
 
     bool VisualScriptPanel::Create(const std::string& name, bool example, std::string& error) {
-        if (name.empty() || ScriptGraph::ClassNameFor(name) != name) {
-            error = "Use letters, digits and _ only (not starting with a digit, not a C# keyword).";
-            return false;
-        }
-        const fs::path path = BlueprintsDir() / (name + ".blueprint");
-        std::error_code ec;
-        if (fs::exists(path, ec) || fs::exists(m_dir / (name + ".cs"), ec)) { error = "A script with that name already exists."; return false; }
         for (const Entry& e : m_entries)
             if (Lower(fs::path(e.label).stem().string()) == Lower(name)) { error = "A blueprint with that name already exists."; return false; }
 
-        const ScriptGraph g = example ? ScriptGraph::MakeJumpExample(name) : ScriptGraph::MakeEmpty(name);
-        if (!WriteIfChanged(path, g.ToJson().dump(2) + "\n")) { error = "Could not write " + PathToUtf8(path); return false; }
-        const GeneratedCode code = g.GenerateCSharp();
-        const fs::path gen = GeneratedPath(path);
-        WriteIfChanged(gen, code.text);
-        if (onGenerated) onGenerated(gen);
+        // One script, two halves: Name.cs (yours), Blueprints/Name.blueprint and Blueprints/Name.g.cs (generated).
+        const ScriptFiles::Result made = ScriptFiles::Create(m_dir, name, example);
+        if (!made.ok) { error = made.error; return false; }
+        for (const std::string& f : made.created) SAGE_LOG_INFO("[script] created %s", f.c_str());
+        const fs::path path = BlueprintsDir() / (name + ".blueprint");
+        if (onGenerated) onGenerated(GeneratedPath(path));
         Rescan();
         Open(path);
         return true;
@@ -1081,7 +1091,7 @@ namespace Sage {
                     }
                 }
                 if (ImGui::IsItemHovered() && !m_link.active)
-                    tip = std::string(PinTypeName(pin.type)) + (pin.output ? " (output): drag to connect" : " (input): drag to connect");
+                    tip = PinHelpText(pin.type, pin.output) + "\nDrag from here to connect.";
             }
             ImGui::PopID();
         }
@@ -1108,27 +1118,78 @@ namespace Sage {
                 // find the pin the wire would connect to
                 const float reach = std::max(14.0f, 18.0f * s);
                 const PinInfo* best = nullptr; const NodeBox* bestBox = nullptr; float bestD = reach * reach;
-                std::string why;
+                std::string why;                       // why the closest pin in reach refuses the wire
+                const NodeBox* overBox = nullptr;      // the node under the mouse (for a drop on its body)
                 for (const NodeBox& b : boxes) {
                     if (b.id == m_link.node) continue;
+                    if (mouse.x >= b.min.x && mouse.x <= b.max.x && mouse.y >= b.min.y && mouse.y <= b.max.y) overBox = &b;
                     for (const PinInfo& p : b.pins) {
-                        if (p.output == m_link.fromOutput) continue;
+                        if (p.output == m_link.fromOutput) continue;   // an output only meets inputs and the other way round
                         const float dd = (mouse.x - p.pos.x) * (mouse.x - p.pos.x) + (mouse.y - p.pos.y) * (mouse.y - p.pos.y);
                         std::string w;
                         const bool ok = m_link.fromOutput ? m_graph.CanConnect(m_link.node, m_link.pin, b.id, p.name, &w)
                             : m_graph.CanConnect(b.id, p.name, m_link.node, m_link.pin, &w);
-                        if (ok) dl->AddCircle(p.pos, 9.0f * s, IM_COL32(120, 230, 140, 130), 0, 1.5f);
-                        if (dd < bestD) { if (ok) { best = &p; bestBox = &b; bestD = dd; } else why = w; }
+                        if (ok) {
+                            dl->AddCircle(p.pos, 9.0f * s, IM_COL32(120, 230, 140, 160), 0, 1.5f);          // fits: green ring
+                        }
+                        else {                                                                              // does not fit: greyed out with a red cross
+                            const float r = 6.5f * s;
+                            dl->AddCircleFilled(p.pos, r + 1.5f * s, IM_COL32(24, 25, 30, 215));
+                            dl->AddLine(p.pos + ImVec2(-r * 0.6f, -r * 0.6f), p.pos + ImVec2(r * 0.6f, r * 0.6f), IM_COL32(235, 90, 85, 200), 1.6f * s);
+                            dl->AddLine(p.pos + ImVec2(-r * 0.6f, r * 0.6f), p.pos + ImVec2(r * 0.6f, -r * 0.6f), IM_COL32(235, 90, 85, 200), 1.6f * s);
+                        }
+                        if (dd < bestD) { if (ok) { best = &p; bestBox = &b; bestD = dd; why.clear(); } else { why = w; } }
                     }
                 }
                 if (best) dl->AddCircle(best->pos, 10.0f * s, IM_COL32(120, 255, 150, 255), 0, 2.5f);
-                else if (!why.empty()) tip = why;
+
+                // A line at the bottom of the canvas always says what letting go here would do.
+                std::string verdict; bool verdictOk = false;
+                if (best) { verdict = "Release to connect."; verdictOk = true; }
+                else if (!why.empty()) verdict = why;
+                else if (overBox) verdict = "Release on a pin. Green rings show where this wire fits.";
+                else verdict = std::string("Drag to a pin with a green ring. This is a ") + PinTypeName(t) + (m_link.fromOutput ? " output." : " input.");
+                {
+                    const ImVec2 ts = ImGui::CalcTextSize(verdict.c_str());
+                    const ImVec2 p0(origin.x + 12.0f, origin.y + size.y - ts.y - 22.0f);
+                    dl->AddRectFilled(p0 - ImVec2(8, 5), p0 + ts + ImVec2(8, 5), IM_COL32(18, 19, 24, 235), 4.0f);
+                    dl->AddRect(p0 - ImVec2(8, 5), p0 + ts + ImVec2(8, 5), verdictOk ? IM_COL32(120, 230, 140, 255) : IM_COL32(235, 90, 85, 255), 4.0f);
+                    dl->AddText(p0, verdictOk ? IM_COL32(150, 245, 165, 255) : IM_COL32(255, 150, 145, 255), verdict.c_str());
+                }
 
                 if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {   // released
+                    std::string refused;
                     if (best) {
-                        if (m_link.fromOutput) m_graph.Connect(m_link.node, m_link.pin, bestBox->id, best->name);
-                        else                   m_graph.Connect(bestBox->id, best->name, m_link.node, m_link.pin);
-                        GraphChanged();
+                        const bool made = m_link.fromOutput ? m_graph.Connect(m_link.node, m_link.pin, bestBox->id, best->name, &refused)
+                            : m_graph.Connect(bestBox->id, best->name, m_link.node, m_link.pin, &refused);
+                        if (made) GraphChanged();
+                    }
+                    else if (!why.empty()) {
+                        refused = why;                                           // let go on a pin that does not fit
+                    }
+                    else if (overBox) {                                          // let go on the node itself: use the first pin that fits
+                        const PinInfo* pick = nullptr;
+                        for (const PinInfo& p : overBox->pins) {
+                            if (p.output == m_link.fromOutput) continue;
+                            const bool ok = m_link.fromOutput ? m_graph.CanConnect(m_link.node, m_link.pin, overBox->id, p.name)
+                                : m_graph.CanConnect(overBox->id, p.name, m_link.node, m_link.pin);
+                            if (ok) { pick = &p; break; }
+                        }
+                        if (pick) {
+                            if (m_link.fromOutput) m_graph.Connect(m_link.node, m_link.pin, overBox->id, pick->name);
+                            else                   m_graph.Connect(overBox->id, pick->name, m_link.node, m_link.pin);
+                            GraphChanged();
+                        }
+                        else {
+                            refused = std::string("'") + (overBox->desc ? overBox->desc->title : "That node") + "' has no " +
+                                (m_link.fromOutput ? "input" : "output") + " that takes a " + PinTypeName(t) + " " +
+                                (m_link.fromOutput ? "output." : "input.");
+                        }
+                    }
+                    if (!refused.empty()) {
+                        m_toast = refused;
+                        m_toastUntil = ImGui::GetTime() + 4.0;
+                        SAGE_LOG_WARN("[blueprint] could not connect: %s", refused.c_str());
                     }
                     if (m_graph.ToJson() != m_editSnapshot) PushUndo(m_editSnapshot);
                     m_link = {};
@@ -1136,6 +1197,17 @@ namespace Sage {
             }
             else {
                 m_link = {};
+            }
+        }
+
+        if (!m_toast.empty()) {   // the reason the last wire was refused, for a few seconds
+            if (ImGui::GetTime() > m_toastUntil) m_toast.clear();
+            else {
+                const ImVec2 ts = ImGui::CalcTextSize(m_toast.c_str());
+                const ImVec2 p0(origin.x + 12.0f, origin.y + size.y - ts.y - 22.0f);
+                dl->AddRectFilled(p0 - ImVec2(8, 5), p0 + ts + ImVec2(8, 5), IM_COL32(48, 20, 20, 245), 4.0f);
+                dl->AddRect(p0 - ImVec2(8, 5), p0 + ts + ImVec2(8, 5), IM_COL32(235, 90, 85, 255), 4.0f);
+                dl->AddText(p0, IM_COL32(255, 175, 170, 255), m_toast.c_str());
             }
         }
 

@@ -266,12 +266,45 @@ internal static unsafe class ScriptRuntime
             try { script = Activator.CreateInstance(type)!; }
             finally { Api.Current = default; }
 
-            Start       = Find<Action>(script, "Start", "void Start()");
-            Update      = Find<Action>(script, "Update", "void Update()");
-            FixedUpdate = Find<Action>(script, "FixedUpdate", "void FixedUpdate()");
-            Draw        = Find<Action>(script, "Draw", "void Draw()");
-            End         = Find<Action>(script, "End", "void End()");
-            _hit        = Find<Action<Entity>>(script, "Hit", "void Hit(Entity other)", typeof(Entity));
+            // A script is one class in two files: the blueprint half defines Blueprint_Start, Blueprint_Update ... and the code
+            // half defines Start, Update ... Both are found; the blueprint's runs first, then the one written by hand.
+            Start       = Both(script, "Start", "void Start()");
+            Update      = Both(script, "Update", "void Update()");
+            FixedUpdate = Both(script, "FixedUpdate", "void FixedUpdate()");
+            Draw        = Both(script, "Draw", "void Draw()");
+            End         = Both(script, "End", "void End()");
+            _hit        = BothHit(script);
+        }
+
+        const string BlueprintPrefix = "Blueprint_";
+
+        // One callable for an event: the blueprint half, then the code half. A throw in the first one is logged and does not stop the second.
+        Action? Both(object script, string name, string signature)
+        {
+            Action? blueprint = Find<Action>(script, BlueprintPrefix + name, "void " + BlueprintPrefix + signature.Substring(5));
+            Action? code = Find<Action>(script, name, signature);
+            if (blueprint is null) return code;
+            if (code is null) return blueprint;
+            return () =>
+            {
+                try { blueprint(); }
+                catch (Exception e) { Fault(BlueprintPrefix + name, e); }
+                code();
+            };
+        }
+
+        Action<Entity>? BothHit(object script)
+        {
+            Action<Entity>? blueprint = Find<Action<Entity>>(script, BlueprintPrefix + "Hit", "void Blueprint_Hit(Entity other)", typeof(Entity));
+            Action<Entity>? code = Find<Action<Entity>>(script, "Hit", "void Hit(Entity other)", typeof(Entity));
+            if (blueprint is null) return code;
+            if (code is null) return blueprint;
+            return other =>
+            {
+                try { blueprint(other); }
+                catch (Exception e) { Fault(BlueprintPrefix + "Hit", e); }
+                code(other);
+            };
         }
 
         // Runs one method with this script's object as "self". A script that throws is disabled.

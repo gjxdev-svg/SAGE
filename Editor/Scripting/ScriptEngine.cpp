@@ -89,6 +89,8 @@ namespace Sage {
         void     (*ResetControls)();
         void     (*ClearControl)(const char* control);
         int      (*BindInput)(const char* control, int type, const char* input);
+        // ---- added with the Console job ----
+        void     (*LogAt)(int level, const char* category, const char* message, const char* file, int line);
     };
 
     struct ScriptEngine::ManagedApi {
@@ -123,6 +125,17 @@ namespace Sage {
             if (level >= 2)      SAGE_LOG_ERROR("[script] %s", msg);
             else if (level == 1) SAGE_LOG_WARN("[script] %s", msg);
             else                 SAGE_LOG_INFO("[script] %s", msg);
+        }
+
+        // Like BLog, but the script says which Console source it belongs to (category, may be empty) and which line of
+        // which file wrote it (file may be empty). The Console makes the row clickable when there is a file.
+        void BLogAt(int level, const char* category, const char* msg, const char* file, int line) {
+            LogEntry entry;
+            entry.level = level >= 2 ? LogLevel::Error : level == 1 ? LogLevel::Warn : LogLevel::Info;
+            entry.source = (category && *category) ? category : "script";
+            entry.text = msg ? msg : "";
+            if (file && *file) { entry.file = file; entry.line = line > 0 ? line : 0; }
+            Log::WriteEntry(std::move(entry));
         }
 
         int      BIsAlive(uint64_t id) { return Find(id).id() != 0; }
@@ -511,7 +524,8 @@ namespace Sage {
             BSetCameraOrthoHeight, BCameraHalfExtents, BCameraPosition, BCameraFollow,
             BGetScreen, BDrawString, BMeasureText, BSetStats, BConsumeCrateRain, BRequestRestart, BToggleDebugDraw,
             BActionReleased, BKeyState, BMouseState, BRumble, BSetSpriteColor, BSetSpriteLayer, BSetGravity,
-            BHasName, BAddScript, BResetControls, BClearControl, BBindInput };
+            BHasName, BAddScript, BResetControls, BClearControl, BBindInput,
+            BLogAt };
         m_managed = new ManagedApi{};
         initialize(m_native, m_managed, static_cast<int>(sizeof(NativeApi)));
         if (!m_managed->LoadGameAssembly) { SAGE_LOG_ERROR("Scripting: managed side did not initialize"); return false; }

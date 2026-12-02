@@ -9,5 +9,9 @@ namespace Sage;
 ///   void Draw()               screen pass: DrawText works only here
 ///   void End()                when the script is removed
 /// Any other method is your own: name it what you like and call it yourself.
+///
+/// A script can be one class in two files: your code (Name.cs) and its blueprint (Blueprints/Name.g.cs, generated), both written
+/// "public sealed partial class Name : Script". The blueprint half defines Blueprint_Start, Blueprint_Update, Blueprint_Hit ...
+/// The engine calls the Blueprint_ version first, then yours.
 /// </summary>
 public abstract class Script { }

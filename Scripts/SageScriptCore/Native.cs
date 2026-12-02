@@ -59,6 +59,8 @@ internal unsafe struct NativeApi
     public delegate* unmanaged<void> ResetControls;
     public delegate* unmanaged<byte*, void> ClearControl;
     public delegate* unmanaged<byte*, int, byte*, int> BindInput;
+    // ---- added with the Console job ----
+    public delegate* unmanaged<int, byte*, byte*, byte*, int, void> LogAt;   // level, category, message, file, line
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -86,6 +88,15 @@ internal static unsafe class Native
     public static void Log(LogLevel level, string message)
     {
         fixed (byte* p = Utf8Z(message)) Api.Log((int)level, p);
+    }
+
+    /// <summary>A message with its own Console source (category, may be null) and the script line that wrote it (file may be null).</summary>
+    public static void LogAt(LogLevel level, string? category, string message, string? file, int line)
+    {
+        fixed (byte* c = Utf8Z(category ?? ""))
+        fixed (byte* m = Utf8Z(message))
+        fixed (byte* f = Utf8Z(file ?? ""))
+            Api.LogAt((int)level, c, m, f, line);
     }
 
     public static bool IsAlive(ulong id) => id != 0 && Api.IsAlive(id) != 0;

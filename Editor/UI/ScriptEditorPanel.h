@@ -13,6 +13,7 @@
 #include "Core/Log.h"
 #include "UI/CodeEditor.h"
 #include "UI/CodeIndex.h"
+#include "Scene/VisualScript/ScriptFiles.h"
 
 #include "imgui.h"
 
@@ -236,7 +237,11 @@ namespace Sage {
             ImGui::BeginChild("##scriptfiles", ImVec2(width, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX);
             if (ImGui::Button("Refresh")) { Refresh(); m_signature = 0; m_lastPoll = -10.0; }
             ImGui::SameLine();
+            if (ImGui::Button("New script")) { m_newName[0] = 0; m_newError.clear(); m_openNew = true; }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Makes the script's code file (Name.cs) and its blueprint (Blueprints/Name.blueprint + Name.g.cs).");
+            ImGui::SameLine();
             ImGui::TextDisabled("%zu files", m_files.size());
+            DrawNewScriptPopup(toOpen);
             ImGui::Separator();
             if (m_files.empty()) ImGui::TextWrapped("No .cs files in %s", Utf8(m_dir).c_str());
             for (const std::filesystem::path& file : m_files) entry(file, m_dir);
@@ -247,6 +252,33 @@ namespace Sage {
             }
             ImGui::EndChild();
             if (!toOpen.empty()) Open(toOpen);
+        }
+
+        // "New script": one class in two files. The code half opens, ready to type in.
+        void DrawNewScriptPopup(std::filesystem::path& toOpen) {
+            if (m_openNew) { ImGui::OpenPopup("New script##scriptnew"); m_openNew = false; }
+            if (!ImGui::BeginPopup("New script##scriptnew")) return;
+            ImGui::TextUnformatted("Name of the new script");
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+            if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            bool go = ImGui::InputText("##newscriptname", m_newName, sizeof(m_newName), ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::SameLine();
+            go |= ImGui::Button("Create");
+            if (!m_newError.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", m_newError.c_str());
+            if (go) {
+                const ScriptFiles::Result made = ScriptFiles::Create(m_dir, m_newName);
+                if (!made.ok) {
+                    m_newError = made.error;
+                }
+                else {
+                    for (const std::string& f : made.created) SAGE_LOG_INFO("[script] created %s", f.c_str());
+                    m_status = std::string("Created ") + m_newName + ".cs and its blueprint";
+                    Refresh();
+                    toOpen = ScriptFiles::HandPath(m_dir, m_newName);
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::EndPopup();
         }
 
         bool Load(Doc& d) {
@@ -465,6 +497,9 @@ namespace Sage {
         std::vector<std::filesystem::path> m_apiFiles;
         std::vector<std::unique_ptr<Doc>>  m_docs;
         std::string                        m_status;
+        bool                               m_openNew = false;
+        char                               m_newName[64] = {};
+        std::string                        m_newError;
         double                             m_lastPoll = -10.0;
 
         ImFont* m_font = nullptr;

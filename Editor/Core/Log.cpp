@@ -162,6 +162,7 @@ namespace Sage {
         std::string line = "[" + (entry.clock.empty() ? Timestamp() : entry.clock) + "] [" + LevelName(entry.level) + "] ";
         if (entry.source != "engine" && !entry.source.empty()) line += "[" + entry.source + "] ";
         line += entry.text;
+        if (!entry.file.empty()) line += "  @ " + entry.file + (entry.line > 0 ? ":" + std::to_string(entry.line) : "");
         if (!entry.detail.empty()) line += "\n" + entry.detail;
         return line;
     }

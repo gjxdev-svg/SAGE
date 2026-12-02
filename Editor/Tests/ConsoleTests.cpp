@@ -73,6 +73,35 @@ TEST(Console_ParseStackLocation) {
     CHECK(!ParseStackLocation("no frames here", loc));
 }
 
+TEST(Console_ScriptMessageWithLocationIsClickable) {
+    // what Native LogAt delivers: the script's category as source, the file and line that wrote it
+    ConsoleModel m;
+    LogEntry e;
+    e.source = "combat"; e.text = "hit for 12 damage"; e.file = "ConsoleTest.cs"; e.line = 21;
+    m.Add(e);
+    m.Flush(1.0);
+    bool seen = false;
+    m.Visit([&](const ConsoleRow& r) { seen = r.HasLocation() && r.entry.source == "combat" && r.entry.line == 21 && r.entry.text == "hit for 12 damage"; });
+    CHECK(seen);
+}
+
+TEST(Log_FormatLineShowsTheScriptLine) {
+    LogEntry e;
+    e.source = "script"; e.text = "hello"; e.file = "ConsoleTest.cs"; e.line = 17; e.clock = "10:00:00.000";
+    CHECK(Log::FormatLine(e).find("hello  @ ConsoleTest.cs:17") != std::string::npos);
+    e.file.clear();
+    CHECK(Log::FormatLine(e).find("@") == std::string::npos);
+}
+
+TEST(Console_WindowsStackTraceGivesLocation) {
+    SourceLocation loc;
+    const std::string trace =
+        "   at ConsoleTest.Update() in C:\\dev\\SAGE\\Scripts\\GameScripts\\ConsoleTest.cs:line 28\n"
+        "   at Sage.Interop.ScriptRuntime.Instance.Run(Action method, String methodName, Single dt) in C:\\dev\\SAGE\\Scripts\\SageScriptCore\\ScriptRuntime.cs:line 260";
+    CHECK(ParseStackLocation(trace, loc));
+    CHECK(loc.file == "C:\\dev\\SAGE\\Scripts\\GameScripts\\ConsoleTest.cs" && loc.line == 28);
+}
+
 TEST(Console_ErrorGetsLocationFromBuildLine) {
     ConsoleModel m;
     m.Add(E(LogLevel::Error, "[build] Player.cs(3,7): error CS0103: nope"));
@@ -135,7 +164,7 @@ TEST(Console_FloodBecomesOneHiddenRowAndErrorsSurvive) {
     m.Visit([&](const ConsoleRow& r) {
         if (r.flood && r.entry.text.find("more messages hidden") != std::string::npos) flood = true;
         if (r.entry.text == "the real problem") error = true;
-    });
+        });
     CHECK(flood);
     CHECK(error);
     CHECK(m.Counts().errors == 1);
