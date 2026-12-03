@@ -84,6 +84,24 @@ namespace Sage {
                 d.inputs = { In("Condition", T::Bool, false) };
                 v.push_back(std::move(d));
             }
+            {
+                NodeDesc d;
+                d.type = "Flow.For"; d.title = "For"; d.category = "Logic"; d.kind = NodeKind::Flow;
+                d.doc = "Repeats the Body for every whole number from start up to (not including) end. The counter is a variable with the name you give it.";
+                d.flowIn = true; d.flowOuts = { "Body" };
+                PinDesc counter = In("counter", T::String, "i");
+                counter.rawText = true;
+                d.inputs = { counter, In("start", T::Int, 0), In("end", T::Int, 10) };
+                v.push_back(std::move(d));
+            }
+            {
+                NodeDesc d;
+                d.type = "Flow.While"; d.title = "While"; d.category = "Logic"; d.kind = NodeKind::Flow;
+                d.doc = "Repeats the Body for as long as the condition is true. Make sure something in the Body can make it false.";
+                d.flowIn = true; d.flowOuts = { "Body" };
+                d.inputs = { In("Condition", T::Bool, false) };
+                v.push_back(std::move(d));
+            }
             v.push_back(ValueNode("Logic.And", "And", "Logic", "True when both inputs are true.",
                 { In("a", T::Bool, false), In("b", T::Bool, false) }, T::Bool, "({a} && {b})"));
             v.push_back(ValueNode("Logic.Or", "Or", "Logic", "True when at least one input is true.",
@@ -182,6 +200,26 @@ namespace Sage {
             v.push_back(ActionNode("Debug.PrintWarning", "PrintWarning", "Debug", "Writes a yellow warning to the Console. Plug in any value.",
                 { In("text", T::String, "Careful") }, "PrintWarning({text})"));
             v.back().inputs[0].acceptsAny = true;
+            v.push_back(ActionNode("Debug.PrintError", "PrintError", "Debug", "Writes a red error to the Console. Plug in any value.",
+                { In("text", T::String, "Something went wrong") }, "PrintError({text})"));
+            v.back().inputs[0].acceptsAny = true;
+            v.push_back(ActionNode("Debug.Log", "Log", "Debug", "Writes a message under your own category (the Console's Source column), for example \"combat\".",
+                { In("category", T::String, "game"), In("text", T::String, "Hello") }, "Log({category}, {text})"));
+            v.back().inputs[1].acceptsAny = true;
+            v.push_back(ActionNode("Debug.LogWarning", "LogWarning", "Debug", "Like Log, but shown as a yellow warning.",
+                { In("category", T::String, "game"), In("text", T::String, "Careful") }, "LogWarning({category}, {text})"));
+            v.back().inputs[1].acceptsAny = true;
+            v.push_back(ActionNode("Debug.LogError", "LogError", "Debug", "Like Log, but shown as a red error.",
+                { In("category", T::String, "game"), In("text", T::String, "Something went wrong") }, "LogError({category}, {text})"));
+            v.back().inputs[1].acceptsAny = true;
+            {
+                NodeDesc d = ActionNode("Debug.Throw", "Throw", "Debug", "Throws an exception: the script stops here for this frame and the Console shows the error with a stack trace.",
+                    { In("exception", T::String, "new System.Exception(\"Something went wrong\")") }, "throw {exception}");
+                d.inputs[0].rawText = true;
+                d.inputs[0].acceptsAny = true;
+                d.flowOuts.clear();   // nothing runs after a throw
+                v.push_back(std::move(d));
+            }
 
             // ---- Screen ----
             v.push_back(ActionNode("Screen.DrawText", "DrawText", "Screen", "Draws text on screen; (0, 0) is the bottom-left corner. Use it in Draw.",
@@ -193,6 +231,21 @@ namespace Sage {
                 NodeDesc d = ActionNode("Code.Statement", "Code", "Code",
                     "Your own C# code. Edit it in the code editor; it is written to the script exactly as it is here.",
                     { In("code", T::String, "// your code") }, "{code}");
+                v.push_back(std::move(d));
+            }
+
+            // ---- Variables inside an event: "string text = null;" ----
+            {
+                PinDesc type = In("type", T::String, "var");
+                type.rawText = true;
+                PinDesc name = In("name", T::String, "value");
+                name.rawText = true;
+                PinDesc value = In("value", T::String, "0");
+                value.rawText = true;
+                value.acceptsAny = true;
+                NodeDesc d = ActionNode("Code.Declare", "Declare", "Code",
+                    "Makes a variable that lives until the end of this event. Type can be var, int, float, bool, string ... Read it in other nodes by typing its name.",
+                    { type, name, value }, "{type} {name} = {value}");
                 v.push_back(std::move(d));
             }
 
@@ -545,6 +598,7 @@ namespace Sage {
             if (!n.lead.empty())    o["lead"] = n.lead;
             if (!n.trail.empty())   o["trail"] = n.trail;
             if (!n.raw.empty()) { o["raw"] = n.raw; o["rawHash"] = n.rawHash; }
+            if (n.bare)             o["bare"] = true;
             if (!n.values.empty()) {
                 json vals = json::object();
                 for (const auto& [k, v] : n.values) vals[k] = v;
@@ -592,6 +646,7 @@ namespace Sage {
                 n.trail = GetString(o, "trail", "");
                 n.raw = GetString(o, "raw", "");
                 n.rawHash = GetString(o, "rawHash", "");
+                n.bare = o.contains("bare") && o["bare"].is_boolean() && o["bare"].get<bool>();
                 if (const auto vt = o.find("values"); vt != o.end() && vt->is_object())
                     for (const auto& [k, v] : vt->items()) n.values[k] = v;
 
@@ -877,6 +932,7 @@ namespace Sage {
             std::string Literal(const PinDesc& pin, const GraphNode& node, bool force) const {
                 const json v = g.GetValue(node, pin);
                 if (IsExprValue(v)) return v["expr"].get<std::string>();
+                if (pin.rawText && v.is_string()) return v.get<std::string>();
                 switch (pin.type) {
                 case PinType::Bool:   return v.get<bool>() ? "true" : "false";
                 case PinType::Int:    return std::to_string(static_cast<long long>(std::llround(v.get<double>())));
@@ -933,9 +989,9 @@ namespace Sage {
                 for (const int t : targets) EmitChain(t, indent);
             }
 
-            std::string Fill(const GraphNode& node, const NodeDesc& desc, std::vector<int>& used, int depth) {
+            std::string Fill(const GraphNode& node, const NodeDesc& desc, std::vector<int>& used, int depth, const std::string& templateOverride = std::string()) {
                 std::string res;
-                const std::string& t = desc.emit;
+                const std::string& t = templateOverride.empty() ? desc.emit : templateOverride;
                 for (size_t i = 0; i < t.size();) {
                     if (t[i] == '{') {
                         const size_t j = t.find('}', i);
@@ -958,6 +1014,77 @@ namespace Sage {
                 return res;
             }
 
+            // "if (...) { ... } else { ... }". 'prefix' is "else " when this If is the only thing inside an else, which is written as
+            // "else if" so a chain you wrote as else-if comes back as else-if.
+            void EmitIf(const GraphNode& node, int indent, const std::string& prefix, bool writeLead) {
+                const NodeDesc* desc = FindNodeDesc(node.type);
+                std::vector<int> used;
+                const PinDesc& condPin = desc->inputs.front();
+                const std::string cond = StripOuterParens(InputExpr(node, condPin, false, used, 0));
+                const std::vector<int> t = g.FlowTargets(node.id, "True");
+                const std::vector<int> f = g.FlowTargets(node.id, "False");
+
+                if (writeLead) for (const std::string& ll : SplitLines(node.lead)) Add(indent, ll == " " ? std::string() : ll, { node.id });
+                if (t.empty() && !f.empty()) Add(indent, prefix + "if (!(" + cond + "))" + TrailText(node.trail), WithUsed(node.id, used));
+                else                         Add(indent, prefix + "if (" + cond + ")" + TrailText(node.trail), WithUsed(node.id, used));
+                const size_t headerAt = lines.size() - 1;
+                Add(indent, "{", { node.id });
+                EmitFlows(t.empty() ? f : t, indent + 1);
+                Add(indent, "}", { node.id });
+                if (node.bare && (t.empty() || f.empty()) && node.trail.empty() && prefix.empty()) CollapseBody(headerAt);
+                if (!t.empty() && !f.empty()) {
+                    const GraphNode* only = f.size() == 1 ? g.Find(f[0]) : nullptr;
+                    if (only && only->type == "Flow.If" && only->lead.empty() && std::find(stack.begin(), stack.end(), only->id) == stack.end()) {
+                        stack.push_back(only->id);
+                        emitted.insert(only->id);
+                        EmitIf(*only, indent, "else ", false);
+                        stack.pop_back();
+                    }
+                    else {
+                        Add(indent, "else", { node.id });
+                        Add(indent, "{", { node.id });
+                        EmitFlows(f, indent + 1);
+                        Add(indent, "}", { node.id });
+                    }
+                }
+            }
+
+            // "for (int i = 0; i < 10; i++) { ... }" and "while (...) { ... }"
+            void EmitLoop(const GraphNode& node, const NodeDesc& desc, int indent) {
+                std::vector<int> used;
+                for (const std::string& ll : SplitLines(node.lead)) Add(indent, ll == " " ? std::string() : ll, { node.id });
+                std::string head;
+                if (node.type == "Flow.While") {
+                    head = "while (" + StripOuterParens(InputExpr(node, desc.inputs.front(), false, used, 0)) + ")";
+                }
+                else {
+                    const std::string counter = Fill(node, desc, used, 0, "{counter}");
+                    const std::string from = Fill(node, desc, used, 0, "{start}");
+                    const std::string to = Fill(node, desc, used, 0, "{end}");
+                    head = "for (int " + counter + " = " + from + "; " + counter + " < " + to + "; " + counter + "++)";
+                }
+                Add(indent, head + TrailText(node.trail), WithUsed(node.id, used));
+                const size_t headerAt = lines.size() - 1;
+                Add(indent, "{", { node.id });
+                EmitFlows(g.FlowTargets(node.id, "Body"), indent + 1);
+                Add(indent, "}", { node.id });
+                if (node.bare && node.trail.empty()) CollapseBody(headerAt);
+            }
+
+            // "if (x)" + { + one line + } -> "if (x) one line;" (only when the body really is one plain line)
+            void CollapseBody(size_t headerAt) {
+                if (lines.size() != headerAt + 4) return;
+                std::string body = lines[headerAt + 2];
+                size_t first = 0;
+                while (first < body.size() && body[first] == ' ') ++first;
+                body.erase(0, first);
+                if (body.empty() || body.find("//") != std::string::npos || body.back() != ';') return;
+                lines[headerAt] += " " + body;
+                for (const int id : lineNodes[headerAt + 2]) lineNodes[headerAt].push_back(id);
+                lines.resize(headerAt + 1);
+                lineNodes.resize(headerAt + 1);
+            }
+
             void EmitChain(int start, int indent) {
                 size_t pushed = 0;
                 int cur = start;
@@ -973,25 +1100,9 @@ namespace Sage {
                     emitted.insert(cur);
 
                     if (desc->kind == NodeKind::Flow) {
-                        std::vector<int> used;
-                        const PinDesc& condPin = desc->inputs.front();
-                        const std::string cond = StripOuterParens(InputExpr(*node, condPin, false, used, 0));
-                        const std::vector<int> t = g.FlowTargets(cur, "True");
-                        const std::vector<int> f = g.FlowTargets(cur, "False");
-
-                        for (const std::string& ll : SplitLines(node->lead)) Add(indent, ll == " " ? std::string() : ll, { cur });
-                        if (t.empty() && !f.empty()) Add(indent, "if (!(" + cond + "))" + TrailText(node->trail), WithUsed(cur, used));
-                        else                         Add(indent, "if (" + cond + ")" + TrailText(node->trail), WithUsed(cur, used));
-                        Add(indent, "{", { cur });
-                        EmitFlows(t.empty() ? f : t, indent + 1);
-                        Add(indent, "}", { cur });
-                        if (!t.empty() && !f.empty()) {
-                            Add(indent, "else", { cur });
-                            Add(indent, "{", { cur });
-                            EmitFlows(f, indent + 1);
-                            Add(indent, "}", { cur });
-                        }
-                        break;   // nothing continues after an If: both branches already ran their own chain
+                        if (node->type == "Flow.For" || node->type == "Flow.While") EmitLoop(*node, *desc, indent);
+                        else                                                          EmitIf(*node, indent, "", true);
+                        break;   // nothing continues after an If or a loop: its branches already ran their own chains
                     }
 
                     std::vector<int> used;

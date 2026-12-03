@@ -1074,7 +1074,7 @@ namespace Sage {
             else {
                 if (d->kind == NodeKind::Event) text(ImVec2(box.min.x + kPadX * s, rowY(kHeaderH + 2.0f)), cDim, d->subtitle.c_str());
                 if (d->kind == NodeKind::Value) rightText(kHeaderH + 2.0f, cDim, PinTypeName(d->outputs[0].type));
-                if (d->flowOuts.size() > 1)
+                if (d->flowOuts.size() > 1 || (d->flowOuts.size() == 1 && d->flowOuts[0] != "then"))   // True / False, or a loop's Body
                     for (size_t i = 0; i < d->flowOuts.size(); ++i)
                         rightText(kHeaderH + 2.0f + static_cast<float>(i) * kRowH, cLabel, d->flowOuts[i].c_str());
             }

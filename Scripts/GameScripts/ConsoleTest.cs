@@ -19,6 +19,7 @@ public sealed class ConsoleTest : Script
 
     void Update()
     {
+        
         if (Pressed("T"))
         {
             Print("Hello from ConsoleTest", _tick++);

@@ -34,6 +34,7 @@ namespace Sage {
         nlohmann::json defaultValue;      // data inputs only
         std::string    suggest;           // string pins: "inputs" (keys / mouse buttons / actions) or "actions"
         bool           acceptsAny = false; // Print and friends: any value (number, true/false, text) plugs in and is shown
+        bool           rawText = false;    // a string pin whose text is written into the code as it is, without quotes (a type name, a variable name)
     };
 
     struct NodeDesc {
@@ -97,6 +98,7 @@ namespace Sage {
         std::string trail;      // a comment after the statement on the same line (event nodes: comments at the end of the method)
         std::string raw;        // the statement exactly as written (actions only)
         std::string rawHash;    // HashText() of what the generator would write for it then; the raw text is used while they match
+        bool        bare = false;       // an If / For / While whose body was written without { } as one statement: it is written the same way again
     };
 
     // A short stable hash of a text (16 hex digits). Used to notice that code changed.

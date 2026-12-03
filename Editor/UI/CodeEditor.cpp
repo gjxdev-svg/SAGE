@@ -115,6 +115,17 @@ namespace Sage {
                     for (int i = c - 2; i >= 0 && data->Buf[i] != '\n'; --i) ++column;
                     data->InsertChars(c - 1, std::string(static_cast<size_t>(4 - column % 4), ' ').c_str());
                 }
+                else if (data->Buf[c - 1] == '}') {   // a "}" typed on a line that only has spaces so far steps back one level
+                    int start = c - 1;
+                    while (start > 0 && data->Buf[start - 1] != '\n') --start;
+                    bool onlySpaces = true;
+                    for (int i = start; i < c - 1; ++i) if (data->Buf[i] != ' ') { onlySpaces = false; break; }
+                    const int spaces = c - 1 - start;
+                    if (onlySpaces && spaces >= 4) {
+                        const int remove = spaces % 4 == 0 ? 4 : spaces % 4;
+                        data->DeleteChars(start, remove);
+                    }
+                }
                 else if (data->Buf[c - 1] == '\n') {   // keep the indentation, one step more after "{"
                     int start = c - 1;
                     while (start > 0 && data->Buf[start - 1] != '\n') --start;

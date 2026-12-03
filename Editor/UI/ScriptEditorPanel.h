@@ -13,6 +13,7 @@
 #include "Core/Log.h"
 #include "UI/CodeEditor.h"
 #include "UI/CodeIndex.h"
+#include "Scene/VisualScript/CodeFormat.h"
 #include "Scene/VisualScript/ScriptFiles.h"
 
 #include "imgui.h"
@@ -137,7 +138,8 @@ namespace Sage {
             bool                  markArrived = false;
             int                   markLine = 0;        // the line Ctrl+click went to
             int                   version = 0;         // raised on every change of the text
-            int                   revision = 0;        // raised when the text is replaced from disk
+            int                   revision = 0;        // raised when the text is replaced from disk (or formatted)
+            std::string           beforeFormat;        // the text as it was before the last Format, for "Undo format" (empty = none)
             CodeEditor            editor;
             std::filesystem::file_time_type mtime{};
         };
@@ -328,6 +330,22 @@ namespace Sage {
             return true;
         }
 
+        // Fixes the indentation and spacing of the whole file. The cursor stays on the same line.
+        void Format(Doc& d) {
+            if (d.readOnly) return;
+            const std::string formatted = FormatCSharp(d.text);
+            if (formatted == d.text) { m_status = d.name + " is already formatted."; return; }
+            const int line = d.editor.Line();
+            d.beforeFormat = d.text;
+            d.text = formatted;
+            d.dirty = true;
+            d.markLine = 0;
+            ++d.version;
+            ++d.revision;      // the text box starts over with the new text (its own undo history is gone: use "Undo format")
+            d.editor.JumpTo(line);
+            m_status = "Formatted " + d.name + ". Not saved yet (Ctrl+S).";
+        }
+
         void DrawDoc(Doc& d) {
             const ImGuiIO& io = ImGui::GetIO();
             if (d.readOnly) {
@@ -340,6 +358,19 @@ namespace Sage {
                 if (!dirty) ImGui::BeginDisabled();
                 if (ImGui::Button("Revert")) Load(d);
                 if (!dirty) ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (ImGui::Button("Format")) Format(d);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fix the indentation and spacing of the whole file (Shift+Alt+F).\nYour braces, strings and comments stay as they are.");
+                if (!d.beforeFormat.empty()) {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Undo format")) {
+                        d.text = std::move(d.beforeFormat);
+                        d.beforeFormat.clear();
+                        d.dirty = true;
+                        ++d.version;
+                        ++d.revision;
+                    }
+                }
             }
             ImGui::SameLine();
             ImGui::TextDisabled("Line %d  %s", d.editor.Line(), Utf8(d.path).c_str());
@@ -362,6 +393,7 @@ namespace Sage {
                 d.dirty = true;
                 d.markLine = 0;
                 ++d.version;
+                d.beforeFormat.clear();   // "Undo format" only goes back to the text it formatted
             }
             if (d.markLine > 0) {   // the mark goes away when the cursor leaves the line
                 if (d.editor.Line() == d.markLine) d.markArrived = true;
@@ -371,6 +403,9 @@ namespace Sage {
             if (!d.readOnly && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && io.KeyCtrl &&
                 ImGui::IsKeyPressed(ImGuiKey_S, false))
                 Save(d);
+            if (!d.readOnly && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && io.KeyShift && io.KeyAlt &&
+                ImGui::IsKeyPressed(ImGuiKey_F, false))
+                Format(d);
 
             HandleMouse(d);
         }

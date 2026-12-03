@@ -590,3 +590,106 @@ TEST(ScriptGraph_PrintTakesAnyValue) {
     CHECK(w.ok);
     CHECK(Has(w.text, "Print(Add(0, 0));"));
 }
+
+// ---- Everything that has a node becomes that node (not a "Code" node) ----------------------------------------------------
+namespace {
+    const char* kConsole = R"(public sealed class ConsoleTest : Script
+{
+    int _tick;
+
+    void Update()
+    {
+        if (Pressed("T"))
+        {
+            Print("Hello", _tick++);
+            PrintError("This is an error");
+        }
+
+        if (Pressed("Y")) Log("combat", "hit for", 12, "damage");
+
+        if (Pressed("I"))
+        {
+            for (int i = 0; i < 3000; i++) Print("flood", i);
+        }
+
+        if (Pressed("U")) throw new InvalidOperationException("crash");
+
+        if (Pressed("O"))
+        {
+            string text = null!;
+            Print(text.Length);   // on purpose
+        }
+    }
+}
+)";
+}
+
+TEST(ScriptSource_BuiltInStatementsAreNodesNotCode) {
+    const ScriptSource::ReadResult r = ScriptSource::Read(kConsole, "ConsoleTest");
+    CHECK(Count(r.graph, "Code.Statement") == 0);
+    CHECK(Count(r.graph, "Flow.If") == 5);
+    CHECK(Count(r.graph, "Input.Pressed") == 5);
+    CHECK(Count(r.graph, "Flow.For") == 1);
+    CHECK(Count(r.graph, "Debug.PrintError") == 1);
+    CHECK(Count(r.graph, "Debug.Log") == 1);
+    CHECK(Count(r.graph, "Debug.Throw") == 1);
+    CHECK(Count(r.graph, "Code.Declare") == 1);
+    CHECK(Count(r.graph, "Math.Add") == 0);   // "_tick++" is not an addition
+    const GraphNode* log = First(r.graph, "Debug.Log");
+    CHECK(log && log->values.at("category") == "combat");
+}
+
+TEST(ScriptSource_BracelessStatementsComeBackAsWritten) {
+    const ScriptSource::ReadResult r = ScriptSource::Read(kConsole, "ConsoleTest");
+    const ScriptSource::WriteResult w = ScriptSource::Write(kConsole, r.graph);
+    CHECK(w.ok);
+    CHECK(w.text == kConsole);
+}
+
+TEST(ScriptSource_ElseIfAndWhileAreNodes) {
+    const char* text = R"(public sealed class Hero : Script
+{
+    void Update()
+    {
+        if (Pressed("A")) Move(-1, 0);
+        else if (Pressed("D")) Move(1, 0);
+        else Move(0, 0);
+
+        while (OnGround())
+        {
+            Move(0, 1);
+        }
+    }
+}
+)";
+    const ScriptSource::ReadResult r = ScriptSource::Read(text, "Hero");
+    CHECK(Count(r.graph, "Code.Statement") == 0);
+    CHECK(Count(r.graph, "Flow.If") == 2);
+    CHECK(Count(r.graph, "Flow.While") == 1);
+    CHECK(Count(r.graph, "Movement.Move") == 4);
+    const ScriptSource::WriteResult w = ScriptSource::Write(text, r.graph);
+    CHECK(w.ok);
+    CHECK(Has(w.text, "else if (Pressed(\"D\"))"));
+    CHECK(!Has(w.text, "else\n        {\n            if"));   // written as "else if", not an if inside an else
+    CHECK(Has(w.text, "while (OnGround())"));
+    // reading what was written gives the same graph again
+    const ScriptSource::ReadResult again = ScriptSource::Read(w.text, "Hero");
+    CHECK(again.graph.nodes.size() == r.graph.nodes.size());
+}
+
+TEST(ScriptSource_CodeThatIsNotANodeStaysCode) {
+    const char* text = R"(public sealed class Hero : Script
+{
+    void Update()
+    {
+        throwaway();
+        Foo(1, 2);
+        health -= 1;
+    }
+}
+)";
+    const ScriptSource::ReadResult r = ScriptSource::Read(text, "Hero");
+    CHECK(Count(r.graph, "Code.Statement") == 3);
+    CHECK(Count(r.graph, "Debug.Throw") == 0);
+    CHECK(ScriptSource::Write(text, r.graph).text == text);
+}

@@ -462,7 +462,23 @@ namespace Sage {
         };
 
         // Does 'text' (the original code) have the shape of the template? Fills the arguments.
-        bool MatchPieces(const std::vector<Piece>& pieces, const std::string& text, Args& args) {
+        // Is there a comma outside every bracket and string? ("a, b" is two arguments, not one value.)
+        bool HasTopLevelComma(const std::string& s) {
+            int depth = 0;
+            for (size_t i = 0; i < s.size();) {
+                const size_t sk = SkipStringAt(s, i);
+                if (sk != i) { i = sk; continue; }
+                const char c = s[i];
+                if (c == '(' || c == '[' || c == '{') ++depth;
+                else if (c == ')' || c == ']' || c == '}') --depth;
+                else if (c == ',' && depth == 0) return true;
+                ++i;
+            }
+            return false;
+        }
+
+        // 'commaOk': pins that take a whole argument list (Print("a", b)); every other pin is exactly one argument.
+        bool MatchPieces(const std::vector<Piece>& pieces, const std::string& text, Args& args, const std::set<std::string>* commaOk = nullptr) {
             const Squashed q = Squash(text);
             size_t pos = 0;
             for (size_t k = 0; k < pieces.size(); ++k) {
@@ -480,7 +496,10 @@ namespace Sage {
                     for (size_t e = pos; e < q.s.size();) {
                         const size_t sk = SkipStringAt(q.s, e);
                         if (sk != e) { e = sk; continue; }
-                        if (depth == 0 && q.s.compare(e, next.size(), next) == 0 && e > pos) {
+                        // "_tick++" is not "_tick + (+)": a lone + or - next to another + or - belongs to ++ / --
+                        const bool partOfStep = next.size() == 1 && (next[0] == '+' || next[0] == '-') &&
+                            ((e + 1 < q.s.size() && q.s[e + 1] == next[0]) || (e > 0 && q.s[e - 1] == next[0]));
+                        if (depth == 0 && !partOfStep && q.s.compare(e, next.size(), next) == 0 && e > pos) {
                             // a closer that is also the next literal ends the argument only at depth 0
                             end = e;
                             break;
@@ -494,7 +513,9 @@ namespace Sage {
                 }
                 if (end <= pos) return false;
                 const size_t a = q.map[pos], b = q.map[end - 1];
-                args.text[p.text] = Trim(text.substr(a, b - a + 1));
+                const std::string arg = Trim(text.substr(a, b - a + 1));
+                if (HasTopLevelComma(arg) && !(commaOk && commaOk->count(p.text))) return false;
+                args.text[p.text] = arg;
                 args.force[p.text] = p.force;
                 pos = end;
             }
@@ -581,8 +602,9 @@ namespace Sage {
                     if (!node) continue;
                     g.Connect(src, pin, node, kFlowInPin);
                     const GraphNode* gn = g.Find(node);
-                    if (gn && gn->type == "Flow.If") {
-                        // an If has no "then": the next statement hangs from the same output, below the If
+                    const NodeDesc* gd = gn ? FindNodeDesc(gn->type) : nullptr;
+                    if (gd && gd->kind == NodeKind::Flow) {
+                        // an If or a loop has no "then": the next statement hangs from the same output, below it
                         rows += used;
                     }
                     else {
@@ -600,6 +622,8 @@ namespace Sage {
         private:
             int StatementNode(const Stmt& st, float x, float y, float baseX, float baseY, int col, int row, int& rowsUsed) {
                 if (int n = TryIf(st, x, y, baseX, baseY, col, row, rowsUsed)) return n;
+                if (int n = TryLoop(st, x, y, baseX, baseY, col, row, rowsUsed)) return n;
+                if (int n = TryDeclare(st, x, y)) return n;
                 if (int n = TryAction(st, x, y)) return n;
                 const int n = g.AddNode("Code.Statement", x, y);
                 g.SetValue(n, "code", st.text);
@@ -611,6 +635,24 @@ namespace Sage {
                 if (GraphNode* gn = g.Find(node)) { gn->lead = st.lead; gn->trail = st.trail; }
             }
 
+            // The body of an if / else / for / while that starts at 'at': a { block } or one single statement.
+            // 'end' is the index after it.
+            bool ParseBody(const std::string& t, size_t at, Split& out, size_t& end, bool* braced = nullptr) {
+                if (braced) *braced = at < t.size() && t[at] == '{';
+                if (at >= t.size()) return false;
+                if (t[at] == '{') {
+                    const size_t close = FindMatching(t, at);
+                    if (close == std::string::npos) return false;
+                    out = SplitStatements(t, at + 1, close);
+                    end = close + 1;
+                    return true;
+                }
+                const size_t stop = StatementEnd(t, at, t.size());
+                out = SplitStatements(t, at, stop);
+                end = stop;
+                return !out.stmts.empty();
+            }
+
             int TryIf(const Stmt& st, float x, float y, float baseX, float baseY, int col, int row, int& rowsUsed) {
                 const std::string& t = st.text;
                 if (WordAt(t, 0, t.size()) != "if") return 0;
@@ -619,29 +661,27 @@ namespace Sage {
                 const size_t cc = FindMatching(t, i);
                 if (cc == std::string::npos) return 0;
                 const std::string cond = Trim(t.substr(i + 1, cc - i - 1));
-                size_t b = SkipTrivia(t, cc + 1, t.size());
-                if (b >= t.size() || t[b] != '{') return 0;
-                const size_t bc = FindMatching(t, b);
-                if (bc == std::string::npos) return 0;
-                size_t after = SkipTrivia(t, bc + 1, t.size());
+                const size_t b = SkipTrivia(t, cc + 1, t.size());
+                Split yes;
+                size_t yesEnd = 0;
+                bool yesBraced = true;
+                if (!ParseBody(t, b, yes, yesEnd, &yesBraced)) return 0;
+                size_t after = SkipTrivia(t, yesEnd, t.size());
                 bool hasElse = false;
-                size_t eb = 0, ec = 0;
+                Split no;
                 if (after < t.size()) {
                     if (WordAt(t, after, t.size()) != "else") return 0;
-                    eb = SkipTrivia(t, after + 4, t.size());
-                    if (eb >= t.size() || t[eb] != '{') return 0;   // else if / else statement: kept as code
-                    ec = FindMatching(t, eb);
-                    if (ec == std::string::npos || SkipTrivia(t, ec + 1, t.size()) != t.size()) return 0;
+                    const size_t eb = SkipTrivia(t, after + 4, t.size());
+                    size_t noEnd = 0;
+                    if (!ParseBody(t, eb, no, noEnd) || SkipTrivia(t, noEnd, t.size()) != t.size()) return 0;
                     hasElse = true;
                 }
-                const Split yes = SplitStatements(t, b + 1, bc);
-                Split no;
-                if (hasElse) no = SplitStatements(t, eb + 1, ec);
                 if (!yes.tail.empty() || !no.tail.empty()) return 0;   // comments after the last statement of a branch: kept as code
 
                 const int node = g.AddNode("Flow.If", x, y);
                 if (!node) return 0;
                 Decorate(node, st);
+                if (GraphNode* gn = g.Find(node)) gn->bare = !yesBraced && !hasElse && yes.stmts.size() == 1;
                 ParseArg(node, "Condition", PinType::Bool, cond, 0);
                 int rowsYes = 0, rowsNo = 0;
                 if (!yes.stmts.empty()) rowsYes = Chain(yes.stmts, node, "True", baseX, baseY, col + 1, row);
@@ -650,15 +690,118 @@ namespace Sage {
                 return node;
             }
 
+            // for (int i = 0; i < 10; i++) { ... }   and   while (cond) { ... }
+            int TryLoop(const Stmt& st, float x, float y, float baseX, float baseY, int col, int row, int& rowsUsed) {
+                const std::string& t = st.text;
+                const std::string word = WordAt(t, 0, t.size());
+                if (word != "for" && word != "while") return 0;
+                const size_t i = SkipTrivia(t, word.size(), t.size());
+                if (i >= t.size() || t[i] != '(') return 0;
+                const size_t cc = FindMatching(t, i);
+                if (cc == std::string::npos) return 0;
+                const std::string header = t.substr(i + 1, cc - i - 1);
+                const size_t b = SkipTrivia(t, cc + 1, t.size());
+                Split body;
+                size_t bodyEnd = 0;
+                bool bodyBraced = true;
+                if (!ParseBody(t, b, body, bodyEnd, &bodyBraced) || SkipTrivia(t, bodyEnd, t.size()) != t.size() || !body.tail.empty()) return 0;
+
+                std::string counter, from, to;
+                if (word == "for") {
+                    // only the plain counting loop: for (int i = A; i < B; i++)
+                    std::vector<std::string> part;
+                    {
+                        int depth = 0;
+                        size_t begin = 0;
+                        for (size_t k = 0; k < header.size();) {
+                            const size_t sk = SkipStringAt(header, k);
+                            if (sk != k) { k = sk; continue; }
+                            const char ch = header[k];
+                            if (ch == '(' || ch == '[' || ch == '{') ++depth;
+                            else if (ch == ')' || ch == ']' || ch == '}') --depth;
+                            else if (ch == ';' && depth == 0) { part.push_back(header.substr(begin, k - begin)); begin = k + 1; }
+                            ++k;
+                        }
+                        part.push_back(header.substr(begin));
+                    }
+                    if (part.size() != 3) return 0;
+                    const std::string init = Trim(part[0]);
+                    if (WordAt(init, 0, init.size()) != "int") return 0;
+                    size_t k = SkipTrivia(init, 3, init.size());
+                    counter = WordAt(init, k, init.size());
+                    if (counter.empty()) return 0;
+                    k = SkipTrivia(init, k + counter.size(), init.size());
+                    if (k >= init.size() || init[k] != '=' || (k + 1 < init.size() && init[k + 1] == '=')) return 0;
+                    from = Trim(init.substr(k + 1));
+                    const std::string cond = Trim(part[1]);
+                    if (WordAt(cond, 0, cond.size()) != counter) return 0;
+                    k = SkipTrivia(cond, counter.size(), cond.size());
+                    if (k >= cond.size() || cond[k] != '<' || (k + 1 < cond.size() && cond[k + 1] == '=')) return 0;
+                    to = Trim(cond.substr(k + 1));
+                    std::string step;
+                    for (const char ch : part[2]) if (!IsSpace(ch)) step += ch;
+                    if (step != counter + "++" && step != "++" + counter) return 0;
+                    if (from.empty() || to.empty()) return 0;
+                }
+
+                const int node = g.AddNode(word == "for" ? "Flow.For" : "Flow.While", x, y);
+                if (!node) return 0;
+                Decorate(node, st);
+                if (GraphNode* gn = g.Find(node)) gn->bare = !bodyBraced && body.stmts.size() == 1;
+                if (word == "for") {
+                    g.SetValue(node, "counter", counter);
+                    ParseArg(node, "start", PinType::Int, from, 0);
+                    ParseArg(node, "end", PinType::Int, to, 0, false, 1);
+                }
+                else {
+                    ParseArg(node, "Condition", PinType::Bool, Trim(header), 0);
+                }
+                rowsUsed = std::max(1, Chain(body.stmts, node, "Body", baseX, baseY, col + 1, row));
+                return node;
+            }
+
+            // string text = null!;   var speed = 5f;
+            int TryDeclare(const Stmt& st, float x, float y) {
+                const std::string t = Trim(st.text);
+                if (t.empty() || t.back() != ';' || t.find('\n') != std::string::npos) return 0;
+                static const std::set<std::string> types = { "var", "int", "float", "double", "bool", "string", "long", "short", "byte", "char", "uint", "object" };
+                const std::string type = WordAt(t, 0, t.size());
+                if (!types.count(type)) return 0;
+                size_t k = SkipTrivia(t, type.size(), t.size());
+                const std::string name = WordAt(t, k, t.size());
+                if (name.empty() || types.count(name)) return 0;
+                k = SkipTrivia(t, k + name.size(), t.size());
+                if (k >= t.size() || t[k] != '=' || (k + 1 < t.size() && t[k + 1] == '=')) return 0;
+                const std::string value = Trim(t.substr(k + 1, t.size() - k - 2));
+                if (value.empty() || HasTopLevelComma(value)) return 0;
+                const int n = g.AddNode("Code.Declare", x, y);
+                if (!n) return 0;
+                Decorate(n, st);
+                g.SetValue(n, "type", type);
+                g.SetValue(n, "name", name);
+                SetRawArg(n, "value", value, 0);
+                if (GraphNode* gn = g.Find(n)) { gn->raw = t; gn->rawHash = HashText(Regenerate(*gn)); }
+                return n;
+            }
+
+            // A pin whose text goes into the code as it is: a value node when the text is one, otherwise the text itself.
+            void SetRawArg(int consumer, const std::string& pin, const std::string& text, int index) {
+                const std::string t = Trim(text);
+                if (!TryValueNode(consumer, pin, PinType::String, t, 0, index, true)) g.SetValue(consumer, pin, MakeExprValue(t));
+            }
+
             int TryAction(const Stmt& st, float x, float y) {
                 const std::string t = Trim(st.text);
                 if (t.empty() || t.back() != ';' || t.find('\n') != std::string::npos) return 0;
                 for (const NodeDesc* dp : AllNodeDescPtrs()) {
                     const NodeDesc& d = *dp;
-                    if (d.kind != NodeKind::Action || d.type == "Code.Statement") continue;
+                    if (d.kind != NodeKind::Action || d.type == "Code.Statement" || d.type == "Code.Declare") continue;
+                    if (d.type == "Debug.Throw" && !(t.rfind("throw", 0) == 0 && t.size() > 5 && (IsSpace(t[5]) || t[5] == '('))) continue;   // not "throwaway();"
                     const std::vector<Piece> pieces = SplitTemplate(d.emit + ";");
+                    std::set<std::string> commaOk;
+                    for (const PinDesc& pin : d.inputs) if (pin.acceptsAny) commaOk.insert(pin.name);
                     Args a;
-                    if (!MatchPieces(pieces, t, a)) continue;
+                    if (!MatchPieces(pieces, t, a, &commaOk)) continue;
                     const int n = g.AddNode(d.type, x, y);
                     if (!n) return 0;
                     Decorate(n, st);
@@ -666,7 +809,8 @@ namespace Sage {
                     for (const PinDesc& pin : d.inputs) {
                         const auto it = a.text.find(pin.name);
                         if (it == a.text.end()) continue;
-                        ParseArg(n, pin.name, pin.type, it->second, 0, a.force[pin.name], idx++, pin.acceptsAny);
+                        if (pin.rawText) SetRawArg(n, pin.name, it->second, idx++);
+                        else             ParseArg(n, pin.name, pin.type, it->second, 0, a.force[pin.name], idx++, pin.acceptsAny);
                     }
                     if (GraphNode* gn = g.Find(n)) { gn->raw = t; gn->rawHash = HashText(Regenerate(*gn)); }
                     return n;

@@ -224,7 +224,7 @@ TEST(ScriptGraph_NodeLibraryIsConsistent) {
         CHECK(!d.title.empty());
         if (d.kind == NodeKind::Value) CHECK(d.outputs.size() == 1 && !d.flowIn && d.flowOuts.empty());
         if (d.kind == NodeKind::Event) CHECK(!d.flowIn && d.flowOuts.size() == 1);
-        if (d.kind == NodeKind::Flow)  CHECK(d.flowIn && d.flowOuts.size() == 2 && !d.inputs.empty());
+        if (d.kind == NodeKind::Flow)  CHECK(d.flowIn && !d.flowOuts.empty() && !d.inputs.empty());
         for (const PinDesc& p : d.inputs) {
             CHECK(p.name != kFlowInPin);
             CHECK(p.type != PinType::Flow);
