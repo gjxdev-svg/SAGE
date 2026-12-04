@@ -16,15 +16,15 @@ public static partial class Api
     /// <summary>Writes a message under your own category, for example Log("combat", "hit for", damage). The category shows in the Console's Source column and can be hidden there.</summary>
     /// <param name="category">A short name such as "combat" or "ai". Letters, digits, _ and - only; anything else is removed.</param>
     /// <param name="values">What to write. Any number of values, joined with spaces.</param>
-    public static void Log(string category, params object?[] values) => Write(LogLevel.Info, values, category);
+    [Blueprint("Debug")] public static void Log(string category, params object?[] values) => Write(LogLevel.Info, values, category);
     /// <summary>Like Log, but shown as a yellow warning.</summary>
     /// <param name="category">A short name such as "combat" or "ai".</param>
     /// <param name="values">What to write.</param>
-    public static void LogWarning(string category, params object?[] values) => Write(LogLevel.Warn, values, category);
+    [Blueprint("Debug")] public static void LogWarning(string category, params object?[] values) => Write(LogLevel.Warn, values, category);
     /// <summary>Like Log, but shown as a red error.</summary>
     /// <param name="category">A short name such as "combat" or "ai".</param>
     /// <param name="values">What to write.</param>
-    public static void LogError(string category, params object?[] values) => Write(LogLevel.Error, values, category);
+    [Blueprint("Debug")] public static void LogError(string category, params object?[] values) => Write(LogLevel.Error, values, category);
 
     static void Write(LogLevel level, object?[] values, string? category = null)
     {

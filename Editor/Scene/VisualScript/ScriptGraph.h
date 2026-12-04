@@ -1,189 +1,257 @@
 #pragma once
 
-// Put this file in Editor/Scene/VisualScript/ScriptGraph.h
+// Put this file in Editor/Scene/VisualScript/ScriptGraph.h  (replaces the old one)
 //
-// The data behind the visual ("blueprint") side of the Scripting panel. No ImGui and no window here, so SageCore (and the
-// unit tests) can use it.
+// The data behind the Scripting panel's node view. No ImGui and no window here, so SageCore and the unit tests use it.
 //
-//   - a node library: every node is a description (pins + the C# it turns into). The nodes call the functions that
-//     SageScriptCore already exposes with [Blueprint("Category")] (Pressed, AddVelocity, Rumble ...).
-//   - ScriptGraph: nodes, links, JSON load / save (Scripts/GameScripts/Blueprints/<Name>.blueprint)
-//   - GenerateCSharp(): graph -> the blueprint HALF of a script, "public sealed partial class <Name> : Script"
-//     (Blueprints/<Name>.g.cs). Its methods are called Blueprint_Start, Blueprint_Update ...: the hand-written half
-//     (<Name>.cs) keeps Start, Update ... and the runtime calls the blueprint one first, then yours. Also which generated lines belong to
-//     which node, so the panel can highlight the code of the selected node.
+// ONE script = ONE C# file. The graph is a view of that file:
+//   * every method of the class is a "hat" node with its body hanging below it:
+//        Event.Start / Update / FixedUpdate / Draw / End / Hit(other)      the methods the engine calls
+//        Func.Define                                                       your own methods, every shape of them:
+//                                                                            void F()   void F(int a)   int F()   int F(int a, float b)
+//   * statements are nodes with a white flow arrow (left: in, right: next), so a method reads as one straight line from
+//     left to right. C# blocks (If, For, ForEach, While, DoWhile, Switch) have extra flow pins for their bodies (they
+//     hang in a lane below) and a "Next" pin for what comes after them. Return / Break / Continue / Throw end a chain.
+//   * every method is its own framed block on the canvas, like a comment box in a material graph.
+//   * values are round nodes with a data pin on the right. Their inputs are either typed in or wired from another value.
+//     Operators (+ - * / %, == != < > <= >=, && ||, !, - , ?:), Vector2, variables (Get) and calls that return something
+//     are all values. A call that returns something and is used as a statement goes through "Evaluate".
+//   * variables: the class's fields live in ScriptGraph::variables (outline on the left of the panel); locals are
+//     "Declare" nodes; "Set" assigns (= += -= *= /= %= ++ --); "Get" reads any of them by name.
+//   * the engine API (the [Blueprint("Category")] functions of SageScriptCore) becomes nodes automatically, see ApiNodes.h.
+//   * anything the nodes cannot say stays as "Code" (a statement) or "Expression" (a value): C# text kept exactly.
+//
+// GenerateMethod() writes a hat's body as C#. ScriptSource.h reads a .cs file into a graph and writes it back.
 
 #include <nlohmann/json.hpp>
 
 #include <list>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace Sage {
 
-    enum class PinType { Flow, Bool, Float, Int, String };
+    enum class PinType { Flow, Bool, Int, Float, String, Vector2, Entity, Any };
 
-    // Event: starts a chain (Update ...). Flow: branches (If). Action: runs a statement. Value: pure, returns data.
+    // Event / Func.Define: a hat (starts a method). Flow: a statement with bodies (If, For ...). Action: a plain statement.
+    // Value: an expression with one output.
     enum class NodeKind { Event, Flow, Action, Value };
 
     struct PinDesc {
-        std::string    name;
+        std::string    name;                // identifier used in files; also the label unless `label` is set
+        std::string    label;
         PinType        type = PinType::Float;
-        nlohmann::json defaultValue;      // data inputs only
-        std::string    suggest;           // string pins: "inputs" (keys / mouse buttons / actions) or "actions"
-        bool           acceptsAny = false; // Print and friends: any value (number, true/false, text) plugs in and is shown
-        bool           rawText = false;    // a string pin whose text is written into the code as it is, without quotes (a type name, a variable name)
+        std::string    csType;              // the exact C# type of a parameter / variable ("" = derived from `type`)
+        nlohmann::json defaultValue;
+        std::vector<std::string> choices;   // a drop-down: the value is one of these (operators)
+        std::string    suggest;             // string pins: "inputs" (keys / actions), "actions", "vars" (variables in reach)
+        bool           acceptsAny = false;  // plugs take every data type
+        bool           rawText = false;     // a text pin written into the code as it is (a name, a type)
+        bool           optional = false;    // the C# function has a default for it: left out when it still has it
+        const std::string& Label() const { return label.empty() ? name : label; }
     };
 
     struct NodeDesc {
-        std::string type;                 // stable id stored in files, e.g. "Physics.AddVelocity"
-        std::string title;                // shown on the node
-        std::string category;             // palette chip: Events, Logic, Input, Movement, Physics ...
+        std::string type;                   // stable id stored in files: "Flow.If", "Entity.Teleport" ...
+        std::string title;
+        std::string category;               // palette group
         NodeKind    kind = NodeKind::Action;
-        std::string subtitle;             // events: "Every frame"
-        std::string doc;                  // one sentence under the graph when the node is selected
+        std::string subtitle;
+        std::string doc;
         bool        flowIn = false;
-        std::vector<std::string> flowOuts;   // "then", or "True" / "False"
-        std::vector<PinDesc>     inputs;     // data inputs
-        std::vector<PinDesc>     outputs;    // data outputs (value nodes: exactly one)
-        std::string emit;                 // event: the method name. Others: C# with {pin} placeholders ({pin:f} forces a float literal)
-        // Value nodes only. A pure node gives the same answer every time it is asked within one event run. An impure one (random,
-        // Find ...) does not, so the generator computes it ONCE per event run into a local that every consumer shares.
-        bool        pure = true;
+        std::vector<std::string> flowOuts;      // pin names: "then", "True", "False", "Body", "case0" ...
+        std::vector<std::string> flowOutLabels; // what they show (empty = the name); parallel to flowOuts
+        std::vector<PinDesc>     inputs;
+        std::vector<PinDesc>     outputs;       // values: exactly one; Event / Func.Define: the parameters
+        std::string emit;                   // language nodes: C# with {pin} placeholders ({pin:f} forces a float literal)
+        std::string call;                   // API nodes: the C# function name
+        bool        hasTarget = false;      // API: a method of an object; inputs[0] is "target"
+        bool        pure = true;            // values: asking twice gives the same answer (otherwise computed once per run)
+        bool        engine = false;         // came from the engine API
+        std::string variadic;               // "values": the pins values0, values1 ... take any number of arguments
+        int         variadicMin = 1;
+
+        bool IsHat() const { return kind == NodeKind::Event; }
+        const std::string& FlowLabel(size_t i) const { return flowOutLabels.size() > i && !flowOutLabels[i].empty() ? flowOutLabels[i] : flowOuts[i]; }
     };
 
-    const NodeDesc* FindNodeDesc(const std::string& type);   // the built-in library, then the open script's own functions
-    const std::vector<NodeDesc>& AllNodeDescs();                          // the built-in library only
-
-    // The methods you wrote in the open script ("My Functions"). ScriptSource finds them in the .cs and registers them when it
-    // reads or writes it, so they can be placed as nodes. They are not part of AllNodeDescs(); use AllNodeDescPtrs() to see both.
-    // Setting an identical list again changes nothing (pointers stay valid).
-    void                         SetUserNodeDescs(std::vector<NodeDesc> descs);
-    const std::list<NodeDesc>& UserNodeDescs();
-    std::vector<const NodeDesc*> AllNodeDescPtrs();                       // library + the script's own functions
-    const std::vector<std::string>& NodeCategories();   // in palette order
+    // The built-in language nodes plus whatever the engine API added (see ApiNodes.h).
+    const NodeDesc*              FindNodeDesc(const std::string& type);
+    const std::vector<const NodeDesc*>& AllNodeDescPtrs();
+    const std::vector<std::string>&     NodeCategories();
+    // Replaces the nodes made from the engine API (an empty list removes them).
+    void                         SetApiNodes(std::vector<NodeDesc> descs);
+    // Which node a call `Name(...)` / `target.Name(...)` is: nullptr when it is not an engine function.
+    const NodeDesc*              FindCallDesc(const std::string& name, bool withTarget);
 
     const char* PinTypeName(PinType type);
-
-    // {"expr": "..."}: a value that is C# text, not a literal
-    bool IsExprValue(const nlohmann::json& v);
+    PinType     PinTypeOfCs(const std::string& csType);           // "float" -> Float, "Foo" -> Any
+    std::string CsTypeOf(PinType type);                           // Float -> "float"
+    bool        IsExprValue(const nlohmann::json& v);             // {"expr": "..."}: C# text instead of a literal
     nlohmann::json MakeExprValue(const std::string& text);
-
-    // Can a value of type 'from' be plugged into a pin of type 'to'? (Int fits a Float pin, nothing else converts.) A pin that
-    // acceptsAny (Print) takes every data type.
-    bool PinTypesCompatible(PinType from, PinType to);
-    bool PinAccepts(PinType from, const PinDesc& pin);
-
-    // Plain-English help for a pin, for its hover tooltip. Examples:
-    //   input  Float: "Float input. Accepts a Float or an Int value."
-    //   output Bool:  "Bool output. Plugs into a Bool input."
-    //   flow  out:    "Flow output. Plugs into the white arrow (flow input) of the node that should run next."
+    bool        PinTypesCompatible(PinType from, PinType to);
+    bool        PinAccepts(PinType from, const PinDesc& pin);
     std::string PinHelpText(PinType type, bool isOutput);
+    std::string HashText(const std::string& text);                // 16 hex digits
+    std::string ClassNameFor(const std::string& name);            // a valid C# identifier
 
-    // The flow input pin of every node that has one.
     constexpr const char* kFlowInPin = "in";
+    constexpr const char* kNext = "then";
 
+    // ---- the graph ------------------------------------------------------------------------------------------------
     struct GraphNode {
         int         id = 0;
         std::string type;
-        float       x = 0.0f, y = 0.0f;                        // position on the canvas
-        // Typed values of unconnected data inputs (missing = the pin's default). A value can also be {"expr": "C# text"}: an
-        // expression that was written in the code and has no node. It is emitted exactly as written.
-        std::map<std::string, nlohmann::json> values;
+        float       x = 0.0f, y = 0.0f;
+        std::map<std::string, nlohmann::json> values;   // typed values of unconnected inputs (missing = the pin's default)
+        nlohmann::json config = nlohmann::json::object();   // what makes a node's shape: Func.Define {name, returns, params}, Switch cases ...
 
-        // What keeps the code you wrote byte for byte when the graph writes it back (set when a script is read from its .cs):
-        std::string lead;       // comment lines written right above the statement (event nodes: unused)
-        std::string trail;      // a comment after the statement on the same line (event nodes: comments at the end of the method)
-        std::string raw;        // the statement exactly as written (actions only)
-        std::string rawHash;    // HashText() of what the generator would write for it then; the raw text is used while they match
-        bool        bare = false;       // an If / For / While whose body was written without { } as one statement: it is written the same way again
+        // What keeps code you wrote exactly as written when the graph writes it back:
+        std::string lead;       // comment lines right above the statement
+        std::string trail;      // a comment after the statement on the same line
+        std::string raw;        // the statement as written (statements only)
+        std::string rawHash;    // HashText() of what the generator writes for the node: the raw text is used while it matches
+        bool        bare = false;   // an if / loop whose body was written without { }
+
+        std::shared_ptr<const NodeDesc> desc;           // resolved from type + config (see ScriptGraph::Refresh)
     };
 
-    // A short stable hash of a text (16 hex digits). Used to notice that code changed.
-    std::string HashText(const std::string& text);
-
     struct GraphLink {
-        int         from = 0;      // node that owns the output (flow out or data out)
+        int         from = 0;
         std::string fromPin;
-        int         to = 0;        // node that owns the input (flow in or data in)
+        int         to = 0;
         std::string toPin;
-
-        bool operator==(const GraphLink& o) const {
-            return from == o.from && to == o.to && fromPin == o.fromPin && toPin == o.toPin;
-        }
+        bool operator==(const GraphLink& o) const { return from == o.from && to == o.to && fromPin == o.fromPin && toPin == o.toPin; }
     };
 
     struct Diagnostic {
         enum class Severity { Warning, Error };
         Severity    severity = Severity::Warning;
-        int         node = 0;          // 0 = the whole graph
+        int         node = 0;               // 0 = the whole graph
         std::string message;
     };
 
-    struct GeneratedCode {
-        std::string text;
-        std::unordered_map<int, std::vector<int>> nodeLines;   // node id -> 0-based line numbers in 'text'
+    // A class field. `raw` is the member exactly as written when it was read; it is written back untouched while the
+    // other parts still describe the same thing.
+    struct Variable {
+        std::string name;
+        std::string type = "float";
+        std::string init;                   // C# text, "" = none
+        std::string mods = "private";       // "public", "private", "public const", "static readonly" ...
+        std::string doc;                    // leading comment lines
+        std::string raw, rawHash;
+    };
+
+    struct FuncSig {                        // a method the graph can call
+        std::string name, returns = "void", mods;
+        struct Param { std::string name, type, defaultValue; };
+        std::vector<Param> params;
+        bool inGraph = true;                // false: it is in the file but the graph cannot show it
+    };
+
+    struct GeneratedMethod {
+        std::vector<std::string> lines;     // the body, indented for a method at the left edge (8 spaces)
+        std::unordered_map<int, std::vector<int>> nodeLines;   // node id -> 0-based line indexes in `lines`
         std::vector<Diagnostic> diagnostics;
         bool HasErrors() const;
-
-        // The inside of each event method ("Start", "Update" ...), indented for a method at the left edge (8 spaces). A method
-        // that has an event node but nothing connected is here with no lines. ScriptSource writes these into the script's .cs.
-        struct Body {
-            std::vector<std::string>                   lines;
-            std::unordered_map<int, std::vector<int>>  nodeLines;   // node id -> 0-based line numbers in 'lines'
-        };
-        std::map<std::string, Body> bodies;
     };
 
     class ScriptGraph {
     public:
-        std::string            name = "NewScript";    // also the C# class name (made a valid identifier on generation)
+        std::string            name = "NewScript";
         std::vector<GraphNode> nodes;
         std::vector<GraphLink> links;
+        std::vector<Variable>  variables;
+        std::vector<FuncSig>   externalFuncs;   // methods of the class the graph cannot show (still callable)
+        // What the file contained when it was read: a method or field in these lists that is gone from the graph is
+        // deleted from the file when it is written (anything else in the file is left alone).
+        std::vector<std::string> knownMethods, knownVariables;
 
-        // ---- editing ------------------------------------------------------------------------------------------------
-        int  AddNode(const std::string& type, float x, float y);    // 0 if the type does not exist
-        void RemoveNode(int id);                                    // and every link that touches it
-        GraphNode* Find(int id);
+        // ---- editing ----
+        int  AddNode(const std::string& type, float x, float y, const nlohmann::json& config = nlohmann::json::object());   // 0 if the type does not exist
+        void RemoveNode(int id);
+        GraphNode*       Find(int id);
         const GraphNode* Find(int id) const;
+        // Rebuilds node.desc after its type or config changed (and the call nodes of a changed function).
+        void Refresh(int id);
+        void RefreshAll();
 
-        // 'why' (optional) gets the reason when this returns false.
         bool CanConnect(int from, const std::string& fromPin, int to, const std::string& toPin, std::string* why = nullptr) const;
-        // A data input takes one link (connecting again replaces it). A flow output may link to several nodes: they run top to
-        // bottom on the canvas. One value output may feed any number of inputs.
         bool Connect(int from, const std::string& fromPin, int to, const std::string& toPin, std::string* why = nullptr);
         void RemoveLink(const GraphLink& link);
 
         const GraphLink* LinkIntoInput(int node, const std::string& pin) const;
-        const GraphLink* LinkFromFlowOut(int node, const std::string& pin) const;   // the first one, if any
-        // Every node a flow output leads to, in run order: top to bottom on the canvas (then left to right, then by id).
-        std::vector<int> FlowTargets(int node, const std::string& pin) const;
+        const GraphLink* LinkFromFlowOut(int node, const std::string& pin) const;
+        std::vector<int> FlowTargets(int node, const std::string& pin) const;   // in run order (top to bottom on the canvas)
         bool             HasLinkTouching(int node, const std::string& pin) const;
+        int              ConsumerCount(int valueNode) const;
 
-        nlohmann::json GetValue(const GraphNode& node, const PinDesc& pin) const;    // the typed value, or the default
+        nlohmann::json GetValue(const GraphNode& node, const PinDesc& pin) const;
         void           SetValue(int node, const std::string& pin, nlohmann::json value);
 
-        // ---- files --------------------------------------------------------------------------------------------------
+        // ---- functions and names ----
+        std::vector<FuncSig>     Functions() const;                 // Func.Define nodes + externalFuncs
+        std::vector<std::string> VariablesInReach(int node) const;  // fields, parameters and locals a node can name
+        int                      OwnerHat(int node) const;          // the hat a node belongs to (0 = none)
+        std::vector<int>         Hats() const;                      // in canvas order (top to bottom)
+
+        // ---- files ----
         nlohmann::json ToJson() const;
-        // Dropped links / unknown nodes are reported in 'warnings'. false only if the document is not a blueprint at all.
-        static bool FromJson(const nlohmann::json& doc, ScriptGraph& out, std::string* error = nullptr,
-            std::vector<std::string>* warnings = nullptr);
+        static bool FromJson(const nlohmann::json& doc, ScriptGraph& out, std::string* error = nullptr, std::vector<std::string>* warnings = nullptr);
 
-        // ---- C# -----------------------------------------------------------------------------------------------------
-        GeneratedCode GenerateCSharp() const;
-        static std::string ClassNameFor(const std::string& name);   // a valid C# identifier
+        // ---- C# ----
+        GeneratedMethod GenerateBody(int hat) const;                // the body of one hat, indented for a method at the left edge
+        // The whole method: leading comment, signature and body, for a class whose members sit at `indent`.
+        std::string     GenerateMethod(int hat, const std::string& indent, GeneratedMethod* body = nullptr) const;
+        // The C# of one statement node alone (a compound one with everything inside it, but not what follows it), indented
+        // from 0 and joined with \n. This is what a node's rawHash is the hash of.
+        std::string     NodeText(int node) const;
+        std::string     Signature(int hat) const;                   // "void Heal(int amount)"
+        std::string     MethodName(int hat) const;
+        static std::string VariableDecl(const Variable& v, const std::string& indent);
 
-        // ---- starters -----------------------------------------------------------------------------------------------
-        static ScriptGraph MakeEmpty(const std::string& name);       // just an Update event (Job B3 adds Start)
-        static ScriptGraph MakeJumpExample(const std::string& name); // Update -> If (key pressed) -> AddVelocity -> Rumble
+        // ---- layout ----
+        void AutoLayout();                                          // arranges every hat, its chain and its values
+        // Arranges only these hats: one block (frame) per method, stacked top to bottom starting at startY, each one
+        // a straight line from left to right.
+        void AutoLayoutHats(const std::vector<int>& hats, float startY);
+        // The nodes of one method in a fixed order that depends only on the structure (values before the statement that
+        // uses them, then the bodies): the same graph read from the same code gives the same list. Used to store layouts.
+        std::vector<int> CanonicalOrder(int hat) const;
+
+        // ---- checks ----
+        // Problems that are not about one method: unconnected nodes, wrong function names, a function that does not return ...
+        std::vector<Diagnostic> Diagnose() const;
+
+        // ---- starters ----
+        static ScriptGraph MakeEmpty(const std::string& name);
+
+        int NextId() const { return m_nextId; }
+        void SetNextId(int id) { m_nextId = id; }
 
     private:
         bool ReachesByData(int fromNode, int target) const;
         bool ReachesByFlow(int fromNode, int target) const;
-
-        int m_nextId = 1;
+        std::shared_ptr<const NodeDesc> Resolve(const GraphNode& n) const;
+        void  LayoutChain(int first, float x, float y, std::set<int>& placed, float& right, float& bottom);
+        float LayoutValues(int node, float x, float y, std::set<int>& placed);
+        int   ValueLevels(int node, int depth) const;
+        int  m_nextId = 1;
     };
+
+    // The shape of a node, for the panel and the auto layout (graph units, 100 % zoom).
+    namespace NodeMetrics {
+        constexpr float kWidth = 236.0f, kHeader = 32.0f, kRow = 28.0f, kGapX = 64.0f, kGapY = 30.0f;
+        int   Rows(const NodeDesc& d);                         // body rows below the header
+        float Height(const NodeDesc& d);
+    }
+
+    // Config of the dynamic nodes.
+    nlohmann::json MakeFuncConfig(const std::string& name, const std::string& returns, const std::vector<FuncSig::Param>& params, const std::string& mods = "");
+    nlohmann::json MakeSwitchConfig(const std::vector<std::vector<std::string>>& cases);
 
 } // namespace Sage

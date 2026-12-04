@@ -1,30 +1,25 @@
 #pragma once
 
-// Put this file in Editor/Scene/VisualScript/ScriptSource.h  (ScriptSource.cpp next to it)
+// Put this file in Editor/Scene/VisualScript/ScriptSource.h  (ScriptSource.cpp next to it; replaces the old one)
 //
-// ONE script = ONE file: <Name>.cs. The visual graph is not a second script, it is a view of the C# in that file.
+// ONE script = ONE file: <Name>.cs. The node graph is a view of that file, not a second script.
 //
-//   Read():   .cs text -> graph.   Every statement in Start / Update / FixedUpdate / Draw / End becomes a node.
-//             A call that matches a node (Move(1, 0);  if (Pressed("Space")) { ... }) becomes that node, with its values.
-//             Anything else you typed (health -= 1;  a for loop, a comment) becomes a "Code" node that holds your exact text.
-//   Write():  graph + the current .cs text -> new .cs text. Only the inside of the event methods is rewritten. Fields,
-//             properties, your own methods, usings and comments outside those methods are left byte for byte as they are.
+//   Read():   .cs text -> graph. Every method of the class becomes a hat (Start / Update / ... or your own function with
+//             its parameters and return type), every statement a node, every expression a tree of value nodes. Fields
+//             become the graph's variables. What the nodes cannot say (a try block, a lambda, a local function) becomes
+//             a "Code" / "Expression" node that holds your exact text.
+//   Write():  graph + the current .cs text -> new .cs text. Only members that changed are rewritten, and inside a
+//             changed method every statement that did not change keeps its exact text, comments and blank lines.
+//             Usings, the class header, properties, constructors, nested types and everything else stay byte for byte.
 //
-// Where nodes sit on the canvas (and links the code cannot show, like one value feeding several inputs) is stored in a
-// small SEPARATE file next to the scripts (Layout/<Name>.layout.json), so the .cs holds only your code. The layout also holds
-// a fingerprint of each event method as it was last written. If a method still matches its fingerprint, the graph comes back
-// exactly (positions, fan-out). If you changed that method in the code editor, it is read again from the code and the other
-// methods keep their layout. Older files that still end with a "// #sage-graph ..." line are read as before and lose that
-// line the next time they are written.
+// Where nodes sit on the canvas is not code, so it is kept in a small file next to the scripts (Layout/<Name>.layout.json).
+// It is only used while the method it belongs to is still exactly as it was when the layout was written; a method you
+// changed in the code editor is arranged again, the others keep their places.
 //
-// The methods you write in the class (int Add(int a, int b), void Explode()) become nodes of their own, category
-// "My Functions": parameters are input pins, a return value is a value node. See ScriptGraph.h SetUserNodeDescs().
-//
-// No ImGui here: the unit tests use it.
+// No ImGui here: SageCore and the unit tests use it.
 
 #include "Scene/VisualScript/ScriptGraph.h"
 
-#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -36,40 +31,30 @@ namespace Sage {
             ScriptGraph              graph;
             bool                     foundClass = false;     // false: no class of that name in the text
             std::vector<std::string> warnings;
+            std::unordered_map<int, std::vector<int>> nodeLines;   // node id -> 0-based line numbers in the text it was read from
         };
 
         struct WriteResult {
             bool                     ok = false;
-            std::string              error;                  // when !ok (nothing should be saved)
-            std::string              text;                   // the whole new .cs (no layout line unless LayoutStorage::Embedded)
-            std::string              layout;                 // the layout as JSON text: save it as Layout/<Name>.layout.json
-            std::unordered_map<int, std::vector<int>> nodeLines;   // node id -> 0-based line numbers in 'text'
-            std::vector<Diagnostic>  diagnostics;            // problems in the graph (unconnected nodes, loops ...)
-            bool                     HasErrors() const;
+            std::string              error;                  // when !ok: nothing should be saved
+            std::string              text;                   // the whole new .cs
+            std::string              layout;                 // JSON text for Layout/<Name>.layout.json
+            std::unordered_map<int, std::vector<int>> nodeLines;   // node id -> 0-based line numbers in `text`
+            std::vector<Diagnostic>  diagnostics;
+            bool HasErrors() const;
         };
 
-        enum class LayoutStorage { Separate, Embedded };   // Embedded: the old "// #sage-graph" line at the end of the .cs
-
-        // 'className' is the class to look for (the file name). Always returns a graph (empty when nothing was found).
-        // 'layoutJson' is the content of Layout/<Name>.layout.json ("" = none; a "// #sage-graph" line in the text is the fallback).
+        // `className`: the class to look for (the file name); "" = the first class that has a base type.
         static ReadResult  Read(const std::string& csText, const std::string& className, const std::string& layoutJson = "");
-        static WriteResult Write(const std::string& csText, const ScriptGraph& graph, LayoutStorage storage = LayoutStorage::Separate);
+        static WriteResult Write(const std::string& csText, const ScriptGraph& graph);
 
-        // Does the text still end with an old "// #sage-graph" line?
-        static bool        HasEmbeddedLayout(const std::string& csText);
+        // The layout of `graph` for the code in `csText` (what Write() returns in `layout`).
+        static std::string MakeLayout(const ScriptGraph& graph, const std::string& csText);
 
-        // Does the text declare a class that derives from Script (and is not a ScriptableObject)?
+        // Does the text declare a class that derives from Script?
         static bool        DerivesFromScript(const std::string& csText);
         // The first class declared in the text that derives from Script ("" = none).
         static std::string FirstScriptClass(const std::string& csText);
-
-        // Puts lines at the start of event methods ("Start" -> lines, indented for a method at the left edge, 8 spaces),
-        // adding a method that is missing. Used to merge an old blueprint half into the .cs.
-        static std::string PrependToMethods(const std::string& csText, const std::string& className,
-            const std::map<std::string, std::vector<std::string>>& linesPerMethod);
-
-        // The comment line at the end of the file that holds the layout (exposed for tests).
-        static const char* TrailerPrefix();
     };
 
 } // namespace Sage

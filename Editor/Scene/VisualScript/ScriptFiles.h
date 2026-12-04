@@ -1,13 +1,12 @@
 #pragma once
 
-// Put this file in Editor/Scene/VisualScript/ScriptFiles.h  (ScriptFiles.cpp next to it)
+// Put this file in Editor/Scene/VisualScript/ScriptFiles.h  (ScriptFiles.cpp next to it; replaces the old one)
 //
-// A script is ONE class in TWO files:
-//   <Scripts>/<Name>.cs                  the code half, written by hand ("public sealed partial class Name : Script")
-//   <Scripts>/Blueprints/<Name>.g.cs     the blueprint half, generated; it defines Blueprint_Start, Blueprint_Update ...
-//   <Scripts>/Blueprints/<Name>.blueprint  the graph the generated half comes from
-// Whichever panel creates a script (Script Editor or Visual Scripting) uses these helpers, so both halves always exist.
-// No ImGui here: the unit tests use it.
+// The files of a script. ONE script = ONE file:
+//   <Scripts>/<Name>.cs                  the code (the graph is a view of it)
+//   <Scripts>/Layout/<Name>.layout.json  where the nodes sit on the canvas (not code)
+// New, rename, duplicate and delete live here so the Scripting panel and the unit tests use the same rules.
+// No ImGui here.
 
 #include <filesystem>
 #include <string>
@@ -19,32 +18,23 @@ namespace Sage {
         struct Result {
             bool                     ok = false;
             std::string              error;
-            std::vector<std::string> created;   // project-relative names of the files that were written
+            std::vector<std::string> changed;   // names of the files that were written, renamed or removed
         };
 
-        // The new-script template (the user can edit it in preferences later; $SCRIPTNAME$ is replaced).
-        static const char* DefaultScriptTemplate();
-        static std::string  ApplyTemplate(const std::string& templateText, const std::string& className);
+        // What a new script starts as ($SCRIPTNAME$ is replaced). `kind`: 0 empty (Start + Update), 1 with a small example
+        // that uses a variable, a function with input and output, and an If.
+        static std::string NewScriptText(const std::string& className, int kind = 0);
 
-        static std::filesystem::path HandPath(const std::filesystem::path& scriptsDir, const std::string& name);
-        static std::filesystem::path BlueprintPath(const std::filesystem::path& scriptsDir, const std::string& name);
-        // <Scripts>/Layout/<Name>.layout.json: where the nodes sit on the canvas (kept out of the .cs).
+        static std::filesystem::path CodePath(const std::filesystem::path& scriptsDir, const std::string& name);
         static std::filesystem::path LayoutPath(const std::filesystem::path& scriptsDir, const std::string& name);
-        static std::filesystem::path GeneratedPath(const std::filesystem::path& scriptsDir, const std::string& name);
 
         // Why a name cannot be used for a new script ("" = fine).
-        static std::string  CheckNewName(const std::filesystem::path& scriptsDir, const std::string& name);
+        static std::string CheckNewName(const std::filesystem::path& scriptsDir, const std::string& name);
 
-        // A new script: just <n>.cs. Nothing is overwritten.
-        static Result Create(const std::filesystem::path& scriptsDir, const std::string& name, bool jumpExample = false,
-            const std::string& templateText = "");
-
-        // Old three-file script -> one .cs. The blueprint's code runs first in each event, as it did when the two halves
-        // were combined. ok = false and no error: nothing to migrate.
-        static Result MigrateLegacy(const std::filesystem::path& scriptsDir, const std::string& name);
-
-        // A blueprint that has no code half yet (made by an older editor): writes <Name>.cs. true when it was written.
-        static bool   EnsureCodeHalf(const std::filesystem::path& scriptsDir, const std::string& name, const std::string& templateText = "");
+        static Result Create(const std::filesystem::path& scriptsDir, const std::string& name, int kind = 0);
+        static Result Rename(const std::filesystem::path& scriptsDir, const std::string& from, const std::string& to);
+        static Result Duplicate(const std::filesystem::path& scriptsDir, const std::string& from, const std::string& to);
+        static Result Delete(const std::filesystem::path& scriptsDir, const std::string& name);
     };
 
 } // namespace Sage

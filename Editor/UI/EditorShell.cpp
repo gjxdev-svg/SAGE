@@ -53,8 +53,7 @@ namespace Sage {
 
         ImGui::DockBuilderDockWindow("Scene", center);
         ImGui::DockBuilderDockWindow("Game", center);
-        ImGui::DockBuilderDockWindow("Visual Scripting", center);
-        ImGui::DockBuilderDockWindow("Script Editor", center);
+        ImGui::DockBuilderDockWindow("Scripting", center);
 
         ImGui::DockBuilderDockWindow("Project", bottom);
         ImGui::DockBuilderDockWindow("Console", bottom);

@@ -10,8 +10,9 @@ namespace Sage;
 ///   void End()                when the script is removed
 /// Any other method is your own: name it what you like and call it yourself.
 ///
-/// A script can be one class in two files: your code (Name.cs) and its blueprint (Blueprints/Name.g.cs, generated), both written
-/// "public sealed partial class Name : Script". The blueprint half defines Blueprint_Start, Blueprint_Update, Blueprint_Hit ...
-/// The engine calls the Blueprint_ version first, then yours.
+/// A script is one file: Name.cs. The Scripting panel shows the same class as blocks too (functions with inputs and outputs,
+/// variables, If / For / Switch, every [Blueprint] function of the engine API) and edits the file when you edit the blocks.
+/// (Older projects may still have a Blueprints/Name.g.cs half defining Blueprint_Start, Blueprint_Update ...: the engine calls
+/// the Blueprint_ version first, then yours.)
 /// </summary>
 public abstract class Script { }

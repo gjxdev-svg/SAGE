@@ -27,8 +27,7 @@
 #include "UI/InputActionsPanel.h"
 #include "UI/Profiler2DPanel.h"
 #include "UI/ScriptBuild.h"
-#include "UI/ScriptEditorPanel.h"
-#include "UI/VisualScriptPanel.h"
+#include "UI/ScriptingPanel.h"
 
 #include "imgui.h"
 
@@ -47,7 +46,7 @@
 //    C++ (this file): tilemap level -> Box2D static colliders, Renderer2D batching, SpriteSystem, Physics2D step,
 //                     input action bindings, hot reload of the level file, collider debug drawing.
 //    C#  (Platformer.cs): spawning from level symbols, movement, jump feel, coins, goal, death, camera, HUD, crate rain.
-//  Phase 5: the editor. Panels (Hierarchy, Inspector, Project, Console, Scene, Game, Script Editor, Visual Scripting,
+//  Phase 5: the editor. Panels (Hierarchy, Inspector, Project, Console, Scene, Game, Scripting,
 //  Input Actions) are registered with the EditorShell. The Scene and Game panels show offscreen render targets.
 //
 //  PLAY MODE: the game does nothing until you press Play (menu bar). Play takes a snapshot of the scene, starts the C#
@@ -108,9 +107,9 @@ public:
             if (path.is_relative()) path = m_scriptsDir / path;   // build errors are shown relative to Scripts/GameScripts
             std::error_code ec;
             if (!std::filesystem::exists(path, ec)) { SAGE_LOG_WARN("[console] cannot open %s: the file does not exist", file.c_str()); return; }
-            m_editor->OpenPanel("Script Editor", "Console");
-            ImGui::SetWindowFocus("Script Editor");
-            m_scriptEditor->Open(path, line);
+            m_editor->OpenPanel("Scripting", "Console");
+            ImGui::SetWindowFocus("Scripting");
+            m_scripting->Open(path, line);
             };
         m_console.onSelectObject = [this](const std::string& guid) {
             const Sage::Guid g = Sage::Guid::FromString(guid);
@@ -180,31 +179,22 @@ public:
         m_editorCtx.assets = &assets;
         m_editorCtx.mode = Sage::EditorMode::Edit;
 
-        m_scriptEditor = std::make_unique<Sage::ScriptEditorPanel>(m_scriptsDir);
-        m_visual = std::make_unique<Sage::VisualScriptPanel>(m_scriptsDir);
-        m_scriptEditor->onBuild = [this] { BuildScripts(); };
-        m_scriptEditor->isBuilding = [this] { return m_build.IsRunning(); };
-        m_visual->onBuild = [this] { BuildScripts(); };
-        m_visual->isBuilding = [this] { return m_build.IsRunning(); };
-        m_visual->onGenerated = [this](const std::filesystem::path& file) { m_scriptEditor->Reload(file); };
-        m_visual->onOpenCode = [this](const std::filesystem::path& file) {
-            m_scriptEditor->Open(file);
-            m_editor->OpenPanel("Script Editor", "Visual Scripting");
-            ImGui::SetWindowFocus("Script Editor");
-            };
-        m_visual->runsOn = [this](const std::string& className) { return RunsOn(className); };
-        m_visual->onAttach = [this](const std::string& className) { return AttachToSelected(className); };
-        m_visual->onAddToGame = [this](const std::string& className) { return AddToGame(className); };
-        m_visual->onDetach = [this](const std::string& className, const Sage::VisualScriptPanel::RunTarget& target) {
+        m_scripting = std::make_unique<Sage::ScriptingPanel>(m_scriptsDir);
+        m_scripting->onBuild = [this] { BuildScripts(); };
+        m_scripting->isBuilding = [this] { return m_build.IsRunning(); };
+        m_scripting->runsOn = [this](const std::string& className) { return RunsOn(className); };
+        m_scripting->onAttach = [this](const std::string& className) { return AttachToSelected(className); };
+        m_scripting->onAddToGame = [this](const std::string& className) { return AddToGame(className); };
+        m_scripting->onDetach = [this](const std::string& className, const Sage::ScriptingPanel::RunTarget& target) {
             return Detach(className, target);
             };
-        m_visual->selectionName = [this] {
+        m_scripting->selectionName = [this] {
             const flecs::entity e = m_scene->FindByGuid(m_editorCtx.selected);
             return e.id() != 0 ? Sage::ScriptAttachments::NameOf(e) : std::string();
             };
-        m_visual->isPlaying = [this] { return m_playing; };
-        m_scriptEditor->onOpenInput = [this](const std::string& action) {
-            m_editor->OpenPanel("Input Actions", "Script Editor");
+        m_scripting->isPlaying = [this] { return m_playing; };
+        m_scripting->onOpenInput = [this](const std::string& action) {
+            m_editor->OpenPanel("Input Actions", "Scripting");
             if (!action.empty()) m_inputActions->Show(action);
             ImGui::SetWindowFocus("Input Actions");
             };
@@ -217,8 +207,7 @@ public:
         m_editor->RegisterPanel("Scene", [this] { DrawSceneView(); }, true, kViewFlags, /*noPadding=*/true);
         m_editor->RegisterPanel("Game", [this] { DrawGameView(); }, true, kViewFlags | ImGuiWindowFlags_NoNavInputs,
             /*noPadding=*/true);
-        m_editor->RegisterPanel("Visual Scripting", [this] { m_visual->Draw(); }, true, ImGuiWindowFlags_NoScrollbar);
-        m_editor->RegisterPanel("Script Editor", [this] { m_scriptEditor->Draw(); }, true, ImGuiWindowFlags_NoScrollbar);
+        m_editor->RegisterPanel("Scripting", [this] { m_scripting->Draw(); }, true, ImGuiWindowFlags_NoScrollbar);
         m_editor->RegisterPanel("Platformer", [this] { DrawGameInfo(); }, true);
         m_editor->RegisterPanel("2D Profiler", [this] { m_profiler.DrawContents(); }, false);
         m_editor->SetMenuBarWidget([this] { DrawPlayControls(); });
@@ -265,7 +254,7 @@ public:
             if (m_playing) RestoreScene(/*stopScripts=*/true);
         }
 
-        if (!m_playing) {   // remember what was attached (Inspector, undo, Visual Scripting ...)
+        if (!m_playing) {   // remember what was attached (Inspector, undo, Scripting ...)
             m_syncTimer += dt;
             if (m_syncTimer >= 0.5f) {
                 m_syncTimer = 0.0f;
@@ -459,7 +448,6 @@ private:
         SAGE_LOG_INFO("[editor] Play started");
         if (m_scripts) m_scripts->ReloadIfChanged();   // use what was just built
         m_attachments->SyncFrom(*m_scene);
-        WarnAboutIdleBlueprints();
         m_authored.clear();
         for (flecs::entity e : m_scene->AllEntities()) m_authored.insert(m_scene->GetGuid(e));
         m_playSnapshot = Sage::SceneSerializer::ToJson(*m_scene);   // the scene as authored
@@ -487,8 +475,8 @@ private:
     }
 
     // ---- which object runs which script ------------------------------------------------------------------------------
-    using RunTarget = Sage::VisualScriptPanel::RunTarget;
-    using Result = Sage::VisualScriptPanel::Result;
+    using RunTarget = Sage::ScriptingPanel::RunTarget;
+    using Result = Sage::ScriptingPanel::Result;
 
     std::vector<RunTarget> RunsOn(const std::string& className) const {
         std::vector<RunTarget> out;
@@ -582,16 +570,6 @@ private:
         return { true, "Removed from " + target.name + "." };
     }
 
-    // A blueprint that no object runs does nothing: say so when Play starts.
-    void WarnAboutIdleBlueprints() const {
-        std::error_code ec;
-        for (std::filesystem::directory_iterator it(m_scriptsDir / "Blueprints", ec), end; !ec && it != end; it.increment(ec)) {
-            if (it->path().extension() != ".blueprint") continue;
-            const std::string className = Sage::ScriptGraph::ClassNameFor(Sage::PathToUtf8(it->path().stem()));
-            if (RunsOn(className).empty())
-                SAGE_LOG_WARN("Blueprint '%s' is not on any object, so it does not run (Visual Scripting > Add to game)", className.c_str());
-        }
-    }
 
     // ---- building C# ---------------------------------------------------------------------------------------------
     using Stamp = std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>>;
@@ -625,8 +603,7 @@ private:
     }
 
     void SaveEditors() {
-        if (m_scriptEditor) m_scriptEditor->SaveAll();
-        if (m_visual) m_visual->SaveIfDirty();   // second: its C# is generated from the graph
+        if (m_scripting) m_scripting->SaveAll();   // code and nodes are the same file
     }
 
     void BuildScripts() {
@@ -1097,7 +1074,7 @@ private:
         ImGui::Text("Coins %d/%d   Deaths %d   Time %.1f s", m_ctx.coins, m_ctx.coinsTotal, m_ctx.deaths, m_ctx.time);
         ImGui::TextDisabled("%s", m_status.c_str());
         if (!m_scripts || !m_scripts->IsReady())
-            ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "C# scripting is not running: press Build scripts in the Script Editor");
+            ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "C# scripting is not running: press Build scripts in the Scripting panel");
         if (!m_fontLoaded) ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), "No HUD font: copy Roboto-Medium.ttf into Assets/Fonts/");
         ImGui::Checkbox("Draw colliders (F1)", &m_ctx.debugDraw);
         if (ImGui::Button("Crate rain (F2)")) m_ctx.crateRainRequested = true;
@@ -1122,8 +1099,7 @@ private:
     std::unique_ptr<Sage::InputActionsPanel> m_inputActions;
     Sage::EditorContext                 m_editorCtx;     // what the editor panels edit (separate from m_ctx, the script context)
     Sage::ConsoleLog                    m_console;
-    std::unique_ptr<Sage::ScriptEditorPanel> m_scriptEditor;
-    std::unique_ptr<Sage::VisualScriptPanel> m_visual;
+    std::unique_ptr<Sage::ScriptingPanel> m_scripting;
     Sage::ScriptBuild                   m_build;
     std::unique_ptr<Sage::ScriptAttachments> m_attachments;
     std::filesystem::path               m_scriptsDir;

@@ -1,7 +1,7 @@
 #pragma once
 
 // Knows what the names in C# code mean: it reads the declarations (and their /// comments) from the engine's API files
-// and the game's scripts, plus the actions in controls.input. The Script Editor asks it what to show when the mouse is
+// and the game's scripts, plus the actions in controls.input. The Scripting panel asks it what to show when the mouse is
 // over a word, and where Ctrl+click (Cmd+click on a Mac) should go.
 //
 // It reads declarations, it is not a compiler: it covers the engine API, your own scripts and your input actions, not
