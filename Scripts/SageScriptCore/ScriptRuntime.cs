@@ -220,7 +220,9 @@ internal static unsafe class ScriptRuntime
     [UnmanagedCallersOnly]
     public static void Render()
     {
-        foreach (Instance s in s_list) s.Run(s.Draw, "Draw", 0f);
+        Api.InDraw = true;
+        try { foreach (Instance s in s_list) s.Run(s.Draw, "Draw", 0f); }
+        finally { Api.InDraw = false; }
     }
 
     static readonly ulong[] s_contacts = new ulong[4096];   // 2048 pairs per physics step

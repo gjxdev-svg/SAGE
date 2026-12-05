@@ -99,10 +99,15 @@ namespace Sage {
             PollExternalChanges();
 
             const float u = ImGui::GetFrameHeight();
-            DrawFileList(u * 11.0f);
-
-            ImGui::SameLine();
+            if (m_showFiles) {
+                DrawFileList(u * 11.0f);
+                ImGui::SameLine();
+            }
             ImGui::BeginGroup();
+
+            if (ImGui::Button(m_showFiles ? "Hide files" : "Files")) m_showFiles = !m_showFiles;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shows or hides the list of scripts and engine API files.");
+            ImGui::SameLine();
 
             const bool building = isBuilding && isBuilding();
             const bool canBuild = onBuild && !building;
@@ -269,8 +274,7 @@ namespace Sage {
             std::filesystem::path toOpen;   // opened after the loops: Open() rebuilds the lists
             auto entry = [&](const std::filesystem::path& file, const std::filesystem::path& base) {
                 std::error_code ec;
-                std::string label = Utf8(std::filesystem::relative(file, base, ec));
-                std::replace(label.begin(), label.end(), '\\', '/');
+                std::string label = Utf8(file.filename());   // just the file name, no Api/ folder prefix
                 for (const auto& d : m_docs) {
                     std::error_code ec2;
                     if (d->dirty && std::filesystem::equivalent(d->path, file, ec2)) label += " *";
@@ -299,7 +303,11 @@ namespace Sage {
             for (const std::filesystem::path& file : m_files) entry(file, m_dir);
             ImGui::Spacing();
             if (ImGui::TreeNodeEx("Engine API (read only)", ImGuiTreeNodeFlags_SpanAvailWidth)) {
-                for (const std::filesystem::path& file : m_apiFiles) entry(file, m_apiDir);
+                for (const std::filesystem::path& file : m_apiFiles) {
+                    const std::string name = Utf8(file.filename());
+                    if (name == "Native.cs" || name == "Script.cs" || name == "ScriptRuntime.cs") continue;   // engine internals
+                    entry(file, m_apiDir);
+                }
                 ImGui::TreePop();
             }
             ImGui::EndChild();
@@ -851,6 +859,7 @@ namespace Sage {
         std::filesystem::path              m_apiDir;
         std::vector<std::filesystem::path> m_files;
         std::vector<std::filesystem::path> m_apiFiles;
+        bool                               m_showFiles = true;   // the script list on the left can be hidden
         std::vector<std::unique_ptr<Doc>>  m_docs;
         std::string                        m_status;
         bool                               m_openNew = false;

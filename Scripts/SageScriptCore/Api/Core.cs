@@ -8,6 +8,8 @@ public static partial class Api
     internal static Entity Current;
     internal static float FrameTime;
     internal static float ElapsedTime;
+    // True only while the Draw() methods run. Screen drawing is ignored by the engine at any other time.
+    internal static bool InDraw;
 
     static readonly HashSet<string> s_warned = [];
 
@@ -21,6 +23,7 @@ public static partial class Api
     {
         Current = default;
         FrameTime = ElapsedTime = 0f;
+        InDraw = false;
         s_warned.Clear();
         s_locations.Clear();
         s_actions.Clear();

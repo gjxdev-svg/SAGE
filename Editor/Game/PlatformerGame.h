@@ -875,9 +875,12 @@ private:
         ImGui::SameLine();
         ImGui::Checkbox("Grid", &m_showGrid);
         ImGui::SameLine();
+        ImGui::Checkbox("Trackpad", &m_trackpadNav);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: two-finger scroll pans, pinch (or Ctrl + scroll) zooms.\nOff: the wheel zooms (mouse).");
+        ImGui::SameLine();
         const bool frame = ImGui::Button("Frame level");
         ImGui::SameLine();
-        ImGui::TextDisabled("Right / middle drag: pan    Wheel: zoom    Left: select and move%s", m_playing ? "    (playing: edits are discarded on Stop)" : "");
+        ImGui::TextDisabled("Pan: right / middle drag, Space or Alt + left drag    Zoom: wheel (Trackpad on: pinch)    Left: select and move%s", m_playing ? "    (playing: edits are discarded on Stop)" : "");
         ImGui::SetCursorPosX(0.0f);
 
         ImVec2 size;
@@ -896,26 +899,40 @@ private:
         const Sage::Vec2 viewport(size.x, size.y);
         const Sage::Vec2 mouse(io.MousePos.x - p0.x, io.MousePos.y - p0.y);
 
-        if (hovered && io.MouseWheel != 0.0f) {   // zoom around the cursor
-            const Sage::Vec2 before = m_sceneCamera.ScreenToWorld(mouse, viewport);
-            m_sceneCamera.orthoHeight = std::clamp(m_sceneCamera.orthoHeight * std::exp(-io.MouseWheel * 0.12f), 1.0f, 500.0f);
-            const Sage::Vec2 after = m_sceneCamera.ScreenToWorld(mouse, viewport);
-            m_sceneCamera.position = m_sceneCamera.position + (before - after);
+        const float perPixel = m_sceneCamera.orthoHeight / size.y;
+        // A trackpad sends the wheel as two-finger scroll; a pinch arrives as Ctrl + wheel.
+        const bool zoomWheel = m_trackpadNav ? io.KeyCtrl : !io.KeyShift;
+        if (hovered && (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f)) {
+            if (zoomWheel) {   // zoom around the cursor
+                const float amount = io.MouseWheel != 0.0f ? io.MouseWheel : io.MouseWheelH;
+                const Sage::Vec2 before = m_sceneCamera.ScreenToWorld(mouse, viewport);
+                m_sceneCamera.orthoHeight = std::clamp(m_sceneCamera.orthoHeight * std::exp(-amount * 0.12f), 1.0f, 500.0f);
+                const Sage::Vec2 after = m_sceneCamera.ScreenToWorld(mouse, viewport);
+                m_sceneCamera.position = m_sceneCamera.position + (before - after);
+            } else {           // pan (about 50 pixels per wheel notch)
+                float dx = io.MouseWheelH, dy = io.MouseWheel;
+                if (!m_trackpadNav && io.KeyShift && dx == 0.0f) { dx = dy; dy = 0.0f; }   // Shift + wheel = sideways
+                m_sceneCamera.position.x -= dx * 50.0f * perPixel;
+                m_sceneCamera.position.y += dy * 50.0f * perPixel;
+            }
         }
-        if (active && (ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f))) {
-            const float perPixel = m_sceneCamera.orthoHeight / size.y;
+        // Pan with the right / middle button, or Space / Alt + left button (for a trackpad with no other buttons).
+        const bool leftPan = (ImGui::IsKeyDown(ImGuiKey_Space) || io.KeyAlt) && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && (ImGui::IsKeyDown(ImGuiKey_Space) || io.KeyAlt)) m_panningLeft = true;
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) m_panningLeft = false;
+        if (active && (ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f) ||
+                       (m_panningLeft && leftPan))) {
             m_sceneCamera.position.x -= io.MouseDelta.x * perPixel;
             m_sceneCamera.position.y += io.MouseDelta.y * perPixel;
         }
 
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !m_panningLeft) {
             const flecs::entity hit = PickEntity(m_sceneCamera.ScreenToWorld(mouse, viewport));
             m_editorCtx.selected = hit.id() != 0 ? m_scene->GetGuid(hit) : Sage::Guid{};
             m_movingSelection = hit.id() != 0;
         }
-        if (m_movingSelection && active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) &&
+        if (m_movingSelection && !m_panningLeft && active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) &&
             (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
-            const float perPixel = m_sceneCamera.orthoHeight / size.y;
             MoveSelected(Sage::Vec2(io.MouseDelta.x * perPixel, -io.MouseDelta.y * perPixel));
         }
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && m_movingSelection) {
@@ -1126,6 +1143,8 @@ private:
     bool                             m_sceneCameraFramed = false;
     bool                             m_showGrid = true;
     bool                             m_movingSelection = false;
+    bool                             m_panningLeft = false;   // Space / Alt + left drag pans instead of selecting
+    bool                             m_trackpadNav = false;   // scroll pans, pinch zooms
     Sage::ScriptGameContext          m_ctx;           // shared with the C# scripts
     std::string                      m_status = "Stopped";
 

@@ -153,7 +153,8 @@ namespace Sage {
                 std::string n = t;
                 const bool real = n.find_first_of(".eE") != std::string::npos || n.back() == 'f' || n.back() == 'F';
                 while (!n.empty() && (n.back() == 'f' || n.back() == 'F')) n.pop_back();
-                try { const double d = std::stod(n); return real ? json(d) : json(static_cast<long long>(d)); } catch (...) {}
+                try { const double d = std::stod(n); return real ? json(d) : json(static_cast<long long>(d)); }
+                catch (...) {}
             }
             if (e && e->kind == Cs::Expr::Kind::Unary && e->op == "-" && e->kids.size() == 1 && e->kids[0]->kind == Cs::Expr::Kind::Number) {
                 json inner = TextToValue(t.substr(1));
@@ -280,7 +281,7 @@ namespace Sage {
             x1 = std::max(x1, n.x + NodeMetrics::kWidth); y1 = std::max(y1, n.y + NodeMetrics::Height(*n.desc));
         }
         const float w = std::max(1.0f, x1 - x0), h = std::max(1.0f, y1 - y0);
-        m_zoom = std::clamp(std::min((m_size.x - 80.0f) / w, (m_size.y - 80.0f) / h), 0.3f, 1.0f);
+        m_zoom = std::clamp(std::min((m_size.x - 80.0f) / w, (m_size.y - 80.0f) / h), 0.05f, 1.0f);
         m_pan = ImVec2(40.0f - x0 * m_zoom, 40.0f - y0 * m_zoom);
         m_fitPending = false;
     }
@@ -405,10 +406,10 @@ namespace Sage {
         if (hovered) {
             auto zoomAt = [&](float factor) {
                 const float old = m_zoom;
-                m_zoom = std::clamp(m_zoom * factor, 0.25f, 2.0f);
+                m_zoom = std::clamp(m_zoom * factor, 0.05f, 2.0f);
                 const ImVec2 m = io.MousePos - m_origin;
                 m_pan = m - (m - m_pan) * (m_zoom / old);
-            };
+                };
             if (io.KeyCtrl && io.MouseWheel != 0.0f) zoomAt(std::pow(1.1f, io.MouseWheel));
             else if (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f) {
                 m_pan.y += io.MouseWheel * 48.0f * (io.KeyShift ? 0.0f : 1.0f);
@@ -800,7 +801,7 @@ namespace Sage {
             const bool connected = [&] {
                 for (const GraphLink& l : g.links) if ((p.output && l.from == n.id && l.fromPin == p.pin) || (!p.output && l.to == n.id && l.toPin == p.pin)) return true;
                 return false;
-            }();
+                }();
             if (p.flow) {   // the flow arrow
                 const ImVec2 a = p.pos;
                 const float w = 5.0f * std::max(0.75f, z), h = 6.0f * std::max(0.75f, z);
@@ -1107,7 +1108,7 @@ namespace Sage {
             it.labelLower = Lower(it.label); it.categoryLower = Lower(it.category); it.docLower = Lower(it.doc);
             it.key = it.type + it.config.dump();
             m_palette.push_back(std::move(it));
-        };
+            };
         std::set<std::string> haveEvents;
         for (const GraphNode& n : g.nodes) if (n.desc && n.desc->IsHat()) haveEvents.insert(n.type);
         for (const NodeDesc* d : AllNodeDescPtrs()) {
@@ -1204,7 +1205,8 @@ namespace Sage {
                 bool hit = false;
                 for (; li < lower.size(); ++li) if (lower[li] == c) { hit = true; break; }
                 if (!hit) return -1;
-                if (!found.empty() && found.back() + 1 == static_cast<int>(li)) { ++run; score += 8 * run; } else run = 0;
+                if (!found.empty() && found.back() + 1 == static_cast<int>(li)) { ++run; score += 8 * run; }
+                else run = 0;
                 if (WordStart(label, li)) score += 25;
                 found.push_back(static_cast<int>(li));
                 ++li;
@@ -1231,7 +1233,7 @@ namespace Sage {
         }
         auto fits = [&](const PaletteItem& it) {
             return !m_paletteFrom.Valid() || PaletteFits(g, it.type, it.config, nullptr, m_paletteFrom.output, m_paletteFrom.flow, m_paletteFrom.type);
-        };
+            };
         if (tokens.empty()) {   // nothing typed: what you used last, then everything by group
             for (const std::string& key : m_recent)
                 for (size_t i = 0; i < m_palette.size(); ++i)
@@ -1435,7 +1437,7 @@ namespace Sage {
         auto apply = [&](const std::string& v) {
             if (g.Find(m_pickNode)) { RecordEdit(g, "pick"); g.SetValue(m_pickNode, m_pickPin, v); out.codeChanged = true; }
             ImGui::CloseCurrentPopup();
-        };
+            };
         if (ImGui::IsWindowAppearing()) custom.clear();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
         if (InputStd("##custom", custom, ImGuiInputTextFlags_EnterReturnsTrue, "type a name")) { if (!custom.empty()) apply(custom); }
@@ -1563,7 +1565,7 @@ namespace Sage {
                 for (const json& p : params) used.insert(p.value("name", std::string()));
                 std::string nm = "value";
                 for (int i = 2; used.count(nm); ++i) nm = "value" + std::to_string(i);
-                params.push_back(json{ { "name", nm }, { "type", "float" } });
+                params.push_back(json{ { "name", nm },{ "type", "float" } });
                 g.RefreshAll();
                 out.codeChanged = true;
             }

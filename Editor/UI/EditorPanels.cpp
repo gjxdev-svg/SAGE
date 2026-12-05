@@ -56,6 +56,31 @@ namespace Sage {
             g_hier.focusRename = true;
         }
 
+        // The Create menu shared by the Hierarchy background and the node menu. `parent` may be invalid (a new root).
+        void QueueCreate(EditorContext& ctx, std::function<void()>& deferred, Guid parent, const char* name, std::vector<std::string> components) {
+            deferred = [&ctx, parent, name = std::string(name), components = std::move(components)] {
+                Guid created;
+                ctx.Structural("Create Entity", [&] {
+                    flecs::entity p = ctx.scene->FindByGuid(parent);
+                    flecs::entity e = ctx.scene->CreateEntity(name.c_str(), p);
+                    for (const std::string& c : components)
+                        if (const ComponentInfo* info = ComponentRegistry::Get().Find(c)) info->fromJson(e, nlohmann::json::object());
+                    created = ctx.scene->GetGuid(e);
+                    });
+                if (created.IsValid()) ctx.selected = created;
+                };
+        }
+
+        void DrawCreateMenu(EditorContext& ctx, std::function<void()>& deferred, Guid parent) {
+            if (ImGui::MenuItem("Create Empty")) QueueCreate(ctx, deferred, parent, "New Entity", {});
+            if (ImGui::BeginMenu("2D Object")) {
+                if (ImGui::MenuItem("Sprite")) QueueCreate(ctx, deferred, parent, "Sprite", { "Sprite" });
+                if (ImGui::MenuItem("Physics Box")) QueueCreate(ctx, deferred, parent, "Physics Box", { "Sprite", "RigidBody2D", "BoxCollider2D" });
+                if (ImGui::MenuItem("Static Collider")) QueueCreate(ctx, deferred, parent, "Static Collider", { "BoxCollider2D" });
+                ImGui::EndMenu();
+            }
+        }
+
         void DrawHierarchyNode(EditorContext& ctx, flecs::entity e, std::function<void()>& deferred, const std::string& filter) {
             Scene& scene = *ctx.scene;
             const Guid guid = scene.GetGuid(e);
@@ -96,16 +121,11 @@ namespace Sage {
                 if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ctx.Editing()) BeginRename(e, guid);
 
                 if (ImGui::BeginPopupContextItem("node_menu")) {
-                    if (ImGui::MenuItem("Create Child")) {
-                        deferred = [&ctx, guid] {
-                            Guid created;
-                            ctx.Structural("Create Entity", [&] {
-                                flecs::entity parent = ctx.scene->FindByGuid(guid);
-                                created = ctx.scene->GetGuid(ctx.scene->CreateEntity("New Entity", parent));
-                                });
-                            if (created.IsValid()) ctx.selected = created;
-                            };
+                    if (ctx.Editing() && ImGui::BeginMenu("Create Child")) {
+                        DrawCreateMenu(ctx, deferred, guid);
+                        ImGui::EndMenu();
                     }
+                    ImGui::Separator();
                     if (ImGui::MenuItem("Rename", "F2", false, ctx.Editing())) BeginRename(e, guid);
                     ImGui::Separator();
                     if (ImGui::MenuItem("Delete", "Del", false, ctx.Editing())) {
@@ -214,6 +234,12 @@ namespace Sage {
                     }
                 }
                 for (flecs::entity root : ctx.scene->Roots()) DrawHierarchyNode(ctx, root, deferred, filter);
+            }
+
+            // Right-click on empty space: create something at the scene root.
+            if (editing && ImGui::BeginPopupContextWindow("hierarchy_bg", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+                DrawCreateMenu(ctx, deferred, Guid{});
+                ImGui::EndPopup();
             }
 
             // Keyboard: F2 renames, Delete deletes (only while this panel is focused and nothing is being typed)

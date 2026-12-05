@@ -14,7 +14,11 @@ public sealed partial class Test : Script
     void Update()
     {
         Print("Started");
+    }
 
+    // Draw is called once per frame, after Update. Screen drawing such as DrawText only works here.
+    void Draw()
+    {
         if (Held("F"))
         {
             DrawText("Hello", 20, 20, 24);
