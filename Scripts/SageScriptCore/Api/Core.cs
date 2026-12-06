@@ -14,7 +14,7 @@ public static partial class Api
     static readonly HashSet<string> s_warned = [];
 
     // Typos in key or action names are reported once instead of failing silently.
-    static void WarnOnce(string message)
+    internal static void WarnOnce(string message)
     {
         if (s_warned.Add(message)) Native.Log(LogLevel.Warn, message);
     }

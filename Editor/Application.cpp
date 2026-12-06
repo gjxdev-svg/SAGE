@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <filesystem>
 
+#include <stb_image.h>   // decode only; the implementation lives in sage_stb (Renderer2D/StbImpl.cpp)
+
 #ifndef SAGE_SHADER_DIR
 #define SAGE_SHADER_DIR "Shaders"
 #endif
@@ -21,6 +23,38 @@ std::string ResolveShaderDirectory(const std::string& configured) {
         if (SDL_GetPathInfo(local.c_str(), &info) && info.type == SDL_PATHTYPE_DIRECTORY) return local;
     }
     return SAGE_SHADER_DIR;
+}
+
+#ifndef SAGE_ICON_FILE
+#define SAGE_ICON_FILE ""
+#endif
+
+// Window / taskbar / dock icon. Packaged builds ship <executable folder>/Icons/sage_icon_256.png;
+// dev builds fall back to the repo copy baked in by CMake. Failure is never fatal (just logs).
+// Windows .exe icon (Explorer, pinned taskbar) comes from the .rc resource; macOS .app icon comes from
+// sage.icns in the bundle; Linux launcher icon comes from the installed .desktop + hicolor icons.
+void ApplyWindowIcon(SDL_Window* window) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path iconPath;
+    if (const char* base = SDL_GetBasePath()) {
+        const fs::path local = fs::path(base) / "Icons" / "sage_icon_256.png";
+        if (fs::exists(local, ec)) iconPath = local;
+    }
+    if (iconPath.empty()) {
+        const std::string dev = SAGE_ICON_FILE;
+        if (!dev.empty() && fs::exists(dev, ec)) iconPath = dev;
+    }
+    if (iconPath.empty()) { SDL_Log("Window icon not found (Icons/sage_icon_256.png)"); return; }
+
+    int w = 0, h = 0, channels = 0;
+    unsigned char* pixels = stbi_load(iconPath.string().c_str(), &w, &h, &channels, 4);
+    if (!pixels) { SDL_Log("Window icon decode failed: %s", stbi_failure_reason()); return; }
+    if (SDL_Surface* surface = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, pixels, w * 4)) {
+        if (!SDL_SetWindowIcon(window, surface)) SDL_Log("SDL_SetWindowIcon failed: %s", SDL_GetError());
+        SDL_DestroySurface(surface);   // SDL copies the pixels, so freeing them below is safe
+    }
+    stbi_image_free(pixels);
 }
 
 #ifndef SAGE_ASSET_DIR
@@ -56,6 +90,10 @@ Application::~Application() {
 bool Application::Init() {
     if (m_initialized) return true;
 
+    // Identity used by the OS: Linux (Wayland app-id / X11 class) matches this to sage-editor.desktop and its icon.
+    SDL_SetAppMetadata("SAGE Editor", SAGE_VERSION, "com.sol.sage-editor");
+    SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_TYPE_STRING, "game");
+
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return false;
@@ -77,6 +115,8 @@ bool Application::Init() {
         SDL_Quit();
         return false;
     }
+
+    ApplyWindowIcon(m_window);
 
     m_input = std::make_unique<InputManager>();
     if (m_config.captureMouse) m_input->AttachWindow(m_window);

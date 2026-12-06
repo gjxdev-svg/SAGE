@@ -100,13 +100,15 @@ bool EditorProject::Save(std::string* error) const {
     return true;
 }
 
-void EditorProject::WriteMachineFiles(const fs::path& scriptCoreDll, const fs::path& dotnetRoot) const {
+void EditorProject::WriteMachineFiles(const fs::path& scriptCoreDll, const fs::path& dotnetRoot,
+                                      const fs::path& controlsTargets) const {
     if (HasScripts() && !scriptCoreDll.empty()) {
         const std::string props =
             "<Project>\n"
             "  <!-- Written by the SAGE editor for this machine every time the project is opened. Do not commit. -->\n"
             "  <PropertyGroup>\n"
             "    <SageScriptCoreDll>" + XmlEscape(PathToUtf8(scriptCoreDll)) + "</SageScriptCoreDll>\n"
+            "    <SageControlsTargets>" + XmlEscape(PathToUtf8(controlsTargets)) + "</SageControlsTargets>\n"
             "  </PropertyGroup>\n"
             "</Project>\n";
         WriteIfChanged(ScriptsDir() / "Sage.user.props", props);

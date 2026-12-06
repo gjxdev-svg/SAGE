@@ -1,7 +1,9 @@
 #include "Physics2D/Physics2D.h"
 #include "Core/Log.h"
 #include "Profiler.h"
+#include "Scene/ComponentState.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
@@ -12,11 +14,26 @@ namespace {
 void* EncodeEntity(flecs::entity e) { return reinterpret_cast<void*>(static_cast<uintptr_t>(e.id())); }
 uint64_t DecodeEntity(void* userData) { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(userData)); }
 
+    // What a body is built from: bit 0 RigidBody2D on, bit 1 box on, bit 2 circle on. A body exists while bit 0 and a
+    // collider bit are set; when the value changes the body is rebuilt.
+    int ShapeSignature(flecs::entity e) {
+        int sig = 0;
+        if (e.try_get<RigidBody2D>() && ComponentToggle::IsEnabled(e, ComponentToggle::RigidBody2D)) sig |= 1;
+        if (e.try_get<BoxCollider2D>() && ComponentToggle::IsEnabled(e, ComponentToggle::BoxCollider2D)) sig |= 2;
+        if (e.try_get<CircleCollider2D>() && ComponentToggle::IsEnabled(e, ComponentToggle::CircleCollider2D)) sig |= 4;
+        return sig;
+    }
+
+    bool PhysicsEnabled(flecs::entity e) {
+        const int sig = ShapeSignature(e);
+        return (sig & 1) && (sig & 6);
+    }
+
 } // namespace
 
 Physics2D::Physics2D(Scene& scene, Vec2 gravity)
     : m_scene(scene),
-      m_query(scene.World().query<const RigidBody2D, const BoxCollider2D, const WorldTransform>()) {
+      m_query(scene.World().query<const RigidBody2D, const WorldTransform>()) {
     b2WorldDef def = b2DefaultWorldDef();
     def.gravity = b2Vec2{ gravity.x, gravity.y };
     m_world = b2CreateWorld(&def);
@@ -44,9 +61,12 @@ flecs::entity Physics2D::EntityOfShape(b2ShapeId shape) const {
 
 void Physics2D::CreateBodyFor(flecs::entity entity) {
     const RigidBody2D* rb = entity.try_get<RigidBody2D>();
-    const BoxCollider2D* col = entity.try_get<BoxCollider2D>();
+    const BoxCollider2D* box = entity.try_get<BoxCollider2D>();
+    const CircleCollider2D* circle = entity.try_get<CircleCollider2D>();
     const WorldTransform* wt = entity.try_get<WorldTransform>();
-    if (!rb || !col || !wt) return;
+    if (!rb || !wt) return;
+    if (!PhysicsEnabled(entity)) return;   // body or colliders switched off
+    const int sig = ShapeSignature(entity);
 
     const Mat4& m = wt->matrix;
     const float angle = std::atan2(m[0][1], m[0][0]);
@@ -61,31 +81,48 @@ void Physics2D::CreateBodyFor(flecs::entity entity) {
     bodyDef.userData = EncodeEntity(entity);
     const b2BodyId body = b2CreateBody(m_world, &bodyDef);
 
-    b2ShapeDef shapeDef = b2DefaultShapeDef();
-    shapeDef.density = col->density;
-    shapeDef.material.friction = col->friction;
-    shapeDef.material.restitution = col->restitution;
-    shapeDef.enableContactEvents = true;
+    auto makeShapeDef = [](float density, float friction, float restitution) {
+        b2ShapeDef shapeDef = b2DefaultShapeDef();
+        shapeDef.density = density;
+        shapeDef.material.friction = friction;
+        shapeDef.material.restitution = restitution;
+        shapeDef.enableContactEvents = true;
+        return shapeDef;
+    };
 
-    const b2Polygon box = b2MakeOffsetBox(col->size.x * 0.5f, col->size.y * 0.5f,
-                                          b2Vec2{ col->offset.x, col->offset.y }, b2MakeRot(0.0f));
-    b2CreatePolygonShape(body, &shapeDef, &box);
+    if (box && (sig & 2)) {
+        const b2ShapeDef shapeDef = makeShapeDef(box->density, box->friction, box->restitution);
+        const b2Polygon poly = b2MakeOffsetBox(box->size.x * 0.5f, box->size.y * 0.5f,
+                                               b2Vec2{ box->offset.x, box->offset.y }, b2MakeRot(0.0f));
+        b2CreatePolygonShape(body, &shapeDef, &poly);
+    }
+    if (circle && (sig & 4)) {
+        const b2ShapeDef shapeDef = makeShapeDef(circle->density, circle->friction, circle->restitution);
+        const b2Circle disc{ b2Vec2{ circle->offset.x, circle->offset.y }, std::max(circle->radius, 0.001f) };
+        b2CreateCircleShape(body, &shapeDef, &disc);
+    }
 
+    m_shapeSig[entity.id()] = sig;
     m_bodies[entity.id()] = body;
 }
 
 void Physics2D::CreateMissingBodies() {
     std::vector<flecs::entity> pending;
-    m_query.each([&](flecs::entity e, const RigidBody2D&, const BoxCollider2D&, const WorldTransform&) {
-        if (!m_bodies.count(e.id())) pending.push_back(e);
+    m_query.each([&](flecs::entity e, const RigidBody2D&, const WorldTransform&) {
+        if (!m_bodies.count(e.id()) && PhysicsEnabled(e)) pending.push_back(e);
     });
     for (flecs::entity e : pending) CreateBodyFor(e);
 }
 
 void Physics2D::PurgeDeadBodies() {
     for (auto it = m_bodies.begin(); it != m_bodies.end();) {
-        if (!Wrap(it->first).is_alive()) {
+        const flecs::entity owner = Wrap(it->first);
+        const auto sig = m_shapeSig.find(it->first);
+        const bool alive = owner.is_alive();
+        const bool changed = alive && sig != m_shapeSig.end() && sig->second != ShapeSignature(owner);   // a collider was added, removed or switched
+        if (!alive || !PhysicsEnabled(owner) || changed) {   // gone, switched off, or built from other colliders
             if (b2Body_IsValid(it->second)) b2DestroyBody(it->second);
+            m_shapeSig.erase(it->first);
             it = m_bodies.erase(it);
         } else {
             ++it;
@@ -146,6 +183,7 @@ void Physics2D::ClearBodies() {
     for (const auto& [id, body] : m_bodies)
         if (b2Body_IsValid(body)) b2DestroyBody(body);
     m_bodies.clear();
+    m_shapeSig.clear();
     for (const b2BodyId body : m_staticBodies)
         if (b2Body_IsValid(body)) b2DestroyBody(body);
     m_staticBodies.clear();

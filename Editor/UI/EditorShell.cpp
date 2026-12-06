@@ -193,6 +193,10 @@ namespace Sage {
         std::string openName;   // opened after the loop: OpenPanel may add panels
 
         if (ImGui::BeginMainMenuBar()) {
+            if (m_fileMenu && ImGui::BeginMenu("File")) {
+                m_fileMenu();
+                ImGui::EndMenu();
+            }
             if (ImGui::BeginMenu("Edit")) {
                 const std::string undo = m_commands.CanUndo() ? std::string("Undo ") + m_commands.UndoName() : std::string("Undo");
                 const std::string redo = m_commands.CanRedo() ? std::string("Redo ") + m_commands.RedoName() : std::string("Redo");

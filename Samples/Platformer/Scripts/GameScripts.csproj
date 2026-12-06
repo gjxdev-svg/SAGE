@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Where this machine keeps the engine (written by the editor; ignored by git). -->
+  <Import Project="Sage.user.props" Condition="Exists('Sage.user.props')" />
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="SageScriptCore">
+      <HintPath>$(SageScriptCoreDll)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- These let scripts call Print(), Move() ... and use Vector2 without writing any "using" lines. -->
+  <ItemGroup>
+    <Using Include="Sage" />
+    <Using Include="Sage.Api" Static="true" />
+    <Using Include="System.Numerics" />
+  </ItemGroup>
+
+  <Import Project="$(SageControlsTargets)" Condition="'$(SageControlsTargets)' != '' And Exists('$(SageControlsTargets)')" />
+
+</Project>

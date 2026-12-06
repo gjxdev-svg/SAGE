@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.20)
 # C is needed for volk.c
 project(MyEngine VERSION 0.0.1 LANGUAGES C CXX)
 
+if(WIN32)
+    enable_language(RC)   # for Resources/sage.rc (the .exe icon)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -268,6 +272,14 @@ file(GLOB_RECURSE SAGE_UI_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/*.h"
 )
 
+# Windows: embed the icon into the .exe
+set(SAGE_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icons")
+set(SAGE_WIN_RC "")
+if(WIN32)
+    set(SAGE_WIN_RC "${CMAKE_CURRENT_SOURCE_DIR}/Resources/sage.rc")
+    set_source_files_properties("${SAGE_WIN_RC}" PROPERTIES OBJECT_DEPENDS "${SAGE_ICON_DIR}/sage.ico")
+endif()
+
 add_executable(MyEngine
     Input/ControlsFile.cpp
     Input/ControlsFile.h
@@ -288,6 +300,7 @@ add_executable(MyEngine
     ${SAGE_UI_SOURCES}
     ${SAGE_RENDERER2D_SOURCES}
     ${SAGE_SCRIPTING_SOURCES}
+    ${SAGE_WIN_RC}
 )
 
 target_include_directories(MyEngine PRIVATE
@@ -301,6 +314,7 @@ target_compile_definitions(MyEngine PRIVATE
     SAGE_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/Shaders"
     SAGE_ASSET_DIR="${SAGE_ROOT}/Assets"
     SAGE_CONTROLS_FILE="${SAGE_ROOT}/Scripts/GameScripts/controls.input"
+    SAGE_ICON_FILE="${SAGE_ICON_DIR}/sage_icon_256.png"
     $<$<CONFIG:Debug>:SAGE_DEBUG>
 )
 if(SAGE_VULKAN_SDK)
@@ -336,6 +350,40 @@ if(APPLE)
                     "${SAGE_VULKAN_SDK}/lib/libMoltenVK.dylib" "$<TARGET_FILE_DIR:MyEngine>"
             VERBATIM)
     endif()
+endif()
+
+# ============================================================================
+#  App icon (all platforms)
+#   Windows : Resources/sage.rc embeds sage.ico into MyEngine.exe
+#   All     : window/taskbar icon is set at runtime from <exe folder>/Icons/sage_icon_256.png
+#   macOS   : `cmake --build build --target SageMacApp` makes build/SAGE.app with sage.icns
+#   Linux   : `cmake --install build --prefix ~/.local` installs the .desktop file + hicolor icons
+# ============================================================================
+add_custom_command(TARGET MyEngine POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:MyEngine>/Icons"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${SAGE_ICON_DIR}/sage_icon_256.png" "${SAGE_ICON_DIR}/sage_icon_512.png"
+            "$<TARGET_FILE_DIR:MyEngine>/Icons"
+    VERBATIM)
+
+if(APPLE)
+    set(SAGE_PACKAGING_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Packaging")
+    configure_file("${SAGE_PACKAGING_DIR}/macos/Info.plist.in" "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
+    add_custom_target(SageMacApp
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/MacOS"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/Resources"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/Info.plist"
+        COMMAND ${CMAKE_COMMAND} -E copy "${SAGE_ICON_DIR}/sage.icns" "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/Resources/sage.icns"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:MyEngine>" "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/MacOS/MyEngine"
+        COMMENT "Creating SAGE.app (with icon)"
+        DEPENDS MyEngine
+        VERBATIM)
+elseif(UNIX)
+    include(GNUInstallDirs)
+    install(TARGETS MyEngine RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(DIRECTORY "${SAGE_ICON_DIR}/linux/hicolor/" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor")
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Packaging/linux/sage-editor.desktop"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
 endif()
 
 # ============================================================================

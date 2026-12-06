@@ -71,8 +71,9 @@ private:
 
     Scene& m_scene;
     b2WorldId m_world{};
-    flecs::query<const RigidBody2D, const BoxCollider2D, const WorldTransform> m_query;
+    flecs::query<const RigidBody2D, const WorldTransform> m_query;   // a body needs a RigidBody2D and at least one collider
     std::unordered_map<uint64_t, b2BodyId> m_bodies;   // flecs entity id -> body
+    std::unordered_map<uint64_t, int>      m_shapeSig; // which colliders / switches the body was built from; a change rebuilds it
     std::vector<b2BodyId> m_staticBodies;              // tile colliders
     std::vector<ContactEvent2D> m_contacts;
     PhysicsStats m_stats;

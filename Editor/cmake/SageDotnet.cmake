@@ -106,6 +106,7 @@ function(sage_link_dotnet target)
 
     target_compile_definitions(${target} PRIVATE
         SAGE_SCRIPT_DIR="${CMAKE_CURRENT_BINARY_DIR}/Scripts"
+        SAGE_SCRIPTCORE_SRC="${SAGE_ROOT}/Scripts/SageScriptCore"
         SAGE_DOTNET_ROOT="${SAGE_DOTNET_ROOT}")   # dev fallback; the shipped layout is <exeDir>/dotnet
 
     # Builds SageScriptCore + GameScripts into <build>/Scripts with the BUNDLED SDK (never the system one).
@@ -116,9 +117,9 @@ function(sage_link_dotnet target)
                 DOTNET_CLI_TELEMETRY_OPTOUT=1
                 DOTNET_NOLOGO=1
                 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
-                "${SAGE_DOTNET}" build "${SAGE_ROOT}/Scripts/GameScripts/GameScripts.csproj"
+                "${SAGE_DOTNET}" build "${SAGE_ROOT}/Scripts/SageScriptCore/SageScriptCore.csproj"
                 -c $<CONFIG> -o "${CMAKE_CURRENT_BINARY_DIR}/Scripts" --nologo -v:q
-        COMMENT "dotnet build GameScripts (bundled .NET ${SAGE_DOTNET_CHANNEL})"
+        COMMENT "dotnet build SageScriptCore (bundled .NET ${SAGE_DOTNET_CHANNEL})"
         VERBATIM)
     add_dependencies(${target} SageScripts)
 

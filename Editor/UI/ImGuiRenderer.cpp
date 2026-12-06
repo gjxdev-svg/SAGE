@@ -1,7 +1,9 @@
+#include "UI/InfiniteDrag.h"
 #include "UI/ImGuiRenderer.h"
 #include "Profiler.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"   // TeleportMousePos
 #include "imgui_impl_sdl3.h"
 
 #include <algorithm>
@@ -63,6 +65,7 @@ ImGuiRenderer::ImGuiRenderer(SDL_Window* window, RHI::Device& device) : m_device
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
+    io.ConfigDragClickToInputText = true;   // one click on a number field types in it (everything selected); drag still scrubs
     io.BackendRendererName = "sage_rhi";
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
 
@@ -98,6 +101,25 @@ void ImGuiRenderer::BeginFrame() {
     if (!m_valid) return;
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+
+    // Infinite drag: a number field or the Scene view was being dragged last frame and the pointer is at the window edge,
+    // so it jumps to the other side. TeleportMousePos moves ImGui's pointer too, so the drag does not see a jump.
+    if (Sage::InfiniteDrag::g_requested) {
+        ImGuiIO& io = ImGui::GetIO();
+        const bool down = io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2];
+        if (down && !io.WantTextInput) {
+            ImVec2 p = io.MousePos;
+            const ImVec2 size = io.DisplaySize;
+            const float edge = 1.0f, inset = 4.0f;
+            bool wrapped = false;
+            if (p.x <= edge)                { p.x = size.x - inset; wrapped = true; }
+            else if (p.x >= size.x - edge)  { p.x = inset;          wrapped = true; }
+            if (p.y <= edge)                { p.y = size.y - inset; wrapped = true; }
+            else if (p.y >= size.y - edge)  { p.y = inset;          wrapped = true; }
+            if (wrapped) ImGui::TeleportMousePos(p);
+        }
+    }
+    Sage::InfiniteDrag::g_requested = false;
 }
 
 void ImGuiRenderer::EndFrame(RHI::CommandList* cmd) {

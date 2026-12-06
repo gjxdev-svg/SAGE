@@ -4,6 +4,7 @@
 #include "StatsOverlay.h"
 #include "SceneDemoLayer.h"
 #include "Game/PlatformerGame.h"
+#include "UI/ActiveProject.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -135,6 +136,19 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--vulkan") config.graphicsAPI = RHI::Backend::Vulkan;
     config.title += std::string(" [") + RHI::BackendName(config.graphicsAPI) + "]";
+
+    // Which game project is open: --project <folder>, else the last one, else a fresh "My Game". The project's Assets
+    // folder is the asset root, its Scripts folder holds the C#.
+    Sage::ProjectHost::g_exePath = argc > 0 ? argv[0] : "";
+    {
+        std::string projectError;
+        if (!Sage::ProjectHost::ResolveStartupProject(argc, argv, Sage::ProjectHost::g_project, &projectError) || !projectError.empty())
+            SDL_Log("Project: %s", projectError.c_str());
+        if (!Sage::ProjectHost::g_project.root.empty()) {
+            config.assetDirectory = Sage::PathToUtf8(Sage::ProjectHost::g_project.AssetsDir());
+            config.title += " - " + Sage::ProjectHost::g_project.name;
+        }
+    }
 
     Application app(config);
     bool demos = false;

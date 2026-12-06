@@ -1,16 +1,24 @@
 // Put this file in Editor/UI/EditorPanels.cpp
 #include "UI/EditorPanels.h"
 
+#include "Scene/ComponentState.h"
 #include "Scene/Components.h"
 #include "Scene/Reflection.h"
+#include "Scene/ScriptComponent.h"
 #include "UI/ReflectionUI.h"
+#include "UI/InfiniteDrag.h"
 
 #include "imgui.h"
+#include <stb_image.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <functional>
+#include <chrono>
+#include <ctime>
+#include <fstream>
 #include <set>
 
 namespace Sage {
@@ -72,7 +80,7 @@ namespace Sage {
         }
 
         void DrawCreateMenu(EditorContext& ctx, std::function<void()>& deferred, Guid parent) {
-            if (ImGui::MenuItem("Create Empty")) QueueCreate(ctx, deferred, parent, "New Entity", {});
+            if (ImGui::MenuItem("Create Empty")) QueueCreate(ctx, deferred, parent, "Empty", {});
             if (ImGui::BeginMenu("2D Object")) {
                 if (ImGui::MenuItem("Sprite")) QueueCreate(ctx, deferred, parent, "Sprite", { "Sprite" });
                 if (ImGui::MenuItem("Physics Box")) QueueCreate(ctx, deferred, parent, "Physics Box", { "Sprite", "RigidBody2D", "BoxCollider2D" });
@@ -115,7 +123,10 @@ namespace Sage {
                 }
             }
             else {
+                const bool inactive = !ComponentToggle::IsObjectActive(e);
+                if (inactive) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                 open = ImGui::TreeNodeEx("##node", flags, "%s", DisplayName(e));
+                if (inactive) ImGui::PopStyleColor();
 
                 if (ImGui::IsItemClicked(ImGuiMouseButton_Left) || ImGui::IsItemClicked(ImGuiMouseButton_Right)) ctx.selected = guid;
                 if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ctx.Editing()) BeginRename(e, guid);
@@ -188,7 +199,7 @@ namespace Sage {
                 Guid created;
                 ctx.Structural("Create Entity", [&] {
                     flecs::entity parent = ctx.scene->FindByGuid(ctx.selected);
-                    created = ctx.scene->GetGuid(ctx.scene->CreateEntity("New Entity", parent));   // child of the selection, or a root
+                    created = ctx.scene->GetGuid(ctx.scene->CreateEntity("Empty", parent));   // child of the selection, or a root
                     });
                 if (created.IsValid()) ctx.selected = created;
                 };
@@ -261,30 +272,437 @@ namespace Sage {
     // ============================================================================
     //  Inspector
     // ============================================================================
+    namespace {
+
+        // ---- Unity-like look: flat grey bars, a small coloured icon, a gear menu --------------------------------
+        ImU32 Grey(float v, float a = 1.0f) { return ImGui::ColorConvertFloat4ToU32(ImVec4(v, v, v, a)); }
+
+        void IconTile(ImDrawList* dl, ImVec2 p, float size, ImU32 color, const char* letters) {
+            dl->AddRectFilled(p, ImVec2(p.x + size, p.y + size), color, 3.0f);
+            const ImVec2 ts = ImGui::CalcTextSize(letters);
+            dl->AddText(ImVec2(p.x + (size - ts.x) * 0.5f, p.y + (size - ts.y) * 0.5f), IM_COL32(255, 255, 255, 235), letters);
+        }
+
+        struct IconStyle { ImU32 color; const char* letters; };
+        IconStyle ComponentIcon(const std::string& name) {
+            if (name == "Transform") return { IM_COL32(70, 130, 200, 255), "T" };
+            if (name == "Sprite") return { IM_COL32(210, 130, 50, 255), "S" };
+            if (name == "RigidBody2D") return { IM_COL32(80, 160, 90, 255), "R" };
+            if (name == "BoxCollider2D") return { IM_COL32(60, 160, 160, 255), "C" };
+            if (name == "Script") return { IM_COL32(120, 100, 200, 255), "#" };
+            if (name == "CircleCollider2D") return { IM_COL32(60, 160, 160, 255), "O" };
+            if (name == "SpriteAnimator") return { IM_COL32(210, 130, 50, 255), "A" };
+            if (name == "Mover") return { IM_COL32(190, 90, 140, 255), "M" };
+            if (name == "Follow") return { IM_COL32(190, 90, 140, 255), "F" };
+            if (name == "Lifetime") return { IM_COL32(170, 80, 80, 255), "L" };
+            return { IM_COL32(110, 110, 110, 255), "?" };
+        }
+
+        // A collapsible section bar. Open or closed is remembered per id. `removeRequested` (optional) adds the gear
+        // menu; `canRemove` greys its "Remove Component" item.
+        bool SectionHeader(const char* id, const std::string& title, IconStyle icon, bool defaultOpen,
+                           bool* removeRequested = nullptr, bool canRemove = true, bool* enabled = nullptr, bool* enabledChanged = nullptr) {
+            ImGuiStorage* storage = ImGui::GetStateStorage();
+            const ImGuiID sid = ImGui::GetID(id);
+            bool open = storage->GetBool(sid, defaultOpen);
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float h = ImGui::GetFrameHeight() + 6.0f;
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+
+            // The bar is not a button: the checkbox and the gear are real widgets on top of it, and a button underneath would
+            // take their clicks. It only reserves the space; a click on the bare bar is detected by hand at the end.
+            ImGui::Dummy(ImVec2(w, h));
+            const bool overBar = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(p, ImVec2(p.x + w, p.y + h));
+            const bool hovered = overBar;
+            const bool pressedOnBar = overBar && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+            bool onControl = false;   // the pointer is over the checkbox or the gear
+
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), hovered ? Grey(0.30f) : Grey(0.25f));
+            dl->AddLine(p, ImVec2(p.x + w, p.y), Grey(0.34f));
+            dl->AddLine(ImVec2(p.x, p.y + h - 1), ImVec2(p.x + w, p.y + h - 1), Grey(0.12f));
+
+            const float cy = p.y + h * 0.5f;   // the fold arrow
+            const ImU32 arrow = Grey(0.75f);
+            if (open) dl->AddTriangleFilled(ImVec2(p.x + 7, cy - 3), ImVec2(p.x + 15, cy - 3), ImVec2(p.x + 11, cy + 3), arrow);
+            else      dl->AddTriangleFilled(ImVec2(p.x + 8, cy - 4), ImVec2(p.x + 8, cy + 4), ImVec2(p.x + 14, cy), arrow);
+
+            const float tile = h - 10.0f;
+            IconTile(dl, ImVec2(p.x + 22, cy - tile * 0.5f), tile, icon.color, icon.letters);
+            float textX = p.x + 22 + tile + 8;
+            if (enabled) {   // the on / off checkbox, like Unity's
+                const float box = ImGui::GetFrameHeight() - 4.0f;
+                ImGui::SetCursorScreenPos(ImVec2(textX - 2.0f, cy - ImGui::GetFrameHeight() * 0.5f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 2.0f));
+                const std::string cid = std::string("##enabled") + id;
+                if (ImGui::Checkbox(cid.c_str(), enabled) && enabledChanged) *enabledChanged = true;
+                onControl |= ImGui::IsItemHovered();
+                ImGui::PopStyleVar();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", *enabled ? "On: click to switch this component off" : "Off: click to switch this component on");
+                textX += box + 10.0f;
+            }
+            dl->AddText(ImVec2(textX, cy - ImGui::GetFontSize() * 0.5f), (enabled && !*enabled) ? Grey(0.50f) : Grey(0.92f), title.c_str());
+
+            if (removeRequested) {   // the gear: three little sliders, as in Unity
+                const ImVec2 gp(p.x + w - h, p.y);
+                ImGui::SetCursorScreenPos(gp);
+                const std::string gid = std::string("##gear") + id;
+                ImGui::InvisibleButton(gid.c_str(), ImVec2(h, h));
+                onControl |= ImGui::IsItemHovered();
+                const ImU32 gcol = ImGui::IsItemHovered() ? Grey(1.0f) : Grey(0.70f);
+                for (int i = 0; i < 3; ++i) {
+                    const float ly = p.y + h * 0.5f - 5.0f + i * 5.0f;
+                    dl->AddLine(ImVec2(gp.x + h * 0.5f - 6, ly), ImVec2(gp.x + h * 0.5f + 6, ly), gcol, 1.5f);
+                    dl->AddCircleFilled(ImVec2(gp.x + h * 0.5f + (i == 1 ? -2.5f : 2.5f), ly), 2.0f, gcol);
+                }
+                const std::string mid = std::string("##gearmenu") + id;
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) ImGui::OpenPopup(mid.c_str());
+                if (ImGui::BeginPopup(mid.c_str())) {
+                    if (ImGui::MenuItem("Remove Component", nullptr, false, canRemove)) *removeRequested = true;
+                    ImGui::EndPopup();
+                }
+                ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
+                ImGui::Dummy(ImVec2(w, 0.0f));
+            }
+            if (!removeRequested) {
+                ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
+                ImGui::Dummy(ImVec2(w, 0.0f));
+            }
+            if (pressedOnBar && !onControl) { open = !open; storage->SetBool(sid, open); }
+            if (open) ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            return open;
+        }
+
+        std::string HumanSize(std::uintmax_t bytes) {
+            char buf[48];
+            if (bytes < 1024) std::snprintf(buf, sizeof(buf), "%llu bytes", static_cast<unsigned long long>(bytes));
+            else if (bytes < 1024 * 1024) std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+            else std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+            return buf;
+        }
+
+        std::string FileModified(const std::filesystem::path& file) {
+            std::error_code ec;
+            const auto ft = std::filesystem::last_write_time(file, ec);
+            if (ec) return "?";
+            const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                ft - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+            const std::time_t t = std::chrono::system_clock::to_time_t(sys);
+            std::tm tmv{};
+#ifdef _WIN32
+            localtime_s(&tmv, &t);
+#else
+            localtime_r(&t, &tmv);
+#endif
+            char buf[64];
+            std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tmv);
+            return buf;
+        }
+
+        const char* FileKind(const std::string& ext) {
+            if (ext == ".cs") return "C# script";
+            if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga") return "Texture";
+            if (ext == ".scene") return "Scene";
+            if (ext == ".input") return "Input actions";
+            if (ext == ".json") return "JSON data";
+            if (ext == ".meta") return "Asset metadata";
+            if (ext == ".md" || ext == ".txt") return "Text";
+            return "File";
+        }
+
+        void InfoRow(const char* label, const std::string& value) {
+            ImGui::TextDisabled("%s", label);
+            ImGui::SameLine(96.0f);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(value.c_str());
+            ImGui::PopTextWrapPos();
+        }
+
+        // What the Inspector shows when a file (not an object) is selected in the Project or Scripting list.
+        void DrawFileInspector(EditorContext& ctx) {
+            const std::filesystem::path file = ctx.selectedFile;
+            std::error_code ec;
+            if (!std::filesystem::exists(file, ec)) {
+                ImGui::TextDisabled("%s no longer exists.", file.filename().string().c_str());
+                return;
+            }
+            const std::string ext = Lower(file.extension().string());
+
+            // Header: a big tile for the file type, the name, and the kind underneath.
+            {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const float tile = 44.0f;
+                std::string tag = ext.empty() ? "?" : ext.substr(1);
+                for (char& c : tag) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                if (tag.size() > 4) tag.resize(4);
+                const ImU32 color = ext == ".cs" ? IM_COL32(120, 100, 200, 255) : FileKind(ext) == std::string("Texture") ? IM_COL32(210, 130, 50, 255)
+                                  : ext == ".scene" ? IM_COL32(70, 130, 200, 255) : IM_COL32(100, 100, 100, 255);
+                IconTile(dl, p, tile, color, tag.c_str());
+                dl->AddText(ImVec2(p.x + tile + 10, p.y + 4), Grey(0.95f), file.filename().string().c_str());
+                dl->AddText(ImVec2(p.x + tile + 10, p.y + 4 + ImGui::GetFontSize() + 4), Grey(0.60f), FileKind(ext));
+                ImGui::Dummy(ImVec2(0.0f, tile + 6.0f));
+            }
+
+            const bool infoOpen = SectionHeader("##fi_info", "Info", { IM_COL32(100, 100, 100, 255), "i" }, true);
+            if (infoOpen) ImGui::Indent(8.0f);
+            if (infoOpen) {
+                InfoRow("Type", FileKind(ext));
+                std::string shown = file.generic_string();
+                if (ctx.assets) {
+                    const auto rel = std::filesystem::relative(file, ctx.assets->Root(), ec);
+                    if (!ec && !rel.empty() && *rel.begin() != "..") shown = "Assets/" + rel.generic_string();
+                }
+                if (shown == file.generic_string() && !ctx.scriptsDir.empty()) {
+                    const auto rel = std::filesystem::relative(file, ctx.scriptsDir.parent_path().parent_path(), ec);
+                    if (!ec && !rel.empty() && *rel.begin() != "..") shown = rel.generic_string();
+                }
+                InfoRow("Path", shown);
+                InfoRow("Size", HumanSize(std::filesystem::file_size(file, ec)));
+                InfoRow("Modified", FileModified(file));
+                if (ctx.selectedFileGuid.IsValid()) InfoRow("GUID", ctx.selectedFileGuid.ToString());
+                if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga") {
+                    int w = 0, h = 0, channels = 0;
+                    if (stbi_info(file.string().c_str(), &w, &h, &channels)) InfoRow("Size (px)", std::to_string(w) + " x " + std::to_string(h));
+                }
+                if (ext == ".cs") InfoRow("Class", file.stem().string());
+                ImGui::Unindent(8.0f);
+                ImGui::Spacing();
+            }
+
+            if (ext == ".cs") {
+                const std::string cls = file.stem().string();
+                if (ctx.openFile) {
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0f);
+                    if (ImGui::Button("Open in Scripting", ImVec2(ImGui::GetContentRegionAvail().x - 8.0f, 0.0f))) ctx.openFile(file);
+                    ImGui::Spacing();
+                }
+
+                if (SectionHeader("##fi_attached", "Attached to", { IM_COL32(120, 100, 200, 255), "#" }, true)) {
+                    ImGui::Indent(8.0f);
+                    bool any = false;
+                    if (ctx.scene) {
+                        for (flecs::entity e : ctx.scene->AllEntities()) {
+                            const Script* sc = e.try_get<Script>();
+                            if (!sc || sc->className != cls) continue;
+                            any = true;
+                            const Guid g = ctx.scene->GetGuid(e);
+                            ImGui::PushID(static_cast<int>(std::hash<Guid>{}(g) & 0x7fffffff));
+                            if (ImGui::Selectable(DisplayName(e))) ctx.selected = g;   // jump to the object
+                            ImGui::PopID();
+                        }
+                    }
+                    if (!any) ImGui::TextDisabled("No object runs this script yet.");
+                    ImGui::Unindent(8.0f);
+                    ImGui::Spacing();
+                }
+            }
+            else if (ext == ".scene" && ctx.openScene && ctx.assets) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0f);
+                if (ImGui::Button("Open scene", ImVec2(ImGui::GetContentRegionAvail().x - 8.0f, 0.0f))) {
+                    const auto rel = std::filesystem::relative(file, ctx.assets->Root(), ec);
+                    if (!ec) ctx.openScene(rel);
+                }
+                ImGui::Spacing();
+            }
+
+            // A short look at text files.
+            const bool textual = ext == ".cs" || ext == ".json" || ext == ".txt" || ext == ".md" || ext == ".input" ||
+                                 ext == ".meta" || ext == ".scene" || ext == ".slang" || ext == ".hlsl" || ext == ".glsl";
+            if (textual) {
+                std::ifstream in(file, std::ios::binary);
+                std::string text(8192, '\0');
+                in.read(text.data(), static_cast<std::streamsize>(text.size()));
+                text.resize(static_cast<size_t>(in.gcount()));
+                if (text.find('\0') == std::string::npos &&
+                    SectionHeader("##fi_preview", "Preview", { IM_COL32(100, 100, 100, 255), "A" }, true)) {
+                    int lines = 0;
+                    size_t cut = text.size();
+                    for (size_t i = 0; i < text.size(); ++i) if (text[i] == '\n' && ++lines >= 40) { cut = i; break; }
+                    text.resize(cut);
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, Grey(0.14f));
+                    ImGui::BeginChild("##filepreview", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+                    ImGui::SetCursorPos(ImVec2(6.0f, 4.0f));
+                    ImGui::TextUnformatted(text.c_str());
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
+                }
+            }
+        }
+
+    } // namespace
+
+        // The script's public fields (float, int, bool, string, Vector2/3) as editable rows. Values are saved on the Script
+    // component as a JSON object, so they come back with the object and are applied before the script's Start.
+    static void DrawScriptFields(EditorContext& ctx, flecs::entity e, const ComponentInfo& info, const std::string& scriptClass) {
+        const nlohmann::json described = nlohmann::json::parse(ctx.describeScript(scriptClass), nullptr, false);
+        if (!described.is_array() || described.empty()) return;
+
+        const Script* sc = e.try_get<Script>();
+        nlohmann::json values = sc ? nlohmann::json::parse(sc->fields.empty() ? "{}" : sc->fields, nullptr, false) : nlohmann::json::object();
+        if (!values.is_object()) values = nlohmann::json::object();
+
+        const float x0 = ImGui::GetCursorPosX();
+        const float labelWidth = std::max(ImGui::GetContentRegionAvail().x * 0.38f, 70.0f);
+        ImGui::Spacing();
+
+        for (const nlohmann::json& field : described) {
+            const std::string name = field.value("name", std::string());
+            const std::string type = field.value("type", std::string());
+            if (name.empty()) continue;
+            nlohmann::json value = values.contains(name) ? values[name] : field["value"];
+
+            ImGui::PushID(name.c_str());
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(name.c_str());
+            ImGui::SameLine(x0 + labelWidth);
+            ImGui::SetNextItemWidth(-1.0f);
+
+            bool changed = false;
+            nlohmann::json next = value;
+            if (type == "float" || type == "double") {
+                float v = value.is_number() ? value.get<float>() : 0.0f;
+                if (ImGui::DragFloat("##v", &v, 0.05f)) { next = v; changed = true; }
+                if (ImGui::IsItemActive()) InfiniteDrag::Request();
+            }
+            else if (type == "int") {
+                int v = value.is_number() ? value.get<int>() : 0;
+                if (ImGui::DragInt("##v", &v, 0.1f)) { next = v; changed = true; }
+                if (ImGui::IsItemActive()) InfiniteDrag::Request();
+            }
+            else if (type == "bool") {
+                bool v = value.is_boolean() && value.get<bool>();
+                if (ImGui::Checkbox("##v", &v)) { next = v; changed = true; }
+            }
+            else if (type == "string") {
+                char buffer[512];
+                std::snprintf(buffer, sizeof(buffer), "%s", value.is_string() ? value.get<std::string>().c_str() : "");
+                if (ImGui::InputText("##v", buffer, sizeof(buffer))) { next = std::string(buffer); changed = true; }
+            }
+            else if (type == "vector2" || type == "vector3") {
+                const int n = type == "vector2" ? 2 : 3;
+                float v[3] = { 0, 0, 0 };
+                if (value.is_array()) for (int i = 0; i < n && i < static_cast<int>(value.size()); ++i) v[i] = value[i].get<float>();
+                if (ImGui::DragScalarN("##v", ImGuiDataType_Float, v, n, 0.05f)) {
+                    next = nlohmann::json::array();
+                    for (int i = 0; i < n; ++i) next.push_back(v[i]);
+                    changed = true;
+                }
+                if (ImGui::IsItemActive()) InfiniteDrag::Request();
+            }
+            else {
+                ImGui::TextDisabled("(%s)", type.c_str());
+            }
+
+            if (changed) {
+                const nlohmann::json before = ComponentJson(info, e);
+                values[name] = next;
+                nlohmann::json after = before;
+                after["fields"] = values.dump();
+                ctx.SetComponent(ctx.selected, info.name, before, after, "Edit " + name);
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit()) EndEditorGesture();
+            ImGui::PopID();
+        }
+    }
+
     void DrawInspectorPanel(EditorContext& ctx) {
         if (!ctx.scene) return;
         flecs::entity e = ctx.scene->FindByGuid(ctx.selected);
+        if (e.id() != 0) ctx.selectedFile.clear();
+        else if (!ctx.selectedFile.empty()) { DrawFileInspector(ctx); return; }
         if (e.id() == 0) {
-            ImGui::TextDisabled("Select an entity in the Hierarchy or the Scene View.");
+            ImGui::TextDisabled("Select an object in the Hierarchy or the Scene View, or a file in the Project.");
             return;
         }
 
         if (!ctx.Editing()) ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "Play mode: changes are discarded when you press Stop.");
-        ImGui::TextDisabled("GUID %s", ctx.selected.ToString().c_str());
-        ImGui::Separator();
+
+        // Unity-like colours and tight rows for this panel only.
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.17f, 0.17f, 0.17f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.21f, 0.21f, 0.21f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.24f, 0.24f, 0.24f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.30f, 0.30f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.38f, 0.38f, 0.38f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.26f, 0.26f, 0.26f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 4.0f));
+        struct StyleScope { ~StyleScope() { ImGui::PopStyleVar(3); ImGui::PopStyleColor(7); } } styleScope;
 
         ComponentRegistry& registry = ComponentRegistry::Get();
         std::function<void()> deferred;
 
-        for (const ComponentInfo& info : registry.All()) {
-            if (!info.has(e)) continue;
+        // The object's name, on top (Unity style), edited through the undo stack like any other field.
+        if (const ComponentInfo* nameInfo = registry.Find("Name")) {
+            if (Name* n = static_cast<Name*>(nameInfo->access(e))) {
+                char buffer[256];
+                std::strncpy(buffer, n->value.c_str(), sizeof(buffer) - 1);
+                buffer[sizeof(buffer) - 1] = '\0';
+                const nlohmann::json before = ComponentJson(*nameInfo, e);
+                const float tile = ImGui::GetFrameHeight() + 8.0f;   // object icon, like Unity's cube
+                {
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    const ImVec2 ip = ImGui::GetCursorScreenPos();
+                    dl->AddRectFilled(ip, ImVec2(ip.x + tile, ip.y + tile), IM_COL32(70, 130, 200, 255), 4.0f);
+                    dl->AddRectFilled(ImVec2(ip.x + tile * 0.28f, ip.y + tile * 0.28f), ImVec2(ip.x + tile * 0.72f, ip.y + tile * 0.72f), IM_COL32(215, 230, 250, 255), 2.0f);
+                }
+                ImGui::Dummy(ImVec2(tile, tile));
+                ImGui::SameLine();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (tile - ImGui::GetFrameHeight()) * 0.5f);
+                // The object's own on / off switch, like Unity's checkbox next to the name.
+                bool active = ComponentToggle::IsSwitchedOn(e, ComponentToggle::Object);
+                if (ImGui::Checkbox("##objectactive", &active)) {
+                    const ComponentState* cur = e.try_get<ComponentState>();
+                    const int was = cur ? cur->disabled : 0;
+                    const int bit = 1 << ComponentToggle::Object;
+                    ctx.SetComponent(ctx.selected, "ComponentState", nlohmann::json{ { "disabled", was } },
+                                     nlohmann::json{ { "disabled", active ? (was & ~bit) : (was | bit) } }, active ? "Enable Object" : "Disable Object");
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", active ? "Active: click to switch this object off" : "Inactive: click to switch this object on");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputTextWithHint("##entityname", "Name", buffer, sizeof(buffer))) {
+                    n->value = buffer;
+                    ctx.SetComponent(ctx.selected, "Name", before, ComponentJson(*nameInfo, e), "Rename");
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit()) EndEditorGesture();
+            }
+        }
+        ImGui::TextDisabled("GUID %s", ctx.selected.ToString().c_str());
+        ImGui::Spacing();
+        ImGui::Spacing();
 
-            const bool core = (info.name == "Name" || info.name == "Transform");   // always present, cannot be removed
+        for (const ComponentInfo& info : registry.All()) {
+            if (!info.has(e) || info.name == "Name" || info.name == "ComponentState") continue;
+
+            const bool core = (info.name == "Transform");   // always present, cannot be removed
+            const bool isScript = (info.name == "Script");
+            std::string scriptClass;
+            std::string title = info.name;
+            if (isScript) {
+                if (const Script* sc = e.try_get<Script>()) scriptClass = sc->className;
+                title = scriptClass.empty() ? "Script (none)" : scriptClass + " (Script)";   // like Unity: "MyScript (Script)"
+            }
             ImGui::PushID(info.name.c_str());
 
-            bool keep = true;
-            const bool expanded = core ? ImGui::CollapsingHeader(info.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)
-                : ImGui::CollapsingHeader(info.name.c_str(), &keep, ImGuiTreeNodeFlags_DefaultOpen);
+            bool removeRequested = false;
+            const int toggleIndex = ComponentToggle::IndexOf(info.name);   // -1: cannot be switched off (Transform)
+            bool isOn = ComponentToggle::IsSwitchedOn(e, toggleIndex);
+            bool onChanged = false;
+            const bool expanded = SectionHeader("##header", title, ComponentIcon(info.name), true, &removeRequested, !core,
+                                                toggleIndex >= 0 ? &isOn : nullptr, &onChanged);
+            if (onChanged) {   // one undo step: the object's ComponentState goes from before to after
+                const ComponentState* cur = e.try_get<ComponentState>();
+                const int before = cur ? cur->disabled : 0;
+                const int after = isOn ? (before & ~(1 << toggleIndex)) : (before | (1 << toggleIndex));
+                ctx.SetComponent(ctx.selected, "ComponentState", nlohmann::json{ { "disabled", before } },
+                                 nlohmann::json{ { "disabled", after } }, std::string(isOn ? "Enable " : "Disable ") + info.name);
+            }
+            const bool keep = !removeRequested;
+            if (expanded) ImGui::Indent(8.0f);
 
             if (!keep) {   // the X on the header
                 const nlohmann::json saved = ComponentJson(info, e);
@@ -299,6 +717,36 @@ namespace Sage {
                     }
                     };
             }
+            else if (expanded && isScript) {
+                const std::vector<std::string> names = ctx.listScripts ? ctx.listScripts() : std::vector<std::string>();
+                const float x0 = ImGui::GetCursorPosX();
+                const float labelWidth = std::max(ImGui::GetContentRegionAvail().x * 0.38f, 70.0f);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("Script");
+                ImGui::SameLine(x0 + labelWidth);
+                const bool canOpen = ctx.openFile && !scriptClass.empty();
+                const float openWidth = ImGui::CalcTextSize("Open").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
+                ImGui::SetNextItemWidth(-openWidth);
+                if (ImGui::BeginCombo("##scriptclass", scriptClass.empty() ? "None" : scriptClass.c_str())) {
+                    for (const std::string& n : names) {
+                        if (ImGui::Selectable(n.c_str(), n == scriptClass) && n != scriptClass) {
+                            const nlohmann::json before = ComponentJson(info, e);
+                            nlohmann::json after = before;
+                            after["className"] = n;
+                            ctx.SetComponent(ctx.selected, info.name, before, after, "Change Script");
+                        }
+                    }
+                    if (names.empty()) ImGui::TextDisabled("No scripts yet. Make one in Scripting.");
+                    ImGui::EndCombo();
+                }
+                ImGui::SameLine();
+                if (!canOpen) ImGui::BeginDisabled();
+                if (ImGui::Button("Open")) ctx.openFile(ctx.scriptsDir / (scriptClass + ".cs"));
+                if (!canOpen) ImGui::EndDisabled();
+                if (!scriptClass.empty() && std::find(names.begin(), names.end(), scriptClass) == names.end())
+                    ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.4f, 1.0f), "There is no script file named %s.cs", scriptClass.c_str());
+                if (!scriptClass.empty() && ctx.describeScript) DrawScriptFields(ctx, e, info, scriptClass);
+            }
             else if (expanded) {
                 void* data = info.access(e);
                 const nlohmann::json before = ComponentJson(info, e);
@@ -309,30 +757,44 @@ namespace Sage {
                 }
                 if (changed) ctx.SetComponent(ctx.selected, info.name, before, ComponentJson(info, e), "Edit " + info.name);
             }
+            if (expanded) { ImGui::Unindent(8.0f); ImGui::Dummy(ImVec2(0.0f, 4.0f)); }
             ImGui::PopID();
         }
 
         ImGui::Spacing();
-        if (ImGui::Button("Add Component", ImVec2(-1.0f, 0.0f))) ImGui::OpenPopup("add_component");
+        ImGui::Spacing();
+        const float buttonWidth = std::min(ImGui::GetContentRegionAvail().x, 260.0f);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - buttonWidth) * 0.5f);
+        if (ImGui::Button("Add Component", ImVec2(buttonWidth, ImGui::GetFrameHeight() + 6.0f))) ImGui::OpenPopup("add_component");
         if (ImGui::BeginPopup("add_component")) {
             bool any = false;
             for (const ComponentInfo& info : registry.All()) {
-                if (info.has(e)) continue;
+                if (info.has(e) || info.name == "ComponentState") continue;
                 any = true;
-                if (ImGui::MenuItem(info.name.c_str())) {
-                    const std::string name = info.name;
-                    const Guid target = ctx.selected;
-                    deferred = [&ctx, name, target, &info] {
+                const std::string name = info.name;
+                const Guid target = ctx.selected;
+                auto add = [&ctx, &deferred, &info, name, target](const nlohmann::json& initial) {
+                    deferred = [&ctx, name, target, &info, initial] {
                         if (ctx.Editing() && ctx.commands) {
-                            ctx.commands->Execute(std::make_unique<ComponentPresenceCommand>(*ctx.scene, target, name, true, nlohmann::json::object(), "Add " + name));
+                            ctx.commands->Execute(std::make_unique<ComponentPresenceCommand>(*ctx.scene, target, name, true, initial, "Add " + name));
                         }
                         else if (flecs::entity en = ctx.scene->FindByGuid(target); en.id()) {
-                            info.fromJson(en, nlohmann::json::object());
+                            info.fromJson(en, initial);
                         }
                         };
+                    };
+                if (info.name == "Script") {   // pick which script, like Unity's Add Component > Scripts
+                    if (ImGui::BeginMenu("Script")) {
+                        const std::vector<std::string> names2 = ctx.listScripts ? ctx.listScripts() : std::vector<std::string>();
+                        for (const std::string& n : names2)
+                            if (ImGui::MenuItem(n.c_str())) add(nlohmann::json{ { "className", n } });
+                        if (names2.empty()) ImGui::TextDisabled("No scripts yet. Make one in Scripting.");
+                        ImGui::EndMenu();
+                    }
                 }
+                else if (ImGui::MenuItem(info.name.c_str())) add(nlohmann::json::object());
             }
-            if (!any) ImGui::TextDisabled("Every component is already on this entity.");
+            if (!any) ImGui::TextDisabled("Every component is already on this object.");
             ImGui::EndPopup();
         }
 
@@ -370,6 +832,7 @@ namespace Sage {
             ImGui::PushID(a.guid.ToString().c_str());
             if (ImGui::Selectable(label.c_str(), a.guid == selectedAsset, ImGuiSelectableFlags_AllowDoubleClick)) {
                 selectedAsset = a.guid;
+                ctx.SelectFile(ctx.assets->Root() / a.path, a.guid);   // the Inspector shows it
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) openAsset(a);
             }
             if (ImGui::IsItemHovered()) {

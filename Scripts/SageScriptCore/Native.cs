@@ -61,6 +61,12 @@ internal unsafe struct NativeApi
     public delegate* unmanaged<byte*, int, byte*, int> BindInput;
     // ---- added with the Console job ----
     public delegate* unmanaged<int, byte*, byte*, byte*, int, void> LogAt;   // level, category, message, file, line
+    // ---- added with component on / off ----
+    public delegate* unmanaged<ulong, int, int> IsComponentEnabled;          // 1 on, 0 off, -1 no such object / component
+    public delegate* unmanaged<ulong, int, int, int> SetComponentEnabled;    // 1 done, -1 no such object / component
+    // ---- added with the gameplay components ----
+    public delegate* unmanaged<ulong, byte*, byte*, int> SetComponentJson;   // adds the component if missing and sets the fields in the json; 1 done, <= 0 failed
+    public delegate* unmanaged<ulong, byte*, int> RemoveComponent;           // 1 removed, 0 was not there, < 0 failed
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -68,11 +74,12 @@ internal unsafe struct ManagedApi
 {
     public delegate* unmanaged<byte*, int> LoadGameAssembly;
     public delegate* unmanaged<void> UnloadGameAssembly;
-    public delegate* unmanaged<ulong, byte*, int> CreateScript;
+    public delegate* unmanaged<ulong, byte*, byte*, int> CreateScript;   // entity, class name, saved fields (JSON)
     public delegate* unmanaged<ulong, void> DestroyScript;
     public delegate* unmanaged<float, void> Update;
     public delegate* unmanaged<float, void> FixedUpdate;
     public delegate* unmanaged<void> Render;
+    public delegate* unmanaged<byte*, byte*, int, int> DescribeScript;   // class name, out buffer, capacity
 }
 
 internal enum LogLevel { Info = 0, Warn = 1, Error = 2 }
@@ -161,6 +168,22 @@ internal static unsafe class Native
     public static void Rumble(int pad, float low, float high, int ms) => Api.Rumble(pad, low, high, ms);
     public static void SetSpriteColor(ulong id, Vector4 c) => Api.SetSpriteColor(id, c.X, c.Y, c.Z, c.W);
     public static void SetSpriteLayer(ulong id, int layer) => Api.SetSpriteLayer(id, layer);
+
+    // component: 0 Sprite, 1 RigidBody2D, 2 BoxCollider2D, 3 Script (the same numbers as ComponentToggle in the engine).
+    public static bool IsComponentEnabled(ulong id, int component) => Api.IsComponentEnabled(id, component) != 0;
+    public static int SetComponentJson(ulong id, string component, string json)
+    {
+        fixed (byte* c = Utf8Z(component))
+        fixed (byte* j = Utf8Z(json))
+            return Api.SetComponentJson(id, c, j);
+    }
+
+    public static int RemoveComponent(ulong id, string component)
+    {
+        fixed (byte* c = Utf8Z(component)) return Api.RemoveComponent(id, c);
+    }
+
+    public static bool SetComponentEnabled(ulong id, int component, bool enabled) => Api.SetComponentEnabled(id, component, enabled ? 1 : 0) > 0;
     public static void SetGravity(float x, float y) => Api.SetGravity(x, y);
 
     // state: 0 held, 1 pressed, 2 released. Returns 1 yes, 0 no, -1 no key has that name.

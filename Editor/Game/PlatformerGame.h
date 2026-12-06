@@ -1,10 +1,12 @@
 #pragma once
 
+#include "UI/InfiniteDrag.h"
 #include "Application.h"
 #include "Layer.h"
 
 #include "Core/Log.h"
 #include "Game/DefaultLevel.h"
+#include "UI/ActiveProject.h"
 #include "Game/PlaceholderArt.h"
 #include "Game/ScriptAttachments.h"
 #include "Profiler.h"
@@ -14,6 +16,7 @@
 #include "Renderer2D/SpriteSystem.h"
 #include "Renderer2D/TextureLibrary.h"
 #include "Scene/Camera2D.h"
+#include "Scene/ComponentSystems.h"
 #include "Scene/Components2D.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
@@ -91,17 +94,24 @@ public:
             atlasPixels.data(), /*pixelated=*/true, "Placeholder atlas");
         m_textures->Register(AtlasGuid(), m_atlas);
 
-        const std::filesystem::path fontPath = assets.Root() / "Fonts" / "Roboto-Medium.ttf";
+        // The open project (chosen in main.cpp). Its Assets/ is the asset root, its Scripts/ holds the C#.
+        m_project = Sage::ProjectHost::g_project;
+        m_project.WriteMachineFiles(Sage::ProjectHost::ScriptCoreDll(), Sage::ProjectHost::DotnetRoot(),
+                                    Sage::ProjectHost::ControlsTargets());
+
+        std::filesystem::path fontPath = assets.Root() / "Fonts" / "Roboto-Medium.ttf";
+        std::error_code fontEc;
+        if (!std::filesystem::exists(fontPath, fontEc)) fontPath = Sage::ProjectHost::EngineAssetsDir() / "Fonts" / "Roboto-Medium.ttf";
         m_fontLoaded = m_font.Load(device, fontPath, 48.0f);
-        if (!m_fontLoaded) SAGE_LOG_WARN("HUD text disabled: copy Roboto-Medium.ttf to %s", fontPath.string().c_str());
+        if (!m_fontLoaded) SAGE_LOG_WARN("HUD text disabled: Roboto-Medium.ttf not found (%s)", fontPath.string().c_str());
 
         // Editor shell. The suggestions inbox is stored next to the Assets folder (<repo>/Suggestions/suggestions.json)
         // so it survives restarts and is tracked in Git.
-        m_repoRoot = (assets.Root() / "..").lexically_normal();
-        m_scriptsDir = m_repoRoot / "Scripts" / "GameScripts";
+        m_repoRoot = m_project.root;
+        m_scriptsDir = m_project.ScriptsDir();
 
         // Console: session log file + saved settings in <repo>/Logs, and what a click on a message opens.
-        m_console.SetStorageFolder(m_repoRoot / "Logs");
+        m_console.SetStorageFolder(m_repoRoot / "Library" / "Logs");
         m_console.onOpenFile = [this](const std::string& file, int line) {
             std::filesystem::path path(reinterpret_cast<const char8_t*>(file.c_str()));   // the Console text is UTF-8
             if (path.is_relative()) path = m_scriptsDir / path;   // build errors are shown relative to Scripts/GameScripts
@@ -116,23 +126,25 @@ public:
             if (g.IsValid() && m_scene->FindByGuid(g).id()) m_editorCtx.selected = g;
             else SAGE_LOG_WARN("[console] that object no longer exists");
             };
-        m_editor = std::make_unique<Sage::EditorShell>(m_repoRoot / "Suggestions" / "suggestions.json");
+        m_editor = std::make_unique<Sage::EditorShell>(m_repoRoot / "Library" / "Suggestions" / "suggestions.json");
+        m_editor->SetFileMenu([this] { DrawFileMenu(); });
 
         // Window > Input Actions edits Scripts/GameScripts/controls.input and binds its actions in the engine.
         // The scripts look the actions up by name (Actions.Jump, Pressed("Jump") ...), so this panel must exist.
-        m_inputActions = std::make_unique<Sage::InputActionsPanel>(app.GetInput(), *m_editor, SAGE_CONTROLS_FILE, fontPath);
+        m_inputActions = std::make_unique<Sage::InputActionsPanel>(app.GetInput(), *m_editor, (m_scriptsDir / "controls.input").string(), fontPath);
         m_editor->RegisterPanel("Input Actions", [this] { m_inputActions->Draw(); });
 
         // The level is a plain text file next to the other assets. Edit it while the game runs.
+        // Only a project that ships Assets/Levels/level1.txt (the Platformer sample) has a tile level; every other
+        // project starts with an empty world.
         const std::filesystem::path levelPath = assets.Root() / "Levels" / "level1.txt";
-        if (!std::filesystem::exists(levelPath)) {
-            std::error_code ec;
-            std::filesystem::create_directories(levelPath.parent_path(), ec);
-            std::ofstream(levelPath, std::ios::binary) << kDefaultLevelText;
-        }
+        std::error_code levelEc;
+        m_hasLevel = std::filesystem::exists(levelPath, levelEc);
         assets.Poll();
-        m_levelGuid = assets.GetGuid("Levels/level1.txt");
-        m_levelAsset = assets.Load<Sage::TextAsset>(m_levelGuid);
+        if (m_hasLevel) {
+            m_levelGuid = assets.GetGuid("Levels/level1.txt");
+            m_levelAsset = assets.Load<Sage::TextAsset>(m_levelGuid);
+        }
         m_listener = assets.AddListener([this](const Sage::AssetEvent& e) {
             if (e.type == Sage::AssetEventType::Changed && e.guid == m_levelGuid) m_reloadLevel = true;
             });
@@ -148,12 +160,13 @@ public:
         m_ctx.atlas = AtlasGuid();
 
         // C# scripting. The game DLL is built into SAGE_SCRIPT_DIR (by the SageScripts CMake target or the Build button).
-        const std::filesystem::path scriptDir = SAGE_SCRIPT_DIR;
+        const std::filesystem::path scriptDir = Sage::ProjectHost::EngineScriptDir();
         Sage::ScriptEngineConfig cfg;
         cfg.runtimeConfig = scriptDir / "SageScriptCore.runtimeconfig.json";
         cfg.coreAssembly = scriptDir / "SageScriptCore.dll";
-        cfg.gameAssembly = scriptDir / "GameScripts.dll";
+        cfg.gameAssembly = m_project.GameAssembly();
 
+        m_systems = std::make_unique<Sage::ComponentSystems>(*m_scene);   // Mover, Follow, Lifetime, SpriteAnimator
         m_scripts = std::make_unique<Sage::ScriptEngine>(*m_scene, app.GetInput());
         m_scripts->SetGameContext(&m_ctx);
         m_scripts->SetReloadHandler([this] {   // C# was rebuilt: restart the run so the new scripts spawn into a clean world
@@ -163,11 +176,16 @@ public:
         if (!m_scripts->Start(cfg)) SAGE_LOG_ERROR("The game rules are C# scripts, and scripting did not start: nothing will move");
         m_inputActions->ApplySaved();
 
-        if (!LoadLevel(m_levelAsset ? m_levelAsset->text : std::string(kDefaultLevelText)))
-            LoadLevel(kDefaultLevelText);
-        CreateController();
-        m_attachments = std::make_unique<Sage::ScriptAttachments>(m_repoRoot / "Scripts" / "scene_scripts.json",
-            Sage::ScriptAttachments::Entry{ "GameController", "Platformer" });
+        if (m_hasLevel) {
+            if (!LoadLevel(m_levelAsset ? m_levelAsset->text : std::string(kDefaultLevelText)))
+                LoadLevel(kDefaultLevelText);
+            CreateController();
+        }
+        else {
+            RebuildPhysics();   // an empty world
+        }
+        m_attachments = std::make_unique<Sage::ScriptAttachments>(m_repoRoot / "scene_scripts.json",
+            m_hasLevel ? Sage::ScriptAttachments::Entry{ "GameController", "Platformer" } : Sage::ScriptAttachments::Entry{});
         m_attachments->Load();
         m_attachments->Apply(*m_scene);   // your objects come back with their scripts
         m_scene->UpdateTransforms();
@@ -178,8 +196,17 @@ public:
         m_editorCtx.commands = &m_editor->Commands();
         m_editorCtx.assets = &assets;
         m_editorCtx.mode = Sage::EditorMode::Edit;
+        m_editorCtx.scriptsDir = m_scriptsDir;
 
-        m_scripting = std::make_unique<Sage::ScriptingPanel>(m_scriptsDir);
+        m_scripting = std::make_unique<Sage::ScriptingPanel>(m_scriptsDir, Sage::ProjectHost::ScriptCoreSourceDir());
+        m_scripting->onSelectFile = [this](const std::filesystem::path& file) { m_editorCtx.SelectFile(file); };
+        m_editorCtx.describeScript = [this](const std::string& cls) { return m_scripts ? m_scripts->DescribeScript(cls) : std::string(); };
+        m_editorCtx.listScripts = [this] { return m_scripting->ScriptNames(); };
+        m_editorCtx.openFile = [this](const std::filesystem::path& file) {
+            m_editor->OpenPanel("Scripting", "Console");
+            m_scripting->Open(file);
+            ImGui::SetWindowFocus("Scripting");
+            };
         m_scripting->onBuild = [this] { BuildScripts(); };
         m_scripting->isBuilding = [this] { return m_build.IsRunning(); };
         m_scripting->runsOn = [this](const std::string& className) { return RunsOn(className); };
@@ -208,10 +235,12 @@ public:
         m_editor->RegisterPanel("Game", [this] { DrawGameView(); }, true, kViewFlags | ImGuiWindowFlags_NoNavInputs,
             /*noPadding=*/true);
         m_editor->RegisterPanel("Scripting", [this] { m_scripting->Draw(); }, true, ImGuiWindowFlags_NoScrollbar);
-        m_editor->RegisterPanel("Platformer", [this] { DrawGameInfo(); }, true);
+        if (m_hasLevel) m_editor->RegisterPanel("Platformer", [this] { DrawGameInfo(); }, true);
         m_editor->RegisterPanel("2D Profiler", [this] { m_profiler.DrawContents(); }, false);
         m_editor->SetMenuBarWidget([this] { DrawPlayControls(); });
         m_editor->SetStatusBarWidget([this] { DrawStatusBarContents(); });
+
+        if (NeedsBuild()) BuildScripts();   // a project that was just opened or created has no compiled scripts yet
     }
 
     void OnDetach() override {
@@ -220,6 +249,7 @@ public:
         Sage::Log::SetEntrySink(nullptr);   // the console is about to go away
         m_inputActions.reset();
         m_editor.reset();
+        m_systems.reset();
         m_scripts.reset();    // first: runs OnDestroy on the scripts while the scene and physics still exist
         m_sprites.reset();
         m_physics.reset();
@@ -249,6 +279,8 @@ public:
                 m_status = "Level reloaded from disk";
             }
         }
+        if (m_editorCtx.selected.IsValid()) m_editorCtx.selectedFile.clear();   // an object is selected: the Inspector shows it, not a file
+
         if (m_ctx.restartRequested) {    // set by the script (R key) or the Platformer panel; done here, never inside a script call
             m_ctx.restartRequested = false;
             if (m_playing) RestoreScene(/*stopScripts=*/true);
@@ -269,6 +301,7 @@ public:
             constexpr float kStepDt = 1.0f / 60.0f;
             if (!m_paused) {
                 if (m_scripts) m_scripts->Update(dt);   // starts the Platformer script after a (re)load, then runs OnUpdate
+                if (m_systems) m_systems->Update(dt);
             }
             else if (m_stepRequested) {               // one frame while paused
                 if (m_physics) {
@@ -276,6 +309,7 @@ public:
                     if (m_scripts) m_scripts->FixedUpdate(kStepDt);
                 }
                 if (m_scripts) m_scripts->Update(kStepDt);
+                if (m_systems) m_systems->Update(kStepDt);
             }
         }
         m_stepRequested = false;
@@ -329,6 +363,7 @@ public:
         }
         if (!ImGui::GetCurrentContext() || !m_renderer || !m_physics) return;
 
+        DrawProjectPopups();
         if (m_startAfterBuild) {   // the build that Play started has finished
             m_startAfterBuild = false;
             StartPlay();
@@ -407,7 +442,7 @@ private:
         std::string error;
         if (!Sage::SceneSerializer::FromJson(*m_scene, m_playSnapshot, &error)) {
             SAGE_LOG_ERROR("Could not restore the scene: %s", error.c_str());
-            CreateController();
+            if (m_hasLevel) CreateController();
             m_attachments->Apply(*m_scene);
         }
         m_scene->UpdateTransforms();
@@ -595,7 +630,7 @@ private:
     // Do the scripts on disk differ from the game DLL?
     bool NeedsBuild() const {
         std::error_code ec;
-        const auto built = std::filesystem::last_write_time(std::filesystem::path(SAGE_SCRIPT_DIR) / "GameScripts.dll", ec);
+        const auto built = std::filesystem::last_write_time(m_project.GameAssembly(), ec);
         if (ec) return true;
         const Stamp now = SourceStamp();
         if (!m_builtStamp.empty()) return now != m_builtStamp;
@@ -611,28 +646,15 @@ private:
         SaveEditors();
         m_buildingStamp = SourceStamp();
 
-        std::filesystem::path dotnetRoot;
-        if (const char* base = SDL_GetBasePath()) dotnetRoot = std::filesystem::path(base) / "dotnet";
-        std::error_code ec;
-        const char* exe =
-#if defined(_WIN32)
-            "dotnet.exe";
-#else
-            "dotnet";
-#endif
-        if (!std::filesystem::exists(dotnetRoot / exe, ec)) {
-#ifdef SAGE_DOTNET_ROOT
-            dotnetRoot = SAGE_DOTNET_ROOT;
-#endif
-        }
+        const std::filesystem::path dotnetRoot = Sage::ProjectHost::DotnetRoot();
 #ifdef CMAKE_BUILD_CONFIG
         const std::string config = CMAKE_BUILD_CONFIG;
 #else
         const std::string config = "Debug";
 #endif
         std::string error;
-        if (m_build.Start(dotnetRoot, m_repoRoot / "Scripts" / "GameScripts" / "GameScripts.csproj", SAGE_SCRIPT_DIR, config, &error)) {
-            SAGE_LOG_INFO("Scripts: building GameScripts.csproj ...");
+        if (m_build.Start(dotnetRoot, m_project.ScriptsProject(), m_project.ScriptsOutputDir(), config, &error)) {
+            SAGE_LOG_INFO("Scripts: building %s ...", m_project.ScriptsProject().filename().string().c_str());
         }
         else {
             SAGE_LOG_ERROR("Scripts: cannot build: %s", error.c_str());
@@ -712,7 +734,7 @@ private:
             m_builtStamp = m_buildingStamp;
             m_failedStamp.clear();
             SAGE_LOG_INFO("Scripts: build succeeded in %.1f s", r.seconds);
-            if (m_playing && m_scripts) m_scripts->ReloadIfChanged();   // restarts the run with the new scripts
+            if (m_scripts) m_scripts->ReloadIfChanged();   // loads the new scripts (and restarts the run if the game is playing)
         }
         else {
             m_failedStamp = m_buildingStamp;
@@ -924,6 +946,7 @@ private:
                        (m_panningLeft && leftPan))) {
             m_sceneCamera.position.x -= io.MouseDelta.x * perPixel;
             m_sceneCamera.position.y += io.MouseDelta.y * perPixel;
+            Sage::InfiniteDrag::Request();   // the pointer wraps at the window edge so the pan can go on
         }
 
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !m_panningLeft) {
@@ -980,7 +1003,7 @@ private:
             m_renderer->DrawLine(Sage::Vec2(b.min.x, y), Sage::Vec2(b.max.x, y), perPixel * (i == 0 ? 2.0f : 1.0f), i == 0 ? axisX : minor, -50);
         }
         const float lw = static_cast<float>(m_level.tilemap.width), lh = static_cast<float>(m_level.tilemap.height);
-        m_renderer->DrawRect(Sage::Vec2(lw * 0.5f, lh * 0.5f), Sage::Vec2(lw, lh), 0.0f, perPixel * 2.0f, Sage::Vec4(0.35f, 0.7f, 1.0f, 0.6f), -40);
+        if (lw > 0 && lh > 0) m_renderer->DrawRect(Sage::Vec2(lw * 0.5f, lh * 0.5f), Sage::Vec2(lw, lh), 0.0f, perPixel * 2.0f, Sage::Vec4(0.35f, 0.7f, 1.0f, 0.6f), -40);
     }
 
     void DrawSelection(float h) {
@@ -1086,6 +1109,100 @@ private:
             });
     }
 
+
+    // ---- projects (File menu) -----------------------------------------------------------------------------------
+    void SwitchProject(const std::filesystem::path& root) {
+        Sage::EditorProject next;
+        std::string error;
+        if (!Sage::EditorProject::Load(root, next, &error)) { m_projectError = error; return; }
+        SaveEditors();
+        if (!m_playing && m_attachments && m_scene) m_attachments->SyncFrom(*m_scene);
+        Sage::ProjectRegistry registry;
+        registry.Load();
+        registry.Touch(next);
+        registry.Save();
+        if (!Sage::ProjectHost::Relaunch(next.root)) { m_projectError = "Could not start the editor on " + Sage::PathToUtf8(next.root); return; }
+        GetApp().Quit();   // the new editor window takes over
+    }
+
+    void DrawFileMenu() {
+        ImGui::TextDisabled("Project: %s", m_project.name.c_str());
+        ImGui::Separator();
+        if (ImGui::MenuItem("New Project...")) {
+            m_openNewProject = true;
+            m_newProjectError.clear();
+            if (m_newProjectFolder[0] == 0) {
+                const std::string def = Sage::PathToUtf8(Sage::ProjectHost::DefaultProjectsFolder());
+                std::snprintf(m_newProjectFolder, sizeof(m_newProjectFolder), "%s", def.c_str());
+            }
+        }
+        if (ImGui::MenuItem("Open Project...")) m_folderPick.Show(GetApp().GetWindow(), Sage::ProjectHost::DefaultProjectsFolder());
+        if (ImGui::BeginMenu("Open Recent")) {
+            Sage::ProjectRegistry registry;
+            registry.Load();
+            bool any = false;
+            for (const auto& entry : registry.Entries()) {
+                const std::filesystem::path path = Sage::PathFromUtf8(entry.path);
+                std::error_code ec;
+                if (!std::filesystem::exists(path / Sage::kProjectFileName, ec)) continue;
+                any = true;
+                const bool current = path.lexically_normal() == m_project.root.lexically_normal();
+                const std::string label = entry.name + "   " + entry.path + "###recent_" + entry.path;
+                if (ImGui::MenuItem(label.c_str(), nullptr, current, !current)) m_pendingOpen = path;
+            }
+            if (!any) ImGui::TextDisabled("No other projects yet");
+            ImGui::EndMenu();
+        }
+    }
+
+    void DrawProjectPopups() {
+        std::string picked;
+        if (m_folderPick.Take(picked)) {
+            if (std::filesystem::exists(Sage::PathFromUtf8(picked) / Sage::kProjectFileName)) m_pendingOpen = Sage::PathFromUtf8(picked);
+            else m_projectError = picked + " is not a SAGE project (no project.sage inside)";
+        }
+        std::string folderForNew;
+        if (m_newFolderPick.Take(folderForNew))
+            std::snprintf(m_newProjectFolder, sizeof(m_newProjectFolder), "%s", folderForNew.c_str());
+
+        if (m_openNewProject) { ImGui::OpenPopup("New Project"); m_openNewProject = false; }
+        if (ImGui::BeginPopupModal("New Project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted("Name");
+            ImGui::SetNextItemWidth(360.0f);
+            ImGui::InputText("##pname", m_newProjectName, sizeof(m_newProjectName));
+            ImGui::TextUnformatted("Location");
+            ImGui::SetNextItemWidth(300.0f);
+            ImGui::InputText("##pfolder", m_newProjectFolder, sizeof(m_newProjectFolder));
+            ImGui::SameLine();
+            if (ImGui::Button("Browse...")) m_newFolderPick.Show(GetApp().GetWindow(), Sage::PathFromUtf8(m_newProjectFolder));
+            ImGui::TextDisabled("Creates <location>/<name>/ with Assets/ and Scripts/. You only write C#.");
+            if (!m_newProjectError.empty()) ImGui::TextColored(ImVec4(1, 0.42f, 0.38f, 1), "%s", m_newProjectError.c_str());
+            if (ImGui::Button("Create", ImVec2(120, 0))) {
+                Sage::EditorProject created;
+                if (Sage::ProjectHost::CreateProject(Sage::PathFromUtf8(m_newProjectFolder), m_newProjectName, created, &m_newProjectError)) {
+                    m_pendingOpen = created.root;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+
+        if (!m_projectError.empty()) { ImGui::OpenPopup("Project problem"); }
+        if (ImGui::BeginPopupModal("Project problem", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextWrapped("%s", m_projectError.c_str());
+            if (ImGui::Button("OK", ImVec2(120, 0))) { m_projectError.clear(); ImGui::CloseCurrentPopup(); }
+            ImGui::EndPopup();
+        }
+
+        if (!m_pendingOpen.empty()) {
+            const std::filesystem::path root = std::move(m_pendingOpen);
+            m_pendingOpen.clear();
+            SwitchProject(root);
+        }
+    }
+
     // ---- the "Platformer" panel ----------------------------------------------------------------------------------
     void DrawGameInfo() {
         ImGui::Text("Coins %d/%d   Deaths %d   Time %.1f s", m_ctx.coins, m_ctx.coinsTotal, m_ctx.deaths, m_ctx.time);
@@ -1110,6 +1227,7 @@ private:
 
     std::unique_ptr<Sage::Scene>        m_scene;
     std::unique_ptr<Sage::Physics2D>    m_physics;
+    std::unique_ptr<Sage::ComponentSystems> m_systems;
     std::unique_ptr<SpriteSystem>       m_sprites;
     std::unique_ptr<Sage::ScriptEngine> m_scripts;
     std::unique_ptr<Sage::EditorShell>  m_editor;
@@ -1134,6 +1252,16 @@ private:
     Sage::Guid                       m_levelGuid;
     uint32_t                         m_listener = 0;
     bool                             m_reloadLevel = false;
+
+    Sage::EditorProject              m_project;
+    bool                             m_hasLevel = false;   // the project ships Assets/Levels/level1.txt (Platformer sample)
+    Sage::ProjectHost::FolderPick    m_folderPick, m_newFolderPick;
+    std::filesystem::path            m_pendingOpen;
+    std::string                      m_projectError;
+    bool                             m_openNewProject = false;
+    std::string                      m_newProjectError;
+    char                             m_newProjectName[128] = "My Game";
+    char                             m_newProjectFolder[512] = "";
 
     Sage::Level                      m_level;
     std::vector<Sage::Rect2D>        m_tileBoxes;

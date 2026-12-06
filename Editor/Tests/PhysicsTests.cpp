@@ -1,6 +1,7 @@
 #include "Tests/TestFramework.h"
 
 #include "Physics2D/Physics2D.h"
+#include "Scene/ComponentState.h"
 #include "Scene/Reflection.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
@@ -124,4 +125,26 @@ TEST(Components2D_SurviveSaveAndLoad) {
     const BoxCollider2D* bc = h.try_get<BoxCollider2D>();
     CHECK(bc && Near(bc->offset.y, -0.2f, 1e-5f) && Near(bc->restitution, 0.4f, 1e-5f));
     CHECK(SceneSerializer::ToJson(a) == SceneSerializer::ToJson(b));
+}
+TEST(Physics_CircleCollider_RollsOnGroundAndRebuildsWhenSwitched) {
+    Scene scene;
+    Physics2D physics(scene, Vec2(0.0f, -10.0f));
+
+    MakeBox(scene, "Ground", Vec2(0, 0), Vec2(20, 1), 0);        // top surface at y = 0.5
+    flecs::entity ball = scene.CreateEntity("Ball");
+    ball.set<Transform>(Transform{ Vec3(0, 5, 0), Quat(1, 0, 0, 0), Vec3(1, 1, 1) });
+    ball.set<RigidBody2D>(RigidBody2D{ 2, 1.0f, false, 0.0f });
+    ball.set<CircleCollider2D>(CircleCollider2D{ 0.5f, Vec2(0, 0), 1.0f, 0.6f, 0.0f });   // a circle only, no box
+    scene.UpdateTransforms();
+
+    for (int i = 0; i < 180; ++i) { physics.Update(1.0f / 60.0f); scene.UpdateTransforms(); }
+    const Transform* t = ball.try_get<Transform>();
+    CHECK(t && Near(t->position.y, 1.0f));                       // 0.5 (ground top) + 0.5 (radius)
+
+    ComponentToggle::SetEnabled(ball, ComponentToggle::CircleCollider2D, false);   // no collider left: the body goes away
+    physics.Update(1.0f / 60.0f);
+    CHECK(!physics.HasBody(ball));
+    ComponentToggle::SetEnabled(ball, ComponentToggle::CircleCollider2D, true);    // and comes back
+    physics.Update(1.0f / 60.0f);
+    CHECK(physics.HasBody(ball));
 }

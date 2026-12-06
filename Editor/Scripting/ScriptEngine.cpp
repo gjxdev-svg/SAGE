@@ -1,3 +1,5 @@
+#include "Scene/Reflection.h"
+#include "Scene/ComponentState.h"
 #include "Scripting/ScriptEngine.h"
 
 #include "Core/Log.h"
@@ -91,16 +93,23 @@ namespace Sage {
         int      (*BindInput)(const char* control, int type, const char* input);
         // ---- added with the Console job ----
         void     (*LogAt)(int level, const char* category, const char* message, const char* file, int line);
+        // ---- added with component on / off ----
+        int      (*IsComponentEnabled)(uint64_t entity, int component);              // 1 on, 0 off, -1 no such object / component
+        int      (*SetComponentEnabled)(uint64_t entity, int component, int enabled); // 1 done, -1 no such object / component
+        // ---- added with the gameplay components ----
+        int      (*SetComponentJson)(uint64_t entity, const char* component, const char* json);   // adds the component if missing, then sets the fields in json; 1 done, <= 0 failed
+        int      (*RemoveComponent)(uint64_t entity, const char* component);                      // 1 removed, 0 it was not there, <0 failed
     };
 
     struct ScriptEngine::ManagedApi {
         int  (*LoadGameAssembly)(const char* pathUtf8);
         void (*UnloadGameAssembly)();
-        int  (*CreateScript)(uint64_t entity, const char* className);
+        int  (*CreateScript)(uint64_t entity, const char* className, const char* fieldsJson);
         void (*DestroyScript)(uint64_t entity);
         void (*Update)(float dt);
         void (*FixedUpdate)(float dt);
         void (*Render)();
+        int  (*DescribeScript)(const char* className, char* buffer, int capacity);
     };
 
     // ----------------------------------------------------------------------------
@@ -312,6 +321,51 @@ namespace Sage {
             return 1;
         }
 
+        // component: ComponentToggle::Id (0 Sprite, 1 RigidBody2D, 2 BoxCollider2D, 3 Script).
+        int BIsComponentEnabled(uint64_t id, int component) {
+            flecs::entity e = Find(id);
+            if (!e.id() || component < 0 || component >= ComponentToggle::Count) return -1;
+            return ComponentToggle::IsEnabled(e, component) ? 1 : 0;
+        }
+
+        int BSetComponentEnabled(uint64_t id, int component, int enabled) {
+            flecs::entity e = Find(id);
+            if (!e.id() || component < 0 || component >= ComponentToggle::Count) return -1;
+            ComponentToggle::SetEnabled(e, component, enabled != 0);
+            return 1;
+        }
+
+        // Components that scripts may not change through the generic calls: they have their own API (or must not change).
+        bool ProtectedComponent(const std::string& name) {
+            return name == "Name" || name == "ComponentState" || name == "Script" || name == "Transform" || name == "Identity";
+        }
+
+        // The generic way a script sets a component: {"fps":12,"loop":true}. Fields not in the json keep their value.
+        int BSetComponentJson(uint64_t id, const char* component, const char* json) {
+            flecs::entity e = Find(id);
+            if (!e.id() || !component || !json) return -1;
+            const std::string name = component;
+            if (ProtectedComponent(name)) return -2;
+            const ComponentInfo* info = ComponentRegistry::Get().Find(name);
+            if (!info) return -3;
+            const nlohmann::json parsed = nlohmann::json::parse(json, nullptr, false);
+            if (parsed.is_discarded() || !parsed.is_object()) return -4;
+            info->fromJson(e, parsed);
+            return 1;
+        }
+
+        int BRemoveComponent(uint64_t id, const char* component) {
+            flecs::entity e = Find(id);
+            if (!e.id() || !component) return -1;
+            const std::string name = component;
+            if (ProtectedComponent(name)) return -2;
+            const ComponentInfo* info = ComponentRegistry::Get().Find(name);
+            if (!info) return -3;
+            if (!info->has(e)) return 0;
+            info->remove(e);
+            return 1;
+        }
+
         void BSetGravity(float x, float y) { if (g.physics) g.physics->SetGravity(Vec2(x, y)); }
 
         int BHasName(uint64_t id, const char* name) {
@@ -474,7 +528,7 @@ namespace Sage {
         // 0. Where are the compiled scripts? <exeDir>/Scripts when it exists, else the configured (build-time) folder.
         m_cfg.runtimeConfig = BesideExe(m_cfg.runtimeConfig);
         m_cfg.coreAssembly = BesideExe(m_cfg.coreAssembly);
-        m_cfg.gameAssembly = BesideExe(m_cfg.gameAssembly);
+        // gameAssembly stays where the project put it (<project>/Library/Scripts), it is not part of the engine folder.
 
         // 1. Find and load hostfxr from the .NET runtime that ships with the engine (<exeDir>/dotnet).
         //    The machine's own .NET install is never used, so players do not have to install anything.
@@ -525,7 +579,7 @@ namespace Sage {
             BGetScreen, BDrawString, BMeasureText, BSetStats, BConsumeCrateRain, BRequestRestart, BToggleDebugDraw,
             BActionReleased, BKeyState, BMouseState, BRumble, BSetSpriteColor, BSetSpriteLayer, BSetGravity,
             BHasName, BAddScript, BResetControls, BClearControl, BBindInput,
-            BLogAt };
+            BLogAt, BIsComponentEnabled, BSetComponentEnabled, BSetComponentJson, BRemoveComponent };
         m_managed = new ManagedApi{};
         initialize(m_native, m_managed, static_cast<int>(sizeof(NativeApi)));
         if (!m_managed->LoadGameAssembly) { SAGE_LOG_ERROR("Scripting: managed side did not initialize"); return false; }
@@ -547,9 +601,20 @@ namespace Sage {
         if (!m_ready) return;
         SAGE_ZONE();
         m_managed->UnloadGameAssembly();
+        m_described.clear();
         m_started.clear();   // every Script component is recreated by the next Sync()
         if (m_onReload) m_onReload();   // the game resets its world so the new scripts do not spawn everything twice
         if (LoadGameAssembly()) SAGE_LOG_INFO("Scripting: reloaded");
+    }
+
+    std::string ScriptEngine::DescribeScript(const std::string& className) {
+        if (!m_ready || !m_managed->DescribeScript || className.empty()) return {};
+        if (const auto it = m_described.find(className); it != m_described.end()) return it->second;
+        std::vector<char> buffer(32768);
+        const int n = m_managed->DescribeScript(className.c_str(), buffer.data(), static_cast<int>(buffer.size()));
+        std::string json = n >= 0 ? std::string(buffer.data(), static_cast<size_t>(n)) : std::string();
+        if (n >= 0) m_described[className] = json;   // a class that is not loaded yet is asked again next time
+        return json;
     }
 
     void ScriptEngine::ReloadIfChanged() {
@@ -576,8 +641,11 @@ namespace Sage {
     // Make the managed instances match the entities that currently have a Script component.
     void ScriptEngine::Sync() {
         std::unordered_map<uint64_t, std::string> now;
+        std::unordered_map<uint64_t, std::string> fieldsOf;
         m_query.each([&](flecs::entity e, const Script& s) {
-            if (!s.className.empty()) now.emplace(e.id(), s.className);
+            if (s.className.empty()) return;
+            now.emplace(e.id(), s.className);
+            fieldsOf.emplace(e.id(), s.fields);
             });
 
         for (auto it = m_started.begin(); it != m_started.end();) {
@@ -593,7 +661,7 @@ namespace Sage {
         for (const auto& [id, name] : now) {
             if (m_started.count(id)) continue;
             m_started.emplace(id, name);                  // recorded even if creation fails, so errors are not repeated every frame
-            m_managed->CreateScript(id, name.c_str());
+            m_managed->CreateScript(id, name.c_str(), fieldsOf[id].c_str());
         }
     }
 

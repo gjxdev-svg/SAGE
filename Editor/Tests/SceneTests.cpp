@@ -1,5 +1,8 @@
 #include "Tests/TestFramework.h"
 
+#include "Scene/ComponentState.h"
+#include "Scene/ComponentSystems.h"
+#include "Scene/Components2D.h"
 #include "Scene/Reflection.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
@@ -204,4 +207,78 @@ TEST(Reflection_CustomComponent) {
     CHECK(SceneSerializer::FromJson(b, SceneSerializer::ToJson(a)));
     const Health* h = b.FindByName("Hero").try_get<Health>();
     CHECK(h && Near(h->current, 42.5f) && h->armor == 9 && !h->alive);
+}
+TEST(ComponentToggle_SwitchAndKeepInSceneFile) {
+    Scene a;
+    flecs::entity e = a.CreateEntity("Hero");
+    CHECK(ComponentToggle::IsEnabled(e, "Sprite"));            // on unless switched off
+    ComponentToggle::SetEnabled(e, ComponentToggle::Sprite, false);
+    ComponentToggle::SetEnabled(e, ComponentToggle::Script, false);
+    CHECK(!ComponentToggle::IsEnabled(e, "Sprite"));
+    CHECK(!ComponentToggle::IsEnabled(e, "Script"));
+    CHECK(ComponentToggle::IsEnabled(e, "BoxCollider2D"));     // the others are untouched
+    CHECK(ComponentToggle::IndexOf("Transform") < 0);          // cannot be switched off
+
+    Scene b;
+    CHECK(SceneSerializer::FromJson(b, SceneSerializer::ToJson(a)));   // survives Save / Play / Undo
+    flecs::entity h = b.FindByName("Hero");
+    CHECK(!ComponentToggle::IsEnabled(h, "Sprite"));
+    CHECK(!ComponentToggle::IsEnabled(h, "Script"));
+
+    ComponentToggle::SetEnabled(h, ComponentToggle::Sprite, true);
+    CHECK(ComponentToggle::IsEnabled(h, "Sprite"));
+}
+
+TEST(ComponentToggle_InactiveObjectSwitchesOffItsChildren) {
+    Scene a;
+    flecs::entity parent = a.CreateEntity("Parent");
+    flecs::entity child = a.CreateEntity("Child", parent);
+    CHECK(ComponentToggle::IsObjectActive(child));
+    ComponentToggle::SetEnabled(parent, ComponentToggle::Object, false);
+    CHECK(!ComponentToggle::IsObjectActive(parent));
+    CHECK(!ComponentToggle::IsObjectActive(child));                   // children follow the parent
+    CHECK(!ComponentToggle::IsEnabled(child, "Sprite"));              // so nothing on them runs
+    CHECK(ComponentToggle::IsSwitchedOn(child, ComponentToggle::Sprite));   // their own switches are untouched
+    ComponentToggle::SetEnabled(parent, ComponentToggle::Object, true);
+    CHECK(ComponentToggle::IsEnabled(child, "Sprite"));
+}
+
+TEST(ComponentSystems_ParseFrames) {
+    CHECK(ComponentSystems::ParseFrames("0,1,2") == std::vector<int>({ 0, 1, 2 }));
+    CHECK(ComponentSystems::ParseFrames("4-7") == std::vector<int>({ 4, 5, 6, 7 }));
+    CHECK(ComponentSystems::ParseFrames("0, 2-4 ,1") == std::vector<int>({ 0, 2, 3, 4, 1 }));
+    CHECK(ComponentSystems::ParseFrames("3-1") == std::vector<int>({ 3, 2, 1 }));   // counts backwards
+    CHECK(ComponentSystems::ParseFrames("x,,").empty());
+}
+
+TEST(ComponentSystems_MoverFollowLifetimeAnimator) {
+    Scene scene;
+    ComponentSystems systems(scene);
+
+    flecs::entity mover = scene.CreateEntity("Mover");
+    mover.set<Mover>(Mover{ Vec2(2.0f, 0.0f), 90.0f });
+    flecs::entity target = scene.CreateEntity("Target");
+    target.set<Transform>(Transform{ Vec3(10, 5, 0), Quat(1, 0, 0, 0), Vec3(1, 1, 1) });
+    flecs::entity follower = scene.CreateEntity("Follower");
+    follower.set<Follow>(Follow{ "Target", Vec2(1.0f, 0.0f), 0.0f });   // speed 0 = stick at once
+    flecs::entity temp = scene.CreateEntity("Temp");
+    temp.set<Lifetime>(Lifetime{ 0.5f });
+    flecs::entity anim = scene.CreateEntity("Anim");
+    anim.set<Sprite>(Sprite{});
+    anim.set<SpriteAnimator>(SpriteAnimator{ "0,1", 2, 1, 2.0f, true, true, 0.0f });
+    scene.UpdateTransforms();
+
+    systems.Update(1.0f);
+    CHECK(Near(mover.try_get<Transform>()->position.x, 2.0f));                       // 2 units per second
+    CHECK(Near(glm::eulerAngles(mover.try_get<Transform>()->rotation).z, glm::radians(90.0f)));
+    CHECK(Near(follower.try_get<Transform>()->position.x, 11.0f) && Near(follower.try_get<Transform>()->position.y, 5.0f));
+    CHECK(!temp.is_alive());                                                         // the lifetime ran out
+    CHECK(Near(anim.try_get<Sprite>()->uv.x, 0.0005f));                              // time 1.0 at 2 fps: index 2 wraps to frame 0, cell 0
+    systems.Update(0.5f);
+    CHECK(Near(anim.try_get<Sprite>()->uv.x, 0.5f + 0.0005f));                       // time 1.5: index 3 wraps to frame 1, cell 1 (second column)
+
+    ComponentToggle::SetEnabled(mover, ComponentToggle::Mover, false);              // switched off: it stops
+    const float x = mover.try_get<Transform>()->position.x;
+    systems.Update(1.0f);
+    CHECK(Near(mover.try_get<Transform>()->position.x, x));
 }

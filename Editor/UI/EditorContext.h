@@ -12,7 +12,9 @@
 
 #include <functional>
 #include <memory>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 namespace Sage {
 
@@ -25,6 +27,20 @@ struct EditorContext {
     EditorProject*  project  = nullptr;
 
     Guid            selected;                         // the selected entity (by GUID, survives scene reloads)
+
+    // A file picked in the Project or Scripting list. The Inspector shows it while no entity is selected.
+    std::filesystem::path selectedFile;               // absolute, empty = none
+    Guid                  selectedFileGuid;           // the asset GUID, when the file is an asset
+    std::filesystem::path scriptsDir;                 // where the game's .cs files live
+    std::function<void(const std::filesystem::path&)> openFile;      // open a file in the Scripting panel
+    std::function<std::string(const std::string&)>    describeScript;   // class name -> fields JSON (Script fields in the Inspector)
+    std::function<std::vector<std::string>()>         listScripts;   // script class names (one per .cs file)
+
+    void SelectFile(const std::filesystem::path& file, const Guid& guid = Guid{}) {
+        selectedFile = file;
+        selectedFileGuid = guid;
+        selected = Guid{};
+    }
     EditorMode      mode = EditorMode::Edit;
 
     // Asset browser: double click on a scene file.

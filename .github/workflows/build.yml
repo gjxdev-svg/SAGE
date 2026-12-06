@@ -110,6 +110,7 @@ jobs:
           mkdir -p dist
           cp -R build/Shaders dist/Shaders
           if [ -d Assets ]; then cp -R Assets dist/Assets; fi   # fonts, levels, sample assets
+          if [ -d build/Icons ];   then cp -R build/Icons   dist/Icons;   fi   # window / taskbar icon
           if [ -d build/dotnet ];  then cp -R build/dotnet  dist/dotnet;  fi   # bundled .NET runtime
           if [ -d build/Scripts ]; then cp -R build/Scripts dist/Scripts; fi   # compiled C# scripts
           if [ -f build/MyEngine.exe ]; then cp build/MyEngine.exe dist/; else cp build/MyEngine dist/; fi

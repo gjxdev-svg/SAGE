@@ -50,10 +50,11 @@ struct EditorProject {
     bool Save(std::string* error = nullptr) const;
 
     // Files that only make sense on THIS machine, regenerated every time the project is opened:
-    //   Scripts/Sage.user.props   tells GameScripts.csproj where this engine's SageScriptCore.dll is
+    //   Scripts/Sage.user.props   tells GameScripts.csproj where this engine's SageScriptCore.dll and Sage.Controls.targets are
     //   global.json               points the .NET SDK lookup at the engine's bundled SDK (so Visual Studio finds it)
     //   .gitignore                only if the project has none yet
-    void WriteMachineFiles(const std::filesystem::path& scriptCoreDll, const std::filesystem::path& dotnetRoot) const;
+    void WriteMachineFiles(const std::filesystem::path& scriptCoreDll, const std::filesystem::path& dotnetRoot,
+                           const std::filesystem::path& controlsTargets = {}) const;
 };
 
 // Projects the editor has opened before (the seed of the hub's project registry). Stored as JSON in the user's

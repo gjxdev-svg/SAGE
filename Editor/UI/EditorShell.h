@@ -42,6 +42,7 @@ namespace Sage {
         void OpenPanel(const std::string& name, const std::string& source);
 
         // Drawn in the middle of the main menu bar every frame (the play / pause / step buttons).
+        void SetFileMenu(std::function<void()> draw) { m_fileMenu = std::move(draw); }   // items of the File menu
         void SetMenuBarWidget(std::function<void()> draw) { m_menuWidget = std::move(draw); }
 
         // Drawn inside the status bar along the bottom edge of the window every frame (build status, console counts).
@@ -85,6 +86,7 @@ namespace Sage {
         void   MarkLayoutCurrent() const;
 
         std::function<void()> m_menuWidget;
+        std::function<void()> m_fileMenu;
         std::function<void()> m_statusWidget;
         bool m_layoutChecked = false;
         bool m_applyLayout = false;

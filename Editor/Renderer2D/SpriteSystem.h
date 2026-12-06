@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Scene/ComponentState.h"
 #include "Renderer2D/Renderer2D.h"
 #include "Renderer2D/TextureLibrary.h"
 #include "Scene/Components2D.h"
@@ -18,7 +19,8 @@ public:
         Sage::Guid lastGuid;
         TextureAsset* lastTexture = nullptr;
 
-        m_query.each([&](const Sage::Sprite& sprite, const Sage::WorldTransform& wt) {
+        m_query.each([&](flecs::entity e, const Sage::Sprite& sprite, const Sage::WorldTransform& wt) {
+            if (!Sage::ComponentToggle::IsEnabled(e, Sage::ComponentToggle::Sprite)) return;   // switched off
             if (sprite.texture != lastGuid) { lastGuid = sprite.texture; lastTexture = textures.Resolve(sprite.texture); }
 
             const Sage::Mat4& m = wt.matrix;

@@ -42,6 +42,14 @@ namespace Sage {
     public:
         std::function<void()> onBuild;          // the Build button
         std::function<bool()> isBuilding;       // disables the button while true
+        std::function<void(const std::filesystem::path& file)> onSelectFile;   // a file was clicked in the list (the Inspector shows it)
+
+        // The script classes the game has: one per .cs file (file name without the extension).
+        std::vector<std::string> ScriptNames() const {
+            std::vector<std::string> names;
+            for (const auto& f : m_files) names.push_back(Utf8(f.stem()));
+            return names;
+        }
         std::function<void(const std::string& action)> onOpenInput;   // Ctrl+click on an input action: show where it is set up
 
         // Which objects run a script class, and changing that.
@@ -70,8 +78,8 @@ namespace Sage {
             for (auto& d : m_docs) if (d->layoutDirty) SaveLayout(*d);
         }
 
-        explicit ScriptingPanel(std::filesystem::path scriptsDir)
-            : m_dir(std::move(scriptsDir)), m_apiDir(m_dir.parent_path() / "SageScriptCore") {
+        explicit ScriptingPanel(std::filesystem::path scriptsDir, std::filesystem::path apiDir)
+            : m_dir(std::move(scriptsDir)), m_apiDir(std::move(apiDir)) {
             if (ImGui::GetCurrentContext()) {   // a monospace font for the code (built into Dear ImGui)
                 ImFontAtlas* fonts = ImGui::GetIO().Fonts;
                 if (fonts->Fonts.empty()) fonts->AddFontDefault();   // keep the rest of the editor on the normal font
@@ -279,7 +287,7 @@ namespace Sage {
                     std::error_code ec2;
                     if (d->dirty && std::filesystem::equivalent(d->path, file, ec2)) label += " *";
                 }
-                if (ImGui::Selectable((label + "##" + Utf8(file)).c_str(), false)) toOpen = file;
+                if (ImGui::Selectable((label + "##" + Utf8(file)).c_str(), false)) { toOpen = file; if (onSelectFile) onSelectFile(file); }
                 if (base == m_dir && file.parent_path() == m_dir && ImGui::BeginPopupContextItem()) {
                     ImGui::TextDisabled("%s", Utf8(file.stem()).c_str());
                     if (ImGui::MenuItem("Rename...")) { m_ctxFile = file; m_ctxAction = 1; m_ctxName = Utf8(file.stem()); m_ctxError.clear(); m_openCtx = true; }

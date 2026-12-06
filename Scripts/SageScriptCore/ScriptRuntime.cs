@@ -28,6 +28,7 @@ public static class Bootstrap
         m->LoadGameAssembly   = &ScriptRuntime.LoadGameAssembly;
         m->UnloadGameAssembly = &ScriptRuntime.UnloadGameAssembly;
         m->CreateScript       = &ScriptRuntime.CreateScript;
+        m->DescribeScript     = &ScriptRuntime.DescribeScript;
         m->DestroyScript      = &ScriptRuntime.DestroyScript;
         m->Update             = &ScriptRuntime.Update;
         m->FixedUpdate        = &ScriptRuntime.FixedUpdate;
@@ -171,9 +172,10 @@ internal static unsafe class ScriptRuntime
     }
 
     [UnmanagedCallersOnly]
-    public static int CreateScript(ulong entity, byte* className)
+    public static int CreateScript(ulong entity, byte* className, byte* fields)
     {
         string name = Marshal.PtrToStringUTF8((nint)className) ?? "";
+        string? fieldsJson = fields == null ? null : Marshal.PtrToStringUTF8((nint)fields);
         try
         {
             if (!s_types.TryGetValue(name, out Type? type))
@@ -182,7 +184,7 @@ internal static unsafe class ScriptRuntime
                 return 0;
             }
 
-            var instance = new Instance(type, new Entity(entity));
+            var instance = new Instance(type, new Entity(entity), fieldsJson);
             s_byEntity[entity] = instance;
             s_list.Add(instance);
             instance.Run(instance.Start, "Start", 0f);
@@ -193,6 +195,23 @@ internal static unsafe class ScriptRuntime
             Api.PrintError($"Creating script '{name}': {e}");
             return 0;
         }
+    }
+
+    /// <summary>Writes the script's fields (see ScriptFields.Describe) as UTF-8 JSON into buf. Returns the byte count, or -1.</summary>
+    [UnmanagedCallersOnly]
+    public static int DescribeScript(byte* className, byte* buf, int cap)
+    {
+        try
+        {
+            string name = Marshal.PtrToStringUTF8((nint)className) ?? "";
+            if (!s_types.TryGetValue(name, out Type? type)) return -1;
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(ScriptFields.Describe(type));
+            if (bytes.Length + 1 > cap) return -1;
+            Marshal.Copy(bytes, 0, (nint)buf, bytes.Length);
+            buf[bytes.Length] = 0;
+            return bytes.Length;
+        }
+        catch (Exception e) { Api.PrintError($"DescribeScript: {e}"); return -1; }
     }
 
     [UnmanagedCallersOnly]
@@ -258,7 +277,7 @@ internal static unsafe class ScriptRuntime
         readonly string _name;
         bool _faulted;
 
-        public Instance(Type type, Entity entity)
+        public Instance(Type type, Entity entity, string? fields = null)
         {
             _entity = entity;
             _name = type.Name;
@@ -267,6 +286,7 @@ internal static unsafe class ScriptRuntime
             object script;
             try { script = Activator.CreateInstance(type)!; }
             finally { Api.Current = default; }
+            ScriptFields.Apply(script, fields);   // the values saved in the scene, before Start
 
             // A script is one class in two files: the blueprint half defines Blueprint_Start, Blueprint_Update ... and the code
             // half defines Start, Update ... Both are found; the blueprint's runs first, then the one written by hand.
@@ -310,9 +330,26 @@ internal static unsafe class ScriptRuntime
         }
 
         // Runs one method with this script's object as "self". A script that throws is disabled.
+        const int ScriptComponent = 3;   // the Script switch (Native.IsComponentEnabled)
+        bool _startPending;              // Start was due while the script was switched off
+
+        bool Switchedon => Native.IsComponentEnabled(_entity.Id, ScriptComponent);
+
         public void Run(Action? method, string methodName, float dt)
         {
-            if (method is null || _faulted) return;
+            if (_faulted) return;
+            if (methodName != "End")
+            {
+                // A script that is switched off does nothing. Start waits until it is switched on.
+                if (!Switchedon) { if (methodName == "Start") _startPending = true; return; }
+                if (_startPending && methodName != "Start")
+                {
+                    _startPending = false;
+                    if (Start is not null) { Enter(dt); try { Start(); } catch (Exception e) { Fault("Start", e); } finally { Api.Current = default; } }
+                    if (_faulted) return;
+                }
+            }
+            if (method is null) return;
             Enter(dt);
             try { method(); }
             catch (Exception e) { Fault(methodName, e); }
@@ -321,7 +358,7 @@ internal static unsafe class ScriptRuntime
 
         public void RunHit(Entity other, float dt)
         {
-            if (_hit is null || _faulted) return;
+            if (_hit is null || _faulted || !Switchedon) return;
             Enter(dt);
             try { _hit(other); }
             catch (Exception e) { Fault("Hit", e); }

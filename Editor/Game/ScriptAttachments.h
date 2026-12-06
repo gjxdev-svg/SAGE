@@ -31,6 +31,7 @@ namespace Sage {
         struct Entry {
             std::string name;     // the object's name
             std::string script;   // the script class it runs
+            std::string fields;   // the script's saved field values (JSON object text), not part of an entry's identity
             bool operator==(const Entry& o) const { return name == o.name && script == o.script; }
             bool operator<(const Entry& o) const { return name != o.name ? name < o.name : script < o.script; }
         };
@@ -65,7 +66,7 @@ namespace Sage {
                     if (NameOf(e) == entry.name && !used.count(e.id())) { target = e; break; }
                 }
                 if (target.id() == 0) target = scene.CreateEntity(entry.name);
-                target.set<Script>(Script{ entry.script });
+                target.set<Script>(Script{ entry.script, entry.fields });
                 used.insert(target.id());
             }
         }
@@ -76,11 +77,11 @@ namespace Sage {
             for (flecs::entity e : scene.AllEntities()) {
                 const Script* script = e.try_get<Script>();
                 if (!script || script->className.empty()) continue;
-                Entry entry{ NameOf(e), script->className };
+                Entry entry{ NameOf(e), script->className, script->fields };
                 if (!(entry == m_controller)) now.push_back(std::move(entry));
             }
             std::sort(now.begin(), now.end());
-            if (now == m_objects) return;
+            if (SameWithFields(now, m_objects)) return;
             m_objects = std::move(now);
             Save();
         }
@@ -126,16 +127,31 @@ namespace Sage {
             for (const nlohmann::json& item : *list) {
                 if (!item.is_object() || !item.contains("name") || !item.contains("script")) continue;
                 if (!item["name"].is_string() || !item["script"].is_string()) continue;
-                out.push_back({ item["name"].get<std::string>(), item["script"].get<std::string>() });
+                std::string fields;
+                if (const auto f = item.find("fields"); f != item.end() && f->is_object() && !f->empty()) fields = f->dump();
+                out.push_back({ item["name"].get<std::string>(), item["script"].get<std::string>(), std::move(fields) });
             }
             std::sort(out.begin(), out.end());
+        }
+
+        static bool SameWithFields(const std::vector<Entry>& a, const std::vector<Entry>& b) {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i) if (!(a[i] == b[i]) || a[i].fields != b[i].fields) return false;
+            return true;
         }
 
         void Save() const {
             if (m_broken) return;
             auto write = [](const std::vector<Entry>& entries) {
                 nlohmann::json list = nlohmann::json::array();
-                for (const Entry& e : entries) list.push_back({ { "name", e.name }, { "script", e.script } });
+                for (const Entry& e : entries) {
+                    nlohmann::json item = { { "name", e.name }, { "script", e.script } };
+                    if (!e.fields.empty()) {
+                        const nlohmann::json f = nlohmann::json::parse(e.fields, nullptr, false);
+                        if (f.is_object()) item["fields"] = f;
+                    }
+                    list.push_back(std::move(item));
+                }
                 return list;
             };
             const nlohmann::json doc = { { "format", "sage.attachments" }, { "objects", write(m_objects) }, { "spawned", write(m_spawned) } };

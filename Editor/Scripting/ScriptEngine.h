@@ -74,6 +74,8 @@ namespace Sage {
         void FixedUpdate(float dt);
         void Render();                         // Draw() of every script; call between Renderer2D Begin/End
         void Reload();                         // unload + load the game assembly, scripts restart
+        // The script class's editable fields as JSON [{"name","type","value"}], or "" if the class is not loaded.
+        std::string DescribeScript(const std::string& className);
         void ReloadIfChanged();                // reload now if the game DLL was rebuilt (call before starting to play)
 
     private:
@@ -95,6 +97,7 @@ namespace Sage {
 
         std::function<void()> m_onReload;
 
+        std::unordered_map<std::string, std::string> m_described;   // class name -> fields JSON, cleared on reload
         std::unordered_map<uint64_t, std::string> m_started;   // entity id -> class name
         std::filesystem::file_time_type m_loadedWrite{}, m_pendingWrite{};
         bool  m_pending = false;
