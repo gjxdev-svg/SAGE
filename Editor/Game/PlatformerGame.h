@@ -98,6 +98,14 @@ public:
         m_project = Sage::ProjectHost::g_project;
         m_project.WriteMachineFiles(Sage::ProjectHost::ScriptCoreDll(), Sage::ProjectHost::DotnetRoot(),
                                     Sage::ProjectHost::ControlsTargets());
+        {
+            std::error_code ec;
+            const auto core = Sage::ProjectHost::ScriptCoreDll();
+            const auto targets = Sage::ProjectHost::ControlsTargets();
+            SAGE_LOG_INFO("Scripts: engine library %s%s", core.string().c_str(), std::filesystem::exists(core, ec) ? "" : "  (MISSING: build the SageScripts target)");
+            if (targets.empty()) SAGE_LOG_WARN("Scripts: Sage.Controls.targets was not found, so the Actions class will not exist and scripts that use it will not compile");
+            else SAGE_LOG_INFO("Scripts: controls targets %s", targets.string().c_str());
+        }
 
         std::filesystem::path fontPath = assets.Root() / "Fonts" / "Roboto-Medium.ttf";
         std::error_code fontEc;
@@ -169,6 +177,7 @@ public:
         m_systems = std::make_unique<Sage::ComponentSystems>(*m_scene);   // Mover, Follow, Lifetime, SpriteAnimator
         m_scripts = std::make_unique<Sage::ScriptEngine>(*m_scene, app.GetInput());
         m_scripts->SetGameContext(&m_ctx);
+        m_scripts->SetAssetRoot(assets.Root());
         m_scripts->SetReloadHandler([this] {   // C# was rebuilt: restart the run so the new scripts spawn into a clean world
             if (m_inputActions) m_inputActions->ApplySaved();   // the saved file wins over the keys built into the older scripts
             if (m_playing) RestoreScene(/*stopScripts=*/false);
@@ -200,6 +209,8 @@ public:
 
         m_scripting = std::make_unique<Sage::ScriptingPanel>(m_scriptsDir, Sage::ProjectHost::ScriptCoreSourceDir());
         m_scripting->onSelectFile = [this](const std::filesystem::path& file) { m_editorCtx.SelectFile(file); };
+        m_editorCtx.assetRenamed = [this](const std::string& from, const std::string& to) { FixAssetReferences(from, to); };
+        m_editorCtx.listDataTypes = [this] { return m_scripts ? m_scripts->ListDataTypes() : std::string("[]"); };
         m_editorCtx.describeScript = [this](const std::string& cls) { return m_scripts ? m_scripts->DescribeScript(cls) : std::string(); };
         m_editorCtx.listScripts = [this] { return m_scripting->ScriptNames(); };
         m_editorCtx.openFile = [this](const std::filesystem::path& file) {
@@ -1109,6 +1120,30 @@ private:
             });
     }
 
+
+    // A data asset was renamed: every reference to "Enemies/Orc" in another asset file or in a script field becomes the new path.
+    void FixAssetReferences(const std::string& from, const std::string& to) {
+        const std::string oldText = "\"" + from + "\"", oldTextExt = "\"" + from + ".asset\"", newText = "\"" + to + "\"";
+        auto replaceAll = [](std::string& text, const std::string& a, const std::string& b) {
+            bool any = false;
+            for (size_t at = text.find(a); at != std::string::npos; at = text.find(a, at + b.size())) { text.replace(at, a.size(), b); any = true; }
+            return any;
+        };
+        std::error_code ec;
+        for (std::filesystem::recursive_directory_iterator it(m_project.AssetsDir(), ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec) || it->path().extension() != ".asset") continue;
+            std::string text;
+            { std::ifstream in(it->path(), std::ios::binary); text.assign(std::istreambuf_iterator<char>(in), {}); }
+            const bool changed = replaceAll(text, oldTextExt, newText) | replaceAll(text, oldText, newText);
+            if (changed) std::ofstream(it->path(), std::ios::binary | std::ios::trunc) << text;
+        }
+        if (m_scene) m_scene->World().each([&](flecs::entity e, Sage::Script& sc) {
+            (void)e;
+            if (sc.fields.empty()) return;
+            replaceAll(sc.fields, oldTextExt, newText);
+            replaceAll(sc.fields, oldText, newText);
+        });
+    }
 
     // ---- projects (File menu) -----------------------------------------------------------------------------------
     void SwitchProject(const std::filesystem::path& root) {

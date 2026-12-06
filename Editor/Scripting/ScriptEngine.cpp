@@ -1,4 +1,5 @@
 #include "Scene/Reflection.h"
+#include <cstring>
 #include "Scene/ComponentState.h"
 #include "Scripting/ScriptEngine.h"
 
@@ -99,6 +100,8 @@ namespace Sage {
         // ---- added with the gameplay components ----
         int      (*SetComponentJson)(uint64_t entity, const char* component, const char* json);   // adds the component if missing, then sets the fields in json; 1 done, <= 0 failed
         int      (*RemoveComponent)(uint64_t entity, const char* component);                      // 1 removed, 0 it was not there, <0 failed
+        // ---- added with data assets ----
+        int      (*GetAssetRoot)(char* buffer, int capacity);                                    // the project's Assets folder (UTF-8): its length, or -1
     };
 
     struct ScriptEngine::ManagedApi {
@@ -110,6 +113,7 @@ namespace Sage {
         void (*FixedUpdate)(float dt);
         void (*Render)();
         int  (*DescribeScript)(const char* className, char* buffer, int capacity);
+        int  (*ListDataTypes)(char* buffer, int capacity);
     };
 
     // ----------------------------------------------------------------------------
@@ -122,6 +126,7 @@ namespace Sage {
             InputManager* input = nullptr;
             Physics2D* physics = nullptr;
             ScriptGameContext* game = nullptr;
+            std::string assetRoot;   // UTF-8
         } g;
 
         flecs::entity Find(uint64_t id) {
@@ -366,6 +371,13 @@ namespace Sage {
             return 1;
         }
 
+        int BGetAssetRoot(char* buffer, int capacity) {
+            const int n = static_cast<int>(g.assetRoot.size());
+            if (!buffer || n + 1 > capacity) return -1;
+            std::memcpy(buffer, g.assetRoot.c_str(), static_cast<size_t>(n) + 1);
+            return n;
+        }
+
         void BSetGravity(float x, float y) { if (g.physics) g.physics->SetGravity(Vec2(x, y)); }
 
         int BHasName(uint64_t id, const char* name) {
@@ -517,6 +529,14 @@ namespace Sage {
 
     void ScriptEngine::SetPhysics(Physics2D* physics) { g.physics = physics; }
     void ScriptEngine::SetGameContext(ScriptGameContext* context) { g.game = context; }
+    void ScriptEngine::SetAssetRoot(const std::filesystem::path& root) { g.assetRoot = Utf8(root); }
+
+    std::string ScriptEngine::ListDataTypes() {
+        if (!m_ready || !m_managed->ListDataTypes) return "[]";
+        std::vector<char> buffer(32768);
+        const int n = m_managed->ListDataTypes(buffer.data(), static_cast<int>(buffer.size()));
+        return n >= 0 ? std::string(buffer.data(), static_cast<size_t>(n)) : std::string("[]");
+    }
     void ScriptEngine::SetReloadHandler(std::function<void()> fn) { m_onReload = std::move(fn); }
 
     bool ScriptEngine::Start(const ScriptEngineConfig& cfg) {
@@ -579,7 +599,8 @@ namespace Sage {
             BGetScreen, BDrawString, BMeasureText, BSetStats, BConsumeCrateRain, BRequestRestart, BToggleDebugDraw,
             BActionReleased, BKeyState, BMouseState, BRumble, BSetSpriteColor, BSetSpriteLayer, BSetGravity,
             BHasName, BAddScript, BResetControls, BClearControl, BBindInput,
-            BLogAt, BIsComponentEnabled, BSetComponentEnabled, BSetComponentJson, BRemoveComponent };
+            BLogAt, BIsComponentEnabled, BSetComponentEnabled, BSetComponentJson, BRemoveComponent,
+            BGetAssetRoot };
         m_managed = new ManagedApi{};
         initialize(m_native, m_managed, static_cast<int>(sizeof(NativeApi)));
         if (!m_managed->LoadGameAssembly) { SAGE_LOG_ERROR("Scripting: managed side did not initialize"); return false; }

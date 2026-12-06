@@ -16,6 +16,7 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #ifndef SAGE_ASSET_DIR
 #define SAGE_ASSET_DIR ""
@@ -61,11 +62,23 @@ inline fs::path ScriptCoreSourceDir() {
     return fs::path(SAGE_SCRIPTCORE_SRC);
 }
 inline fs::path ScriptCoreDll()      { return EngineScriptDir() / "SageScriptCore.dll"; }
+// Sage.Controls.targets turns controls.input into the Actions class. Looked for next to the script core, at the path the
+// build recorded, and in every folder above the editor ("<folder>/Scripts/Sage.Controls.targets"), so it is found
+// wherever the engine was built.
 inline fs::path ControlsTargets() {
     std::error_code ec;
-    const fs::path next = EngineScriptDir() / "Sage.Controls.targets";
-    if (fs::exists(next, ec)) return next;
-    return fs::path(SAGE_CONTROLS_TARGETS);
+    std::vector<fs::path> candidates = { EngineScriptDir() / "Sage.Controls.targets", fs::path(SAGE_CONTROLS_TARGETS) };
+    if (const char* base = SDL_GetBasePath()) {
+        fs::path dir = fs::path(base);
+        for (int i = 0; i < 8 && !dir.empty(); ++i, dir = dir.parent_path()) {
+            candidates.push_back(dir / "Sage.Controls.targets");
+            candidates.push_back(dir / "Scripts" / "Sage.Controls.targets");
+            if (dir == dir.parent_path()) break;
+        }
+    }
+    for (const fs::path& c : candidates)
+        if (!c.empty() && fs::exists(c, ec)) return fs::weakly_canonical(c, ec);
+    return {};
 }
 inline fs::path DotnetRoot() {
     std::error_code ec;
@@ -179,6 +192,16 @@ inline bool CreateProject(const fs::path& parent, const std::string& name, Edito
         "    void Start() => Print($\"Hello from SAGE, Speed = {Speed}\");\n"
         "\n"
         "    void Update() => ThisObject.Rotate(Speed * DeltaTime());\n"
+        "}\n");
+
+    WriteText(project.ScriptsDir() / "ExampleData.cs",
+        "/// <summary>A data asset (like Unity's ScriptableObject): data that lives in a file, not on an object.\n"
+        "/// Make one in the Project panel: right-click > Create > Data Asset > ExampleData. Edit it in the Inspector,\n"
+        "/// then use it from a script: public ExampleData? Data;   or   Assets.Load&lt;ExampleData&gt;(\"MyData\")</summary>\n"
+        "public sealed class ExampleData : DataAsset\n"
+        "{\n"
+        "    public string Title = \"Example\";\n"
+        "    public int Value = 1;\n"
         "}\n");
 
     if (!project.Save(error)) return false;

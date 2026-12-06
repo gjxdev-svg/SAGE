@@ -1,5 +1,13 @@
-# Platformer sample
+# Platformer sample (all C#)
 
-Open it from the editor: File > Open Project... and pick this folder (or run the editor with `--project Samples/Platformer`).
+File > Open Project... and pick this folder, then press Play. No C++: the level is built by `Scripts/LevelBuilder.cs`
+from `Assets/Maps/world1.txt` (edit it, save, press R in the game). Tuning lives in the data asset `Assets/Config/Game.asset`.
 
-The whole game is C# in `Scripts/Platformer.cs`; the level is `Assets/Levels/level1.txt` and reloads when saved.
+| File | Shows |
+|---|---|
+| Game.cs | script fields, data assets, camera, HUD (DrawText), input Bind, SetGravity, Follow, SetActive, DestroyAfter, Rumble |
+| Player.cs | Velocity/OnGround, Hit(), squash with SetSize, Flip, input actions |
+| Patroller.cs | physics from code (AddPhysics/AddCollider), enemy data asset |
+| Lift.cs | kinematic body |
+| Pulser.cs | SetEnabled on one component |
+| Coin.cs, Effects.cs | Position/SetSize, Mover + Lifetime sparks |

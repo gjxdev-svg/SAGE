@@ -12,6 +12,8 @@
 #include <stb_image.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <vector>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -405,6 +407,7 @@ namespace Sage {
             if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga") return "Texture";
             if (ext == ".scene") return "Scene";
             if (ext == ".input") return "Input actions";
+            if (ext == ".asset") return "Data asset";
             if (ext == ".json") return "JSON data";
             if (ext == ".meta") return "Asset metadata";
             if (ext == ".md" || ext == ".txt") return "Text";
@@ -420,6 +423,171 @@ namespace Sage {
         }
 
         // What the Inspector shows when a file (not an object) is selected in the Project or Scripting list.
+    // The relative paths ("Enemies/Goblin.asset") of the data assets in Assets/ whose type is one of 'accepts'.
+    static std::vector<std::string> DataAssetsOfTypes(const EditorContext& ctx, const nlohmann::json& accepts) {
+        std::vector<std::string> found;
+        if (!ctx.assets || !accepts.is_array()) return found;
+        const std::filesystem::path root = ctx.assets->Root();
+        std::error_code ec;
+        for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec) || it->path().extension() != ".asset") continue;
+            std::ifstream in(it->path(), std::ios::binary);
+            const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+            if (doc.is_discarded() || !doc.is_object()) continue;
+            const std::string type = doc.value("type", std::string());
+            for (const nlohmann::json& a : accepts)
+                if (a.is_string() && a.get<std::string>() == type) { found.push_back(std::filesystem::relative(it->path(), root, ec).replace_extension().generic_string()); break; }
+        }
+        std::sort(found.begin(), found.end());
+        return found;
+    }
+
+    // Editable rows for a described set of fields (script fields and data asset fields). 'values' holds the saved values by
+    // name; a changed value is written into it and its name is returned in 'changedName'. Returns true if something changed.
+    static bool DrawFieldRows(EditorContext& ctx, const nlohmann::json& described, nlohmann::json& values, std::string& changedName,
+                              bool& gestureEnded) {
+        bool anyChange = false;
+        const float x0 = ImGui::GetCursorPosX();
+        const float labelWidth = std::max(ImGui::GetContentRegionAvail().x * 0.38f, 70.0f);
+        ImGui::Spacing();
+
+        for (const nlohmann::json& field : described) {
+            const std::string name = field.value("name", std::string());
+            const std::string type = field.value("type", std::string());
+            if (name.empty()) continue;
+            nlohmann::json value = values.contains(name) ? values[name] : field["value"];
+
+            ImGui::PushID(name.c_str());
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(name.c_str());
+            ImGui::SameLine(x0 + labelWidth);
+            ImGui::SetNextItemWidth(-1.0f);
+
+            bool changed = false;
+            nlohmann::json next = value;
+            if (type == "float" || type == "double") {
+                float v = value.is_number() ? value.get<float>() : 0.0f;
+                if (ImGui::DragFloat("##v", &v, 0.05f)) { next = v; changed = true; }
+                if (ImGui::IsItemActive()) InfiniteDrag::Request();
+            }
+            else if (type == "int") {
+                int v = value.is_number() ? value.get<int>() : 0;
+                if (ImGui::DragInt("##v", &v, 0.1f)) { next = v; changed = true; }
+                if (ImGui::IsItemActive()) InfiniteDrag::Request();
+            }
+            else if (type == "bool") {
+                bool v = value.is_boolean() && value.get<bool>();
+                if (ImGui::Checkbox("##v", &v)) { next = v; changed = true; }
+            }
+            else if (type == "string") {
+                char buffer[512];
+                std::snprintf(buffer, sizeof(buffer), "%s", value.is_string() ? value.get<std::string>().c_str() : "");
+                if (ImGui::InputText("##v", buffer, sizeof(buffer))) { next = std::string(buffer); changed = true; }
+            }
+            else if (type == "vector2" || type == "vector3") {
+                const int n = type == "vector2" ? 2 : 3;
+                float v[3] = { 0, 0, 0 };
+                if (value.is_array()) for (int i = 0; i < n && i < static_cast<int>(value.size()); ++i) v[i] = value[i].get<float>();
+                if (ImGui::DragScalarN("##v", ImGuiDataType_Float, v, n, 0.05f)) {
+                    next = nlohmann::json::array();
+                    for (int i = 0; i < n; ++i) next.push_back(v[i]);
+                    changed = true;
+                }
+                if (ImGui::IsItemActive()) InfiniteDrag::Request();
+            }
+            else if (type == "asset") {   // a reference to a data asset file
+                std::string current = value.is_string() ? value.get<std::string>() : std::string();
+                if (current.size() > 6 && current.compare(current.size() - 6, 6, ".asset") == 0) current.resize(current.size() - 6);   // older files
+                const std::string shown = current.empty() ? "None" : std::filesystem::path(current).filename().string();
+                if (ImGui::BeginCombo("##v", shown.c_str())) {
+                    if (ImGui::Selectable("None", current.empty())) { next = std::string(); changed = true; }
+                    for (const std::string& path : DataAssetsOfTypes(ctx, field.value("accepts", nlohmann::json::array()))) {
+                        if (ImGui::Selectable(path.c_str(), path == current)) { next = path; changed = true; }
+                    }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::IsItemHovered() && !current.empty()) ImGui::SetTooltip("%s", current.c_str());
+            }
+            else {
+                ImGui::TextDisabled("(%s)", type.c_str());
+            }
+
+            if (changed) { values[name] = next; changedName = name; anyChange = true; }
+            if (ImGui::IsItemDeactivatedAfterEdit() || (changed && (type == "bool" || type == "asset"))) gestureEnded = true;
+            ImGui::PopID();
+        }
+        return anyChange;
+    }
+
+        // Renames Assets/<dir>/<old>.asset (and its .meta, which keeps the GUID) and fixes references to it. Returns the new path.
+        std::filesystem::path RenameDataAsset(EditorContext& ctx, const std::filesystem::path& file, std::string newStem) {
+            for (char& c : newStem) if (std::strchr("/\\:*?\"<>|", c)) c = '_';
+            while (!newStem.empty() && (newStem.back() == ' ' || newStem.back() == '.')) newStem.pop_back();
+            if (newStem.empty() || newStem == file.stem().string()) return file;
+            const std::filesystem::path target = file.parent_path() / (newStem + ".asset");
+            std::error_code ec;
+            if (std::filesystem::exists(target, ec)) return file;   // never overwrite another asset
+            std::filesystem::rename(file, target, ec);
+            if (ec) return file;
+            const std::filesystem::path meta = file.string() + ".meta";
+            if (std::filesystem::exists(meta, ec)) std::filesystem::rename(meta, target.string() + ".meta", ec);
+            if (ctx.assets) {
+                auto key = [&](const std::filesystem::path& p) { return std::filesystem::relative(p, ctx.assets->Root(), ec).replace_extension().generic_string(); };
+                if (ctx.assetRenamed) ctx.assetRenamed(key(file), key(target));
+                ctx.assets->Poll();
+                ctx.SelectFile(target, ctx.assets->GetGuid(std::filesystem::relative(target, ctx.assets->Root(), ec)));
+            }
+            return target;
+        }
+
+        // A data asset file: {"type": "EnemyStats", "fields": {...}}. The fields are edited here and written straight back.
+        void DrawDataAssetFields(EditorContext& ctx, const std::filesystem::path& file) {
+            std::ifstream in(file, std::ios::binary);
+            nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+            in.close();
+            if (doc.is_discarded() || !doc.is_object()) { ImGui::TextColored(ImVec4(1, 0.42f, 0.38f, 1), "This file is not valid JSON."); return; }
+            const std::string type = doc.value("type", std::string());
+            nlohmann::json described = ctx.describeScript ? nlohmann::json::parse(ctx.describeScript(type), nullptr, false) : nlohmann::json();
+            if (!described.is_array()) {
+                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.4f, 1.0f), "No script defines a data asset class named '%s'.", type.c_str());
+                ImGui::TextDisabled("Write 'public sealed class %s : DataAsset { ... }' and build the scripts.", type.c_str());
+                return;
+            }
+            if (!SectionHeader("##fi_fields", type, { IM_COL32(60, 160, 120, 255), "D" }, true)) return;
+            ImGui::Indent(8.0f);
+            {   // the file name: rename here, or just edit a field called Title / Name and the file follows
+                char nameBuffer[128];
+                std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", file.stem().string().c_str());
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("File name");
+                ImGui::SameLine(ImGui::GetCursorPosX() + 0.0f + std::max(ImGui::GetContentRegionAvail().x * 0.38f, 70.0f));
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputText("##assetfile", nameBuffer, sizeof(nameBuffer), ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit()) {
+                    RenameDataAsset(ctx, file, nameBuffer);
+                    ImGui::Unindent(8.0f);
+                    return;
+                }
+            }
+            nlohmann::json values = doc.contains("fields") && doc["fields"].is_object() ? doc["fields"] : nlohmann::json::object();
+            std::string changedName;
+            bool gestureEnded = false;
+            static std::string s_lastFile, s_lastField;   // the field being typed in, so the rename waits for the edit to end
+            if (DrawFieldRows(ctx, described, values, changedName, gestureEnded)) {
+                doc["fields"] = values;
+                std::ofstream out(file, std::ios::binary | std::ios::trunc);
+                out << doc.dump(2) << '\n';
+                s_lastFile = file.string();
+                s_lastField = changedName;
+            }
+            if (gestureEnded && s_lastFile == file.string() && (s_lastField == "Title" || s_lastField == "Name")) {
+                const std::string title = values.value(s_lastField, std::string());
+                s_lastFile.clear();
+                if (!title.empty()) RenameDataAsset(ctx, file, title);   // the asset file takes its Title / Name
+            }
+            ImGui::Unindent(8.0f);
+            ImGui::Spacing();
+        }
+
         void DrawFileInspector(EditorContext& ctx) {
             const std::filesystem::path file = ctx.selectedFile;
             std::error_code ec;
@@ -438,7 +606,7 @@ namespace Sage {
                 for (char& c : tag) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
                 if (tag.size() > 4) tag.resize(4);
                 const ImU32 color = ext == ".cs" ? IM_COL32(120, 100, 200, 255) : FileKind(ext) == std::string("Texture") ? IM_COL32(210, 130, 50, 255)
-                                  : ext == ".scene" ? IM_COL32(70, 130, 200, 255) : IM_COL32(100, 100, 100, 255);
+                                  : ext == ".scene" ? IM_COL32(70, 130, 200, 255) : ext == ".asset" ? IM_COL32(60, 160, 120, 255) : IM_COL32(100, 100, 100, 255);
                 IconTile(dl, p, tile, color, tag.c_str());
                 dl->AddText(ImVec2(p.x + tile + 10, p.y + 4), Grey(0.95f), file.filename().string().c_str());
                 dl->AddText(ImVec2(p.x + tile + 10, p.y + 4 + ImGui::GetFontSize() + 4), Grey(0.60f), FileKind(ext));
@@ -470,6 +638,8 @@ namespace Sage {
                 ImGui::Unindent(8.0f);
                 ImGui::Spacing();
             }
+
+            if (ext == ".asset") DrawDataAssetFields(ctx, file);
 
             if (ext == ".cs") {
                 const std::string cls = file.stem().string();
@@ -533,8 +703,8 @@ namespace Sage {
 
     } // namespace
 
-        // The script's public fields (float, int, bool, string, Vector2/3) as editable rows. Values are saved on the Script
-    // component as a JSON object, so they come back with the object and are applied before the script's Start.
+        // The script's public fields as rows. Values are saved on the Script component as a JSON object, so they come back with
+    // the object and are applied before the script's Start.
     static void DrawScriptFields(EditorContext& ctx, flecs::entity e, const ComponentInfo& info, const std::string& scriptClass) {
         const nlohmann::json described = nlohmann::json::parse(ctx.describeScript(scriptClass), nullptr, false);
         if (!described.is_array() || described.empty()) return;
@@ -543,68 +713,15 @@ namespace Sage {
         nlohmann::json values = sc ? nlohmann::json::parse(sc->fields.empty() ? "{}" : sc->fields, nullptr, false) : nlohmann::json::object();
         if (!values.is_object()) values = nlohmann::json::object();
 
-        const float x0 = ImGui::GetCursorPosX();
-        const float labelWidth = std::max(ImGui::GetContentRegionAvail().x * 0.38f, 70.0f);
-        ImGui::Spacing();
-
-        for (const nlohmann::json& field : described) {
-            const std::string name = field.value("name", std::string());
-            const std::string type = field.value("type", std::string());
-            if (name.empty()) continue;
-            nlohmann::json value = values.contains(name) ? values[name] : field["value"];
-
-            ImGui::PushID(name.c_str());
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(name.c_str());
-            ImGui::SameLine(x0 + labelWidth);
-            ImGui::SetNextItemWidth(-1.0f);
-
-            bool changed = false;
-            nlohmann::json next = value;
-            if (type == "float" || type == "double") {
-                float v = value.is_number() ? value.get<float>() : 0.0f;
-                if (ImGui::DragFloat("##v", &v, 0.05f)) { next = v; changed = true; }
-                if (ImGui::IsItemActive()) InfiniteDrag::Request();
-            }
-            else if (type == "int") {
-                int v = value.is_number() ? value.get<int>() : 0;
-                if (ImGui::DragInt("##v", &v, 0.1f)) { next = v; changed = true; }
-                if (ImGui::IsItemActive()) InfiniteDrag::Request();
-            }
-            else if (type == "bool") {
-                bool v = value.is_boolean() && value.get<bool>();
-                if (ImGui::Checkbox("##v", &v)) { next = v; changed = true; }
-            }
-            else if (type == "string") {
-                char buffer[512];
-                std::snprintf(buffer, sizeof(buffer), "%s", value.is_string() ? value.get<std::string>().c_str() : "");
-                if (ImGui::InputText("##v", buffer, sizeof(buffer))) { next = std::string(buffer); changed = true; }
-            }
-            else if (type == "vector2" || type == "vector3") {
-                const int n = type == "vector2" ? 2 : 3;
-                float v[3] = { 0, 0, 0 };
-                if (value.is_array()) for (int i = 0; i < n && i < static_cast<int>(value.size()); ++i) v[i] = value[i].get<float>();
-                if (ImGui::DragScalarN("##v", ImGuiDataType_Float, v, n, 0.05f)) {
-                    next = nlohmann::json::array();
-                    for (int i = 0; i < n; ++i) next.push_back(v[i]);
-                    changed = true;
-                }
-                if (ImGui::IsItemActive()) InfiniteDrag::Request();
-            }
-            else {
-                ImGui::TextDisabled("(%s)", type.c_str());
-            }
-
-            if (changed) {
-                const nlohmann::json before = ComponentJson(info, e);
-                values[name] = next;
-                nlohmann::json after = before;
-                after["fields"] = values.dump();
-                ctx.SetComponent(ctx.selected, info.name, before, after, "Edit " + name);
-            }
-            if (ImGui::IsItemDeactivatedAfterEdit()) EndEditorGesture();
-            ImGui::PopID();
+        const nlohmann::json before = ComponentJson(info, e);
+        std::string changedName;
+        bool gestureEnded = false;
+        if (DrawFieldRows(ctx, described, values, changedName, gestureEnded)) {
+            nlohmann::json after = before;
+            after["fields"] = values.dump();
+            ctx.SetComponent(ctx.selected, info.name, before, after, "Edit " + changedName);
         }
+        if (gestureEnded) EndEditorGesture();
     }
 
     void DrawInspectorPanel(EditorContext& ctx) {
@@ -876,6 +993,36 @@ namespace Sage {
                     if (ImGui::Selectable(("[+]  " + folder).c_str())) currentFolder = prefix + folder;
                 }
                 for (const AssetInfo* a : files) drawFile(*a, a->path.filename().generic_string());
+            }
+
+            // Right-click: Create > Data Asset > <a DataAsset class from the scripts>
+            if (ImGui::BeginPopupContextWindow("assets_create", ImGuiPopupFlags_MouseButtonRight)) {
+                if (ImGui::BeginMenu("Create")) {
+                    if (ImGui::BeginMenu("Data Asset")) {
+                        const nlohmann::json types = ctx.listDataTypes ? nlohmann::json::parse(ctx.listDataTypes(), nullptr, false) : nlohmann::json();
+                        if (!types.is_array() || types.empty()) {
+                            ImGui::TextDisabled("No data asset classes yet.");
+                            ImGui::TextDisabled("Write: public sealed class MyData : DataAsset { ... }");
+                        }
+                        else {
+                            for (const nlohmann::json& t : types) {
+                                const std::string type = t.get<std::string>();
+                                if (!ImGui::MenuItem(type.c_str())) continue;
+                                const std::filesystem::path folder = ctx.assets->Root() / currentFolder;
+                                std::error_code ec;
+                                std::filesystem::create_directories(folder, ec);
+                                std::filesystem::path file = folder / ("New " + type + ".asset");
+                                for (int n = 2; std::filesystem::exists(file, ec); ++n) file = folder / ("New " + type + " " + std::to_string(n) + ".asset");
+                                std::ofstream(file, std::ios::binary) << nlohmann::json{ { "type", type }, { "fields", nlohmann::json::object() } }.dump(2) << '\n';
+                                ctx.assets->Poll();
+                                ctx.SelectFile(file);
+                            }
+                        }
+                        ImGui::EndMenu();
+                    }
+                    ImGui::EndMenu();
+                }
+                ImGui::EndPopup();
             }
         }
         ImGui::EndChild();

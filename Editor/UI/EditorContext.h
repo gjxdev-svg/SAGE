@@ -33,6 +33,8 @@ struct EditorContext {
     Guid                  selectedFileGuid;           // the asset GUID, when the file is an asset
     std::filesystem::path scriptsDir;                 // where the game's .cs files live
     std::function<void(const std::filesystem::path&)> openFile;      // open a file in the Scripting panel
+    std::function<void(const std::string&, const std::string&)> assetRenamed;   // data asset path "Enemies/Orc" -> new path: fix references to it
+    std::function<std::string()>                      listDataTypes;    // JSON array of the DataAsset class names (Project > Create)
     std::function<std::string(const std::string&)>    describeScript;   // class name -> fields JSON (Script fields in the Inspector)
     std::function<std::vector<std::string>()>         listScripts;   // script class names (one per .cs file)
 

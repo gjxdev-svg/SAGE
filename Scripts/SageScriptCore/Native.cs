@@ -67,6 +67,8 @@ internal unsafe struct NativeApi
     // ---- added with the gameplay components ----
     public delegate* unmanaged<ulong, byte*, byte*, int> SetComponentJson;   // adds the component if missing and sets the fields in the json; 1 done, <= 0 failed
     public delegate* unmanaged<ulong, byte*, int> RemoveComponent;           // 1 removed, 0 was not there, < 0 failed
+    // ---- added with data assets ----
+    public delegate* unmanaged<byte*, int, int> GetAssetRoot;                // UTF-8 path of the project's Assets folder into the buffer; its length, or -1
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -80,6 +82,7 @@ internal unsafe struct ManagedApi
     public delegate* unmanaged<float, void> FixedUpdate;
     public delegate* unmanaged<void> Render;
     public delegate* unmanaged<byte*, byte*, int, int> DescribeScript;   // class name, out buffer, capacity
+    public delegate* unmanaged<byte*, int, int> ListDataTypes;           // out buffer, capacity
 }
 
 internal enum LogLevel { Info = 0, Warn = 1, Error = 2 }
@@ -176,6 +179,14 @@ internal static unsafe class Native
         fixed (byte* c = Utf8Z(component))
         fixed (byte* j = Utf8Z(json))
             return Api.SetComponentJson(id, c, j);
+    }
+
+    /// <summary>The project's Assets folder on disk.</summary>
+    public static string GetAssetRoot()
+    {
+        byte* buffer = stackalloc byte[2048];
+        int n = Api.GetAssetRoot(buffer, 2048);
+        return n < 0 ? "" : System.Text.Encoding.UTF8.GetString(buffer, n);
     }
 
     public static int RemoveComponent(ulong id, string component)

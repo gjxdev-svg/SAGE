@@ -75,7 +75,9 @@ namespace Sage {
         void Render();                         // Draw() of every script; call between Renderer2D Begin/End
         void Reload();                         // unload + load the game assembly, scripts restart
         // The script class's editable fields as JSON [{"name","type","value"}], or "" if the class is not loaded.
-        std::string DescribeScript(const std::string& className);
+        std::string DescribeScript(const std::string& className);   // also works for data asset classes
+        std::string ListDataTypes();                                  // JSON array of the data asset class names
+        void SetAssetRoot(const std::filesystem::path& root);        // the project's Assets folder (Assets.Load reads from it)
         void ReloadIfChanged();                // reload now if the game DLL was rebuilt (call before starting to play)
 
     private:

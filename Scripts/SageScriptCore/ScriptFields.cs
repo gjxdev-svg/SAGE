@@ -13,10 +13,12 @@ internal static class ScriptFields
 {
     sealed record Member(string Name, Type Type, Func<object, object?> Get, Action<object, object?> Set);
 
+    static bool IsSupported(Type t) => Supported.Contains(t) || typeof(DataAsset).IsAssignableFrom(t);
+
     static readonly Type[] Supported = [typeof(float), typeof(double), typeof(int), typeof(bool), typeof(string), typeof(Vector2), typeof(Vector3)];
 
     static string TypeName(Type t) =>
-        t == typeof(float) ? "float" : t == typeof(double) ? "double" : t == typeof(int) ? "int" : t == typeof(bool) ? "bool"
+        typeof(DataAsset).IsAssignableFrom(t) ? "asset" : t == typeof(float) ? "float" : t == typeof(double) ? "double" : t == typeof(int) ? "int" : t == typeof(bool) ? "bool"
         : t == typeof(string) ? "string" : t == typeof(Vector2) ? "vector2" : "vector3";
 
     static IEnumerable<Member> Members(Type type)
@@ -27,14 +29,14 @@ internal static class ScriptFields
         {
             foreach (FieldInfo f in t.GetFields(flags))
             {
-                if (f.IsInitOnly || f.IsLiteral || !Supported.Contains(f.FieldType) || !seen.Add(f.Name)) continue;
+                if (f.IsInitOnly || f.IsLiteral || !IsSupported(f.FieldType) || !seen.Add(f.Name)) continue;
                 FieldInfo field = f;
                 yield return new Member(f.Name, f.FieldType, o => field.GetValue(o), (o, v) => field.SetValue(o, v));
             }
             foreach (PropertyInfo p in t.GetProperties(flags))
             {
                 if (p.GetMethod is not { IsPublic: true } || p.SetMethod is not { IsPublic: true } ||
-                    p.GetIndexParameters().Length != 0 || !Supported.Contains(p.PropertyType) || !seen.Add(p.Name)) continue;
+                    p.GetIndexParameters().Length != 0 || !IsSupported(p.PropertyType) || !seen.Add(p.Name)) continue;
                 PropertyInfo prop = p;
                 yield return new Member(p.Name, p.PropertyType, o => prop.GetValue(o), (o, v) => prop.SetValue(o, v));
             }
@@ -53,6 +55,7 @@ internal static class ScriptFields
             string s => JsonValue.Create(s),
             Vector2 a => new JsonArray(a.X, a.Y),
             Vector3 a => new JsonArray(a.X, a.Y, a.Z),
+            DataAsset d => JsonValue.Create(d.AssetPath),
             _ => null,
         };
     }
@@ -66,6 +69,7 @@ internal static class ScriptFields
         if (t == typeof(string)) return e.GetString() ?? "";
         if (t == typeof(Vector2)) return new Vector2(e[0].GetSingle(), e[1].GetSingle());
         if (t == typeof(Vector3)) return new Vector3(e[0].GetSingle(), e[1].GetSingle(), e[2].GetSingle());
+        if (typeof(DataAsset).IsAssignableFrom(t)) return AssetStore.Load(t, e.GetString() ?? "");
         return null;
     }
 
@@ -81,8 +85,16 @@ internal static class ScriptFields
         {
             object? value = null;
             try { if (probe is not null) value = m.Get(probe); } catch { }
-            value ??= m.Type == typeof(string) ? "" : m.Type.IsValueType ? Activator.CreateInstance(m.Type) : null;
-            list.Add(new JsonObject { ["name"] = m.Name, ["type"] = TypeName(m.Type), ["value"] = ToJson(m.Type, value) });
+            bool isAsset = typeof(DataAsset).IsAssignableFrom(m.Type);
+            value ??= m.Type == typeof(string) ? "" : isAsset ? "" : m.Type.IsValueType ? Activator.CreateInstance(m.Type) : null;
+            var entry = new JsonObject { ["name"] = m.Name, ["type"] = TypeName(m.Type), ["value"] = ToJson(m.Type, value) };
+            if (isAsset)   // which saved assets the field accepts: its own type and every data asset class derived from it
+            {
+                var accepts = new JsonArray();
+                foreach (var (name, t) in ScriptRuntime.DataTypes) if (m.Type.IsAssignableFrom(t)) accepts.Add(name);
+                entry["accepts"] = accepts;
+            }
+            list.Add(entry);
         }
         return list.ToJsonString();
     }

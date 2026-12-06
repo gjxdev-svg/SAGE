@@ -29,6 +29,7 @@ public static class Bootstrap
         m->UnloadGameAssembly = &ScriptRuntime.UnloadGameAssembly;
         m->CreateScript       = &ScriptRuntime.CreateScript;
         m->DescribeScript     = &ScriptRuntime.DescribeScript;
+        m->ListDataTypes      = &ScriptRuntime.ListDataTypes;
         m->DestroyScript      = &ScriptRuntime.DestroyScript;
         m->Update             = &ScriptRuntime.Update;
         m->FixedUpdate        = &ScriptRuntime.FixedUpdate;
@@ -87,6 +88,8 @@ internal static unsafe class ScriptRuntime
 {
     static ScriptLoadContext? s_context;
     static readonly Dictionary<string, Type> s_types = [];
+    static readonly Dictionary<string, Type> s_dataTypes = [];
+    internal static IReadOnlyDictionary<string, Type> DataTypes => s_dataTypes;
     static readonly Dictionary<ulong, Instance> s_byEntity = [];
     static readonly List<Instance> s_list = [];
 
@@ -118,6 +121,8 @@ internal static unsafe class ScriptRuntime
             {
                 if (t is { IsAbstract: false } && typeof(Script).IsAssignableFrom(t))
                     s_types[t.Name] = t;
+                else if (t is { IsAbstract: false } && typeof(DataAsset).IsAssignableFrom(t))
+                    s_dataTypes[t.Name] = t;
             }
 
             s_context = ctx;
@@ -125,7 +130,7 @@ internal static unsafe class ScriptRuntime
             // The Actions class generated from controls.input binds its keys here, also after a hot reload.
             Native.ResetControls();
             asm.GetType("Actions")?.GetMethod("Register", BindingFlags.Static | BindingFlags.NonPublic)?.Invoke(null, null);
-            Api.Print($"Scripts loaded: {s_types.Count} script class(es) from {Path.GetFileName(p)}");
+            Api.Print($"Scripts loaded: {s_types.Count} script class(es), {s_dataTypes.Count} data asset class(es) from {Path.GetFileName(p)}");
             return 1;
         }
         catch (Exception e)
@@ -162,6 +167,8 @@ internal static unsafe class ScriptRuntime
         s_list.Clear();
         s_byEntity.Clear();
         s_types.Clear();
+        s_dataTypes.Clear();
+        AssetStore.Reset();
         Api.Reset();
 
         if (s_context is null) return null;
@@ -204,7 +211,7 @@ internal static unsafe class ScriptRuntime
         try
         {
             string name = Marshal.PtrToStringUTF8((nint)className) ?? "";
-            if (!s_types.TryGetValue(name, out Type? type)) return -1;
+            if (!s_types.TryGetValue(name, out Type? type) && !s_dataTypes.TryGetValue(name, out type)) return -1;
             byte[] bytes = System.Text.Encoding.UTF8.GetBytes(ScriptFields.Describe(type));
             if (bytes.Length + 1 > cap) return -1;
             Marshal.Copy(bytes, 0, (nint)buf, bytes.Length);
@@ -212,6 +219,23 @@ internal static unsafe class ScriptRuntime
             return bytes.Length;
         }
         catch (Exception e) { Api.PrintError($"DescribeScript: {e}"); return -1; }
+    }
+
+    /// <summary>Names of the data asset classes in the game assembly, as a JSON array, for the Create menu.</summary>
+    [UnmanagedCallersOnly]
+    public static int ListDataTypes(byte* buf, int cap)
+    {
+        try
+        {
+            var list = new System.Text.Json.Nodes.JsonArray();
+            foreach (string n in s_dataTypes.Keys.Order()) list.Add(n);
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(list.ToJsonString());
+            if (bytes.Length + 1 > cap) return -1;
+            Marshal.Copy(bytes, 0, (nint)buf, bytes.Length);
+            buf[bytes.Length] = 0;
+            return bytes.Length;
+        }
+        catch (Exception e) { Api.PrintError($"ListDataTypes: {e}"); return -1; }
     }
 
     [UnmanagedCallersOnly]

@@ -25,3 +25,9 @@ ShowColliders = F1
 
 # Drop a shower of crates.
 CrateRain = F2
+
+# Hide or show the little pet.
+TogglePet = F4
+
+# Low gravity on / off.
+LowGravity = F5
