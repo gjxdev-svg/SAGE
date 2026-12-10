@@ -152,7 +152,7 @@ public class ProgressBar : Widget
     public float Max { get; set; } = 1f;
     public Vector4? FillColor { get; set; }
     public Vector4? BackColor { get; set; }
-    /// <summary>Show the value as text on top ("42%" for 0 to 1, otherwise the number).</summary>
+    /// <summary>Draws the value over the bar: a percentage for 0 to 1 ranges, the plain number otherwise.</summary>
     public bool ShowText { get; set; }
     /// <summary>Cut the bar into this many blocks (0 = solid).</summary>
     public int Segments { get; set; }

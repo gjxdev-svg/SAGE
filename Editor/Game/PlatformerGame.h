@@ -296,12 +296,17 @@ public:
     // Nothing is left unsaved: open files are written every couple of seconds and when the window loses focus (and on Play
     // and on close). Scripts that changed on disk, from here or from another editor, are rebuilt once the changes settle.
     // Settings the editor uses right away. The rest are read at launch or by the exported game.
+    float m_audioApplied[3] = {-1.0f, -1.0f, -1.0f};
+    bool  m_audioForce = true;
+    bool  m_textInputStarted = false;
+
     void ApplyPlayerSettings() {
         const Sage::PlayerSettings& ps = m_project.player;
         ApplicationConfig& cfg = GetApp().MutableConfig();
         cfg.targetFPS = ps.targetFPS;
         cfg.idleFPS = ps.idleFPS;
         m_editorCtx.warnMissingScript = ps.warnOnMissingScript;
+        m_audioForce = true;
     }
 
     void AutoSaveAndRebuild(float dt) {
@@ -376,9 +381,15 @@ public:
             Sage::AudioEngine& audio = Sage::AudioEngine::Get();
             const Sage::PlayerSettings& ps = m_project.player;
             const bool windowFocused = (SDL_GetWindowFlags(GetApp().GetWindow()) & SDL_WINDOW_INPUT_FOCUS) != 0;
-            audio.SetBusVolume(Sage::AudioBus::Master, (ps.muteInBackground && !windowFocused) ? 0.0f : ps.masterVolume);
-            audio.SetBusVolume(Sage::AudioBus::Music, ps.musicVolume);
-            audio.SetBusVolume(Sage::AudioBus::Effects, ps.effectsVolume);
+            // Only pushed when the settings or the focus change, so a script that sets Mixer volumes keeps its values.
+            const float master = (ps.muteInBackground && !windowFocused) ? 0.0f : ps.masterVolume;
+            if (m_audioForce || master != m_audioApplied[0] || ps.musicVolume != m_audioApplied[1] || ps.effectsVolume != m_audioApplied[2]) {
+                audio.SetBusVolume(Sage::AudioBus::Master, master);
+                audio.SetBusVolume(Sage::AudioBus::Music, ps.musicVolume);
+                audio.SetBusVolume(Sage::AudioBus::Effects, ps.effectsVolume);
+                m_audioApplied[0] = master; m_audioApplied[1] = ps.musicVolume; m_audioApplied[2] = ps.effectsVolume;
+                m_audioForce = false;
+            }
             audio.SetListener(m_camera.position.x, m_camera.position.y);
             audio.PauseAll(m_playing && m_paused);
             audio.Update(dt);
@@ -568,6 +579,8 @@ private:
         if (m_scripts) m_scripts->SetPhysics(m_physics.get());
         m_physics->CreateStaticBoxes(m_tileBoxes);
         if (stopScripts && m_scripts) m_scripts->Update(0.0f);   // the old scripts notice their entities are gone
+        if (m_scripts) m_scripts->EndPlay();
+        m_audioForce = true;   // volumes a script changed go back to the project settings
 
         std::string error;
         if (!Sage::SceneSerializer::FromJson(*m_scene, m_playSnapshot, &error)) {
@@ -1454,7 +1467,11 @@ private:
             m_ctx.mouseInside = m_ctx.mouseInside && mp.x >= p0.x && mp.y >= p0.y && mp.x < p0.x + size.x && mp.y < p0.y + size.y;
             if (m_ctx.mouseInside) m_ctx.mouseWheel += io.MouseWheel;
             // SDL only reports typed characters while text input is on; the in-game text fields need them.
-            if (m_gameFocused && !SDL_TextInputActive(GetApp().GetWindow())) SDL_StartTextInput(GetApp().GetWindow());
+            if (m_gameFocused && !SDL_TextInputActive(GetApp().GetWindow())) { SDL_StartTextInput(GetApp().GetWindow()); m_textInputStarted = true; }
+            else if (!m_gameFocused && m_textInputStarted) {
+                m_textInputStarted = false;
+                if (!io.WantTextInput) SDL_StopTextInput(GetApp().GetWindow());
+            }
             if (m_gameFocused)
                 for (int i = 0; i < io.InputQueueCharacters.Size; ++i) {
                     const ImWchar c = io.InputQueueCharacters[i];

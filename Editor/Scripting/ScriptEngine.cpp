@@ -143,6 +143,7 @@ namespace Sage {
         void (*Render)();
         int  (*DescribeScript)(const char* className, char* buffer, int capacity);
         int  (*ListDataTypes)(char* buffer, int capacity);
+        void (*EndPlay)();
     };
 
     // ----------------------------------------------------------------------------
@@ -880,6 +881,10 @@ namespace Sage {
 
     float ScriptEngine::TimeScale() { return BGetTimeScale(); }
     void  ScriptEngine::ResetTimeScale() { BSetTimeScale(1.0f); }
+
+    void ScriptEngine::EndPlay() {
+        if (m_ready && m_managed && m_managed->EndPlay) m_managed->EndPlay();
+    }
 
     void ScriptEngine::Update(float dt) {
         if (!m_ready) return;

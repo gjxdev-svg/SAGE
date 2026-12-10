@@ -77,6 +77,7 @@ namespace Sage {
 
         void Update(float dt);                 // frame update: hot reload check, start/stop scripts, Update
         void FixedUpdate(float dt);
+        void EndPlay();                        // the run is over: in-game UI and sounds are dropped
         void Render();                         // Draw() of every script; call between Renderer2D Begin/End
         void Reload();                         // unload + load the game assembly, scripts restart
         // The script class's editable fields as JSON [{"name","type","value"}], or "" if the class is not loaded.

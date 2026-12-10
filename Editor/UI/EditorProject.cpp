@@ -187,6 +187,11 @@ void ProjectRegistry::Touch(const EditorProject& project) {
     if (m_entries.size() > 20) m_entries.resize(20);
 }
 
+void ProjectRegistry::Remove(const std::string& path) {
+    m_entries.erase(std::remove_if(m_entries.begin(), m_entries.end(), [&](const Entry& e) { return e.path == path; }),
+                    m_entries.end());
+}
+
 fs::path ProjectRegistry::MostRecentValid() const {
     std::error_code ec;
     for (const Entry& e : m_entries) {

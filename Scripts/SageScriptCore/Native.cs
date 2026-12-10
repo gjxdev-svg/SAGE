@@ -109,6 +109,7 @@ internal unsafe struct ManagedApi
     public delegate* unmanaged<void> Render;
     public delegate* unmanaged<byte*, byte*, int, int> DescribeScript;   // class name, out buffer, capacity
     public delegate* unmanaged<byte*, int, int> ListDataTypes;           // out buffer, capacity
+    public delegate* unmanaged<void> EndPlay;                            // the run is over: drop UI and sounds
 }
 
 internal enum LogLevel { Info = 0, Warn = 1, Error = 2 }

@@ -33,8 +33,6 @@ public sealed class Canvas
     public ScaleMode ScaleMode { get; set; } = ScaleMode.ConstantPoints;
     public float Scale { get; set; } = 1f;
     public float ReferenceHeight { get; set; } = 720f;
-    /// <summary>When true the canvas is paused along with the game (time scale 0) only if you stop calling Update; leave on for menus.</summary>
-    public bool BlocksPointer { get; set; } = true;
     /// <summary>The root of the widget tree. It always fills the screen.</summary>
     public Widget Root { get; }
 

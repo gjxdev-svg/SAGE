@@ -34,6 +34,7 @@ public static class Bootstrap
         m->Update             = &ScriptRuntime.Update;
         m->FixedUpdate        = &ScriptRuntime.FixedUpdate;
         m->Render             = &ScriptRuntime.Render;
+        m->EndPlay            = &ScriptRuntime.EndPlay;
     }
 }
 
@@ -269,6 +270,17 @@ internal static unsafe class ScriptRuntime
         if (s_snapshot.Length < s_list.Count) s_snapshot = new Instance[Math.Max(s_list.Count, s_snapshot.Length * 2)];
         s_list.CopyTo(s_snapshot);
         return s_list.Count;
+    }
+
+    [UnmanagedCallersOnly]
+    public static void EndPlay()
+    {
+        try
+        {
+            UI.Ui.Reset();
+            Sage.Sound.StopAll();
+        }
+        catch (Exception e) { Api.PrintError($"EndPlay: {e}"); }
     }
 
     [UnmanagedCallersOnly]

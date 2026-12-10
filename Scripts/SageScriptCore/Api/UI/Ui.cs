@@ -130,8 +130,8 @@ public static class Ui
             else
             {
                 var keys = new KeyPresses(
-                    Native.KeyState("Backspace", 1) > 0, Native.KeyState("Delete", 1) > 0, Native.KeyState("Return", 1) > 0,
-                    Native.KeyState("Escape", 1) > 0, Native.KeyState("Left", 1) > 0, Native.KeyState("Right", 1) > 0,
+                    Repeating("Backspace", dt), Repeating("Delete", dt), Native.KeyState("Return", 1) > 0,
+                    Native.KeyState("Escape", 1) > 0, Repeating("Left", dt), Repeating("Right", dt),
                     Native.KeyState("Home", 1) > 0, Native.KeyState("End", 1) > 0, Native.KeyState("Tab", 1) > 0);
                 Focused.TextInput(Native.TypedText(), keys);
             }
@@ -142,6 +142,22 @@ public static class Ui
         else s_hoverTime += dt;
         s_tipText = Hovered != null && s_hoverTime > 0.5f && !string.IsNullOrEmpty(Hovered.Tooltip) ? Hovered.Tooltip : "";
         s_tipPos = Pointer;
+    }
+
+    static readonly Dictionary<string, float> s_heldFor = new();
+
+    // True on the press, then again at a steady rate while the key stays down.
+    static bool Repeating(string key, float dt)
+    {
+        if (Native.KeyState(key, 1) > 0) { s_heldFor[key] = 0f; return true; }
+        if (Native.KeyState(key, 0) <= 0) { s_heldFor.Remove(key); return false; }
+        if (!s_heldFor.TryGetValue(key, out float t)) return false;
+        const float delay = 0.4f, interval = 0.04f;
+        float before = t;
+        t += dt;
+        s_heldFor[key] = t;
+        if (t < delay) return false;
+        return before < delay || (int)((t - delay) / interval) > (int)((before - delay) / interval);
     }
 
     static Widget? FindOverlayHit(Widget w, Vector2 p)
@@ -188,7 +204,6 @@ public static class Ui
         if (s_toastCanvas == null || Canvas.Find("(toasts)") != s_toastCanvas)
         {
             s_toastCanvas = Canvas.Create("(toasts)", 10000);
-            s_toastCanvas.BlocksPointer = false;
             s_toastStack = s_toastCanvas.Add(new Panel
             {
                 Anchor = Anchor.Bottom, Offset = new Vector2(0, -40), Layout = Layout.Vertical,

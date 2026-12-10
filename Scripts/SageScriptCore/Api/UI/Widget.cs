@@ -47,7 +47,7 @@ public class Widget
     public Canvas? Canvas { get; internal set; }
     readonly List<Widget> _children = [];
     public IReadOnlyList<Widget> Children => _children;
-    /// <summary>Anything you want to remember about the widget.</summary>
+    /// <summary>Free slot for the owner of the widget, e.g. the object it represents.</summary>
     public object? Tag { get; set; }
 
     // ---- place ----

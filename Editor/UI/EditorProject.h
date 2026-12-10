@@ -75,6 +75,7 @@ public:
     void Load();
     void Save() const;
     void Touch(const EditorProject& project);                 // adds or moves to the front
+    void Remove(const std::string& path);                     // drops the entry (the project folder is left alone)
     const std::vector<Entry>& Entries() const { return m_entries; }
     std::filesystem::path MostRecentValid() const;            // empty if none of them still exists
 

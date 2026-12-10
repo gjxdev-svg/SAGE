@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <cstdio>
 #include <string>
 
 // ----------------------------------------------------------------------------
@@ -125,6 +126,10 @@ public:
 };
 
 int main(int argc, char* argv[]) {
+    // The SAGE Hub asks each editor it finds which version it is: print it and leave before anything opens.
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--version") { std::printf("%s\n", SAGE_VERSION); return 0; }
+
     Sage::ConsoleLog::CaptureEngineMessages();   // so the Console panel also shows what is logged during startup
 
     ApplicationConfig config;
