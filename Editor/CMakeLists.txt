@@ -400,14 +400,36 @@ add_custom_command(TARGET MyEngine POST_BUILD
 if(APPLE)
     set(SAGE_PACKAGING_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Packaging")
     configure_file("${SAGE_PACKAGING_DIR}/macos/Info.plist.in" "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
+    find_program(SAGE_CODESIGN codesign)
+    set(SAGE_MAC_SIGN_COMMAND ${CMAKE_COMMAND} -E echo "codesign not found: leaving SAGE.app unsigned")
+    if(SAGE_CODESIGN)
+        # ad-hoc signature (no developer account needed) so the bundle is consistent after the files are copied in
+        set(SAGE_MAC_SIGN_COMMAND "${SAGE_CODESIGN}" --force --deep --sign - "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app")
+    endif()
     add_custom_target(SageMacApp
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/MacOS"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/Resources"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/Info.plist"
         COMMAND ${CMAKE_COMMAND} -E copy "${SAGE_ICON_DIR}/sage.icns" "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/Resources/sage.icns"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:MyEngine>" "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/MacOS/MyEngine"
+        # the window icon is set at startup from <Resources>/Icons (SDL_GetBasePath() is Contents/Resources inside a bundle)
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/Resources/Icons"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SAGE_ICON_DIR}/sage_icon_256.png" "${SAGE_ICON_DIR}/sage_icon_512.png"
+                "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app/Contents/Resources/Icons"
+        COMMAND ${SAGE_MAC_SIGN_COMMAND}
         COMMENT "Creating SAGE.app (with icon)"
         DEPENDS MyEngine
+        VERBATIM)
+
+    # `cmake --build build --target SageEditorInstall` copies the app to ~/Applications so it opens with a double click
+    set(SAGE_EDITOR_INSTALL_DIR "$ENV{HOME}/Applications" CACHE PATH "Where SageEditorInstall puts SAGE.app")
+    add_custom_target(SageEditorInstall
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SAGE_EDITOR_INSTALL_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${SAGE_EDITOR_INSTALL_DIR}/SAGE.app"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app" "${SAGE_EDITOR_INSTALL_DIR}/SAGE.app"
+        COMMAND ${CMAKE_COMMAND} -E echo "Installed: ${SAGE_EDITOR_INSTALL_DIR}/SAGE.app"
+        COMMENT "Installing SAGE.app"
+        DEPENDS SageMacApp
         VERBATIM)
 elseif(UNIX)
     include(GNUInstallDirs)

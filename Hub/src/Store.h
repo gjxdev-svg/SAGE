@@ -34,6 +34,10 @@ struct ProjectRow {
     bool        favorite = false;
     std::string editor;     // chosen editor executable, empty = the default one
     std::time_t modified = 0;
+    std::string projectName;   // the name inside project.sage (name is the display name when one was set)
+    std::string commandLine;   // extra arguments handed to the editor when this project opens
+    std::vector<std::string> tags;
+    std::string platform;      // target platform chosen for this project, empty = the one the Hub runs on
 };
 
 struct Template {
@@ -88,9 +92,15 @@ public:
     void RefreshProjects();
     bool AddProject(const std::string& folder, std::string* error);    // "Add project from disk"
     void RemoveProject(const std::string& path);                       // only from the list, never from disk
-    bool DeleteProject(const std::string& path, std::string* error);   // deletes the project folder from disk, then the list entry
     void SetFavorite(const std::string& path, bool favorite);
     void SetProjectEditor(const std::string& path, const std::string& editorPath);
+    void SetDisplayName(const std::string& path, const std::string& name);      // empty = use the project's own name
+    void SetCommandLine(const std::string& path, const std::string& args);
+    void SetTags(const std::string& path, const std::vector<std::string>& tags);
+    void SetPlatform(const std::string& path, const std::string& platform);
+    const ProjectRow* FindProject(const std::string& path) const;
+    std::vector<std::string> AllTags() const;                                   // every tag in use, sorted
+    static std::vector<std::string> SplitCommandLine(const std::string& line);  // quotes keep words together
 
     // ---- templates ----
     std::vector<Template> Templates() const;
@@ -106,7 +116,8 @@ public:
     static fs::path StoreFile();
 
 private:
-    struct Meta { bool favorite = false; std::string editor; std::time_t lastOpened = 0; };
+    struct Meta { bool favorite = false; std::string editor; std::time_t lastOpened = 0;
+                  std::string displayName, commandLine, platform; std::vector<std::string> tags; };
     std::vector<std::pair<std::string, Meta>> m_meta;   // by project path
     Meta* MetaFor(const std::string& path, bool create);
     fs::path TemplatesDir() const;

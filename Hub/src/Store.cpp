@@ -313,6 +313,11 @@ void Store::Load() {
                         m.favorite   = p.value("favorite", false);
                         m.editor     = p.value("editor", std::string());
                         m.lastOpened = static_cast<std::time_t>(p.value("lastOpened", 0LL));
+                        m.displayName = p.value("displayName", std::string());
+                        m.commandLine = p.value("commandLine", std::string());
+                        m.platform    = p.value("platform", std::string());
+                        if (p.contains("tags") && p["tags"].is_array())
+                            for (const json& t : p["tags"]) if (t.is_string()) m.tags.push_back(t.get<std::string>());
                         m_meta.push_back({ p["path"].get<std::string>(), m });
                     }
         }
@@ -337,7 +342,8 @@ void Store::Save() const {
     doc["installs"] = std::move(inst);
     json proj = json::array();
     for (const auto& [path, m] : m_meta)
-        proj.push_back({ { "path", path }, { "favorite", m.favorite }, { "editor", m.editor }, { "lastOpened", static_cast<long long>(m.lastOpened) } });
+        proj.push_back({ { "path", path }, { "favorite", m.favorite }, { "editor", m.editor }, { "lastOpened", static_cast<long long>(m.lastOpened) },
+                         { "displayName", m.displayName }, { "commandLine", m.commandLine }, { "platform", m.platform }, { "tags", m.tags } });
     doc["projects"] = std::move(proj);
 
     std::error_code ec;
@@ -465,6 +471,11 @@ void Store::RefreshProjects() {
         if (const Meta* m = MetaFor(entry.path, false)) {
             row.favorite = m->favorite;
             row.editor   = m->editor;
+            row.projectName = row.name;
+            if (!m->displayName.empty()) row.name = m->displayName;
+            row.commandLine = m->commandLine;
+            row.platform    = m->platform;
+            row.tags        = m->tags;
             row.modified = std::max(row.modified, m->lastOpened);
         }
         projects.push_back(std::move(row));
@@ -496,22 +507,62 @@ void Store::RemoveProject(const std::string& path) {
     RefreshProjects();
 }
 
-bool Store::DeleteProject(const std::string& path, std::string* error) {
-    auto fail = [&](const std::string& m) { if (error) *error = m; return false; };
-    const fs::path root = fs::absolute(PathFromUtf8(path)).lexically_normal();
-    std::error_code ec;
-    // never delete anything that is not clearly a SAGE project folder
-    if (!fs::exists(root / Sage::kProjectFileName, ec)) return fail("That folder has no project.sage, so the Hub will not delete it.");
-    size_t depth = 0;
-    for (const fs::path& part : root) if (!part.empty() && part != root.root_name() && part != root.root_directory()) ++depth;
-    if (depth < 2) return fail("That folder is too close to the top of the disk to delete safely.");
-    if (const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME))
-        if (fs::equivalent(root, PathFromUtf8(home), ec)) return fail("That is your home folder.");
+void Store::SetDisplayName(const std::string& path, const std::string& name) {
+    MetaFor(path, true)->displayName = name;
+    Save();
+    RefreshProjects();
+}
 
-    fs::remove_all(root, ec);
-    if (ec) return fail("Could not delete the folder: " + ec.message());
-    RemoveProject(path);
-    return true;
+void Store::SetCommandLine(const std::string& path, const std::string& args) {
+    MetaFor(path, true)->commandLine = args;
+    Save();
+    RefreshProjects();
+}
+
+void Store::SetTags(const std::string& path, const std::vector<std::string>& tags) {
+    MetaFor(path, true)->tags = tags;
+    Save();
+    RefreshProjects();
+}
+
+void Store::SetPlatform(const std::string& path, const std::string& platform) {
+    MetaFor(path, true)->platform = platform;
+    Save();
+    RefreshProjects();
+}
+
+const ProjectRow* Store::FindProject(const std::string& path) const {
+    for (const ProjectRow& r : projects) if (r.path == path) return &r;
+    return nullptr;
+}
+
+std::vector<std::string> Store::AllTags() const {
+    std::vector<std::string> all;
+    for (const ProjectRow& r : projects)
+        for (const std::string& t : r.tags)
+            if (std::find(all.begin(), all.end(), t) == all.end()) all.push_back(t);
+    std::sort(all.begin(), all.end());
+    return all;
+}
+
+std::vector<std::string> Store::SplitCommandLine(const std::string& line) {
+    std::vector<std::string> out;
+    std::string cur;
+    char quote = 0;
+    bool started = false;
+    for (char c : line) {
+        if (quote) {
+            if (c == quote) quote = 0; else cur += c;
+        } else if (c == '"' || c == '\'') {
+            quote = c; started = true;
+        } else if (c == ' ' || c == '\t') {
+            if (started || !cur.empty()) { out.push_back(cur); cur.clear(); started = false; }
+        } else {
+            cur += c;
+        }
+    }
+    if (started || !cur.empty()) out.push_back(cur);
+    return out;
 }
 
 void Store::SetFavorite(const std::string& path, bool favorite) {
@@ -659,8 +710,12 @@ bool Store::Launch(const std::string& projectFolder, std::string* error) {
 
     // The same command line the editor's own "open another project" uses, so it starts straight on this project.
     const std::string root = PathToUtf8(project.root);
-    const char* args[] = { editor->path.c_str(), "--project", root.c_str(), nullptr };
-    SDL_Process* process = SDL_CreateProcess(args, false);
+    std::vector<std::string> extra;
+    if (const Meta* m = MetaFor(projectFolder, false)) extra = SplitCommandLine(m->commandLine);   // the user's own arguments go last
+    std::vector<const char*> args = { editor->path.c_str(), "--project", root.c_str() };
+    for (const std::string& a : extra) args.push_back(a.c_str());
+    args.push_back(nullptr);
+    SDL_Process* process = SDL_CreateProcess(args.data(), false);
     if (!process) { if (error) *error = std::string("The editor could not be started: ") + SDL_GetError(); return false; }
     SDL_DestroyProcess(process);
 

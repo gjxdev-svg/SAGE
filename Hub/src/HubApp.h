@@ -28,7 +28,8 @@ public:
 
 private:
     enum class Page { Setup, Projects, Templates, Installs, NewProject };
-    enum class Modal { None, InstallEditor, Preferences, NewTemplate, Message, Confirm };
+    enum class Modal { None, InstallEditor, Preferences, NewTemplate, Message, Confirm, TextEdit, Tags };
+    enum class EditKind { DisplayName, CommandLine };
 
     struct Toast { std::string text; bool error = false; double until = 0; };
     struct Banner { std::string bold, text, action; };
@@ -54,6 +55,8 @@ private:
     void ModalNewTemplate();
     void ModalMessage();
     void ModalConfirm();
+    void ModalTextEdit();
+    void ModalTags();
     bool BeginModal(const char* id, float wDp, float hDp, ImVec2* origin, ImVec2* size);
     void EndModal();
     void OpenModal(Modal m);
@@ -106,6 +109,15 @@ private:
     bool        m_sortAscending = false;
     std::string m_editorFilter;        // install path, empty = all
     std::string m_menuProject;         // project the open row menu belongs to
+    std::vector<std::string> m_platformFilter;   // empty = all platforms
+    std::vector<std::string> m_tagFilter;        // empty = all tags
+
+    // per-project dialogs (display name, command line, tags)
+    EditKind    m_editKind = EditKind::DisplayName;
+    std::string m_editProject;
+    char        m_editBuf[512] = {};
+    std::vector<std::string> m_editTags;
+    char        m_tagBuf[64] = {};
 
     // installs page
     char m_installSearch[128] = {};

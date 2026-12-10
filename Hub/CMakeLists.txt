@@ -151,17 +151,52 @@ add_custom_command(TARGET SAGEHub POST_BUILD
             "${SAGE_EDITOR_DIR}/Resources/Icons/sage_icon_256.png" "$<TARGET_FILE_DIR:SAGEHub>/Assets/Hub"
     VERBATIM)
 
-# macOS: `cmake --build build --target SageHubApp` makes build/SAGE Hub.app
+# ============================================================================
+#  macOS app bundle
+#    cmake --build Hub/build --target SageHubApp       -> Hub/build/SAGE Hub.app
+#    cmake --build Hub/build --target SageHubInstall   -> also copies it to ~/Applications
+#
+#  Inside a bundle SDL_GetBasePath() is Contents/Resources/, and the Hub looks for "Assets/Fonts", "Assets/Hub" (hub_256.png,
+#  logo.png, sage_icon_256.png) and "Samples" relative to it. So everything the Hub needs goes there, and the app does not
+#  need the source tree: it can be moved or installed anywhere.
+# ============================================================================
 if(APPLE)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Resources/Info.plist.in" "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
     set(SAGE_HUB_APP "${CMAKE_CURRENT_BINARY_DIR}/SAGE Hub.app")
+    set(SAGE_HUB_RES "${SAGE_HUB_APP}/Contents/Resources")
+    find_program(SAGE_CODESIGN codesign)
+
+    set(SAGE_HUB_SIGN_COMMAND ${CMAKE_COMMAND} -E echo "codesign not found: leaving the app unsigned")
+    if(SAGE_CODESIGN)
+        # ad-hoc signature, so the sealed bundle is consistent after the files were copied in (no developer account needed)
+        set(SAGE_HUB_SIGN_COMMAND "${SAGE_CODESIGN}" --force --deep --sign - "${SAGE_HUB_APP}")
+    endif()
+
     add_custom_target(SageHubApp
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${SAGE_HUB_APP}/Contents/MacOS" "${SAGE_HUB_APP}/Contents/Resources"
+        # start the resources from scratch so a file removed from Assets/ does not linger in the app
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${SAGE_HUB_RES}/Assets"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${SAGE_HUB_RES}/Samples"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${SAGE_HUB_APP}/Contents/MacOS/Assets"   # where older builds put them
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SAGE_HUB_APP}/Contents/MacOS" "${SAGE_HUB_RES}"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" "${SAGE_HUB_APP}/Contents/Info.plist"
-        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/Assets/hub.icns" "${SAGE_HUB_APP}/Contents/Resources/hub.icns"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/Assets/hub.icns" "${SAGE_HUB_RES}/hub.icns"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:SAGEHub>" "${SAGE_HUB_APP}/Contents/MacOS/SAGEHub"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_FILE_DIR:SAGEHub>/Assets" "${SAGE_HUB_APP}/Contents/MacOS/Assets"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_FILE_DIR:SAGEHub>/Assets" "${SAGE_HUB_RES}/Assets"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${SAGE_ROOT}/Samples" "${SAGE_HUB_RES}/Samples"
+        COMMAND ${SAGE_HUB_SIGN_COMMAND}
         COMMENT "Creating SAGE Hub.app"
         DEPENDS SAGEHub
+        VERBATIM)
+
+    # Copies the app to ~/Applications (override with -DSAGE_HUB_INSTALL_DIR=/Applications). Only the old "SAGE Hub.app" at
+    # that exact path is replaced; nothing else in the folder is touched.
+    set(SAGE_HUB_INSTALL_DIR "$ENV{HOME}/Applications" CACHE PATH "Where SageHubInstall puts SAGE Hub.app")
+    add_custom_target(SageHubInstall
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SAGE_HUB_INSTALL_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${SAGE_HUB_INSTALL_DIR}/SAGE Hub.app"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${SAGE_HUB_APP}" "${SAGE_HUB_INSTALL_DIR}/SAGE Hub.app"
+        COMMAND ${CMAKE_COMMAND} -E echo "Installed: ${SAGE_HUB_INSTALL_DIR}/SAGE Hub.app"
+        COMMENT "Installing SAGE Hub.app"
+        DEPENDS SageHubApp
         VERBATIM)
 endif()

@@ -7,7 +7,12 @@ straight in the editor. C++20, SDL3 + Dear ImGui + nlohmann/json + stb from `Lib
 
     cmake -S Hub -B Hub/build
     cmake --build Hub/build
-    # macOS app bundle:  cmake --build Hub/build --target SageHubApp
+    # macOS app bundle:  cmake --build Hub/build --target SageHubApp       -> Hub/build/SAGE Hub.app
+    # and install it:    cmake --build Hub/build --target SageHubInstall   -> ~/Applications/SAGE Hub.app
+
+The app is self-contained: fonts, icons, logo and samples are copied into `Contents/Resources/`, so it keeps working when
+moved or installed. It still finds the editor through the path saved in `hub.json`, then `Editor/build` (`SAGE.app` or
+`MyEngine`), `/Applications/SAGE.app` and `~/Applications/SAGE.app`; otherwise use Installs > Locate.
 
 The editor is built separately (`Editor/`). The Hub finds it by itself when it sits next to the Hub, in `Editor/build`, or in
 `/Applications/SAGE.app`; otherwise use **Installs > Locate** and pick `MyEngine` (or `SAGE.app`).
@@ -25,13 +30,20 @@ Get set up, Projects (add from disk, new project, favourites, per-project editor
 from a project), Installs (locate / default / remove), New project (Empty Project, the samples in `Samples/`, your
 templates), Preferences (gear icon).
 
+## Project menu (the ... button on a row)
+
+Open, Show in Finder, favourite, Add command line arguments (appended after `--project <folder>` when the editor starts), Set project
+display name (Hub only, the project file is not changed), Manage tags, Save project as custom template, Remove from list.
+The Platform column is a per-project choice that is remembered in `hub.json`; the editor does not use it yet. The Editor version,
+Platform and Tags filters combine with the search box (which also matches tags).
+
 ## Logo
 
 Put `logo.png` in `Hub/Assets/`. Until then the editor icon is used.
 
 ## Developer flags
 
-`--page setup|projects|templates|installs|new|install-dialog|prefs`, `--open <folder>`, `--capture <file.png>` (screenshot, then quit), `--size WxH`.
+`--page setup|projects|templates|installs|new|install-dialog|prefs|edit-name|edit-args|edit-tags`, `--open <folder>`, `--capture <file.png>` (screenshot, then quit), `--size WxH`.
 
 ## Changes made to the editor for the Hub
 

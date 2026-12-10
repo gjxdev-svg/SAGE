@@ -52,6 +52,23 @@ float WrappedHeight(ImFont* font, float dp, const std::string& text, float wrapP
     return font->CalcTextSizeA(S(dp), FLT_MAX, wrapPx, text.c_str()).y;
 }
 
+const char* const kPlatforms[] = { "macOS", "Windows", "Linux" };
+
+std::string PlatformOf(const ProjectRow& r) { return r.platform.empty() ? HostPlatformName() : r.platform; }
+
+bool HasValue(const std::vector<std::string>& v, const std::string& s) { return std::find(v.begin(), v.end(), s) != v.end(); }
+
+void Toggle(std::vector<std::string>& v, const std::string& s) {
+    auto it = std::find(v.begin(), v.end(), s);
+    if (it == v.end()) v.push_back(s); else v.erase(it);
+}
+
+std::string FilterLabel(const char* what, const std::vector<std::string>& v) {
+    if (v.empty()) return what;
+    if (v.size() == 1) return std::string(what) + ": " + v[0];
+    return std::string(what) + " (" + std::to_string(v.size()) + ")";
+}
+
 std::string FileManagerName() {
 #if defined(__APPLE__)
     return "Show in Finder";
@@ -134,6 +151,14 @@ void HubApp::ShowPage(const std::string& name) {
     else if (name == "new") { BeginNewProject(); Go(Page::NewProject); }
     else if (name == "install-dialog") { Go(Page::Installs); OpenModal(Modal::InstallEditor); }
     else if (name == "prefs") { OpenModal(Modal::Preferences); }
+    else if (name == "edit-name" || name == "edit-args" || name == "edit-tags") {
+        Go(Page::Projects);
+        if (m_store.projects.empty()) return;
+        const ProjectRow& r = m_store.projects.front();
+        m_editProject = r.path;
+        if (name == "edit-tags") { m_editTags = r.tags; OpenModal(Modal::Tags); }
+        else { m_editKind = name == "edit-name" ? EditKind::DisplayName : EditKind::CommandLine; CopyTo(m_editBuf, sizeof(m_editBuf), name == "edit-name" ? r.name : r.commandLine); OpenModal(Modal::TextEdit); }
+    }
 }
 
 void HubApp::Go(Page page) {
@@ -508,6 +533,34 @@ void HubApp::PageProjects(ImVec2 o, ImVec2 size) {
                 if (MenuItem(InstallTitle(e).c_str(), e.path == m_editorFilter)) { m_editorFilter = e.path; ImGui::CloseCurrentPopup(); }
             EndMenuPopup();
         }
+        float fx = fp.x + S(176) + S(8);
+        {
+            const std::string pl = FilterLabel("Platform", m_platformFilter);
+            const float pw = std::max(S(120), TextSize(g_bold, 13, pl).x + S(46));
+            const ImVec2 pp(fx, y);
+            if (DropdownButton("##fplat", pl, pp, ImVec2(pw, S(32)))) ImGui::OpenPopup("plat_filter");
+            if (BeginMenuPopup("plat_filter", ImVec2(pp.x, pp.y + S(36)), S(200))) {
+                for (const char* p : kPlatforms)
+                    if (MenuItem(p, HasValue(m_platformFilter, p))) Toggle(m_platformFilter, p);
+                if (!m_platformFilter.empty()) { MenuSeparator(); if (MenuItem("Clear")) { m_platformFilter.clear(); ImGui::CloseCurrentPopup(); } }
+                EndMenuPopup();
+            }
+            fx += pw + S(8);
+        }
+        const std::vector<std::string> allTags = m_store.AllTags();
+        m_tagFilter.erase(std::remove_if(m_tagFilter.begin(), m_tagFilter.end(), [&](const std::string& t) { return !HasValue(allTags, t); }), m_tagFilter.end());
+        if (!allTags.empty()) {
+            const std::string tl = FilterLabel("Tags", m_tagFilter);
+            const float tw = std::max(S(100), TextSize(g_bold, 13, tl).x + S(46));
+            const ImVec2 tp(fx, y);
+            if (DropdownButton("##ftag", tl, tp, ImVec2(tw, S(32)))) ImGui::OpenPopup("tag_filter");
+            if (BeginMenuPopup("tag_filter", ImVec2(tp.x, tp.y + S(36)), S(220))) {
+                for (const std::string& t : allTags)
+                    if (MenuItem(t.c_str(), HasValue(m_tagFilter, t))) Toggle(m_tagFilter, t);
+                if (!m_tagFilter.empty()) { MenuSeparator(); if (MenuItem("Clear")) { m_tagFilter.clear(); ImGui::CloseCurrentPopup(); } }
+                EndMenuPopup();
+            }
+        }
         y += S(32) + S(14);
     }
 
@@ -559,7 +612,15 @@ void HubApp::PageProjects(ImVec2 o, ImVec2 size) {
     std::vector<int> order;
     for (int i = 0; i < int(m_store.projects.size()); ++i) {
         const ProjectRow& r = m_store.projects[size_t(i)];
-        if (!Contains(r.name, m_projectSearch) && !Contains(r.path, m_projectSearch)) continue;
+        bool tagMatch = false;
+        for (const std::string& t : r.tags) if (Contains(t, m_projectSearch)) tagMatch = true;
+        if (!Contains(r.name, m_projectSearch) && !Contains(r.path, m_projectSearch) && !tagMatch) continue;
+        if (!m_platformFilter.empty() && !HasValue(m_platformFilter, PlatformOf(r))) continue;
+        if (!m_tagFilter.empty()) {
+            bool all = true;
+            for (const std::string& t : m_tagFilter) if (!HasValue(r.tags, t)) all = false;
+            if (!all) continue;
+        }
         if (!m_editorFilter.empty()) { const EditorInstall* e = m_store.InstallFor(r); if (!e || e->path != m_editorFilter) continue; }
         order.push_back(i);
     }
@@ -605,11 +666,39 @@ void HubApp::PageProjects(ImVec2 o, ImVec2 size) {
         }
         // name + path
         const ImU32 nameCol = r.exists ? Col::Text : Col::Text2;
-        Text(g_bold, 14.5f, ImVec2(nameX, rmin.y + S(12)), nameCol, Ellipsize(g_bold, 14.5f, r.name, nameW));
+        {
+            const std::string shown = Ellipsize(g_bold, 14.5f, r.name, nameW);
+            Text(g_bold, 14.5f, ImVec2(nameX, rmin.y + S(12)), nameCol, shown);
+            float cx = nameX + TextSize(g_bold, 14.5f, shown).x + S(10);
+            for (const std::string& t : r.tags) {
+                const float need = TextSize(g_bold, 11.5f, t).x + S(14);
+                if (cx + need > nameX + nameW) break;
+                float cw = 0;
+                Chip(cdl, ImVec2(cx, rmin.y + S(11)), t, &cw);
+                cx += cw + S(5);
+            }
+        }
         const std::string sub = r.exists ? ShortPath(r.path) : "Not found: " + ShortPath(r.path);
         Text(g_body, 12.5f, ImVec2(nameX, rmin.y + S(33)), r.exists ? Col::Text3 : Col::Red, Ellipsize(g_body, 12.5f, sub, nameW));
         // platform
-        if (platW > 0) Text(g_body, 14, ImVec2(platX, midY - S(8)), Col::Text2, HostPlatformName());
+        if (platW > 0) {
+            bool ph = false;
+            const ImVec2 pp(platX - S(8), midY - S(16)), ps(platW - S(8), S(32));
+            if (Hit("##plat", pp, ps, &ph)) ImGui::OpenPopup("plat_menu");
+            if (ph) { UI::Frame(pp, ps, 0, IM_COL32(70, 70, 70, 255), 6); ImGui::SetMouseCursor(ImGuiMouseCursor_Hand); }
+            Text(g_body, 14, ImVec2(platX, midY - S(8)), Col::Text2, PlatformOf(r));
+            DrawIcon(cdl, Icon::UpDown, ImVec2(pp.x + ps.x - S(14), midY), S(12), Col::Text3);
+            if (BeginMenuPopup("plat_menu", ImVec2(pp.x, pp.y + ps.y + S(4)), S(210))) {
+                for (const char* p : kPlatforms)
+                    if (MenuItem(p, PlatformOf(r) == p)) { m_store.SetPlatform(r.path, p); ImGui::CloseCurrentPopup(); }
+                MenuSeparator();
+                if (MenuItem("Manage modules")) {
+                    ShowMessage("Platform modules", "The editor builds for the system it runs on. Extra platform modules are not available yet, so the platform you pick here is only remembered for this project.");
+                    ImGui::CloseCurrentPopup();
+                }
+                EndMenuPopup();
+            }
+        }
         // editor version (a drop-down)
         {
             const EditorInstall* e = m_store.InstallFor(r);
@@ -637,6 +726,22 @@ void HubApp::PageProjects(ImVec2 o, ImVec2 size) {
                 if (MenuItem("Open", false, r.exists)) { openPath = r.path; ImGui::CloseCurrentPopup(); }
                 if (MenuItem(FileManagerName().c_str(), false, r.exists)) { ShowInFileManager(r.path); ImGui::CloseCurrentPopup(); }
                 if (MenuItem(r.favorite ? "Remove from favorites" : "Add to favorites")) { m_store.SetFavorite(r.path, !r.favorite); ImGui::CloseCurrentPopup(); }
+                if (MenuItem("Add command line arguments", !r.commandLine.empty())) {
+                    m_editKind = EditKind::CommandLine; m_editProject = r.path; CopyTo(m_editBuf, sizeof(m_editBuf), r.commandLine);
+                    OpenModal(Modal::TextEdit); ImGui::CloseCurrentPopup();
+                }
+                if (MenuItem("Set project display name")) {
+                    m_editKind = EditKind::DisplayName; m_editProject = r.path; CopyTo(m_editBuf, sizeof(m_editBuf), r.name);
+                    OpenModal(Modal::TextEdit); ImGui::CloseCurrentPopup();
+                }
+                if (MenuItem("Manage tags")) {
+                    m_editProject = r.path; m_editTags = r.tags; m_tagBuf[0] = 0;
+                    OpenModal(Modal::Tags); ImGui::CloseCurrentPopup();
+                }
+                if (MenuItem("Save project as custom template", false, r.exists)) {
+                    m_tmplName[0] = 0; m_tmplDesc[0] = 0; m_tmplError.clear(); m_tmplProject = r.path;
+                    OpenModal(Modal::NewTemplate); ImGui::CloseCurrentPopup();
+                }
                 MenuSeparator();
                 if (MenuItem("Remove from list", false, true, true)) { removePath = r.path; ImGui::CloseCurrentPopup(); }
                 EndMenuPopup();
@@ -1115,6 +1220,8 @@ void HubApp::DrawModals() {
     case Modal::NewTemplate:   ModalNewTemplate(); break;
     case Modal::Message:       ModalMessage(); break;
     case Modal::Confirm:       ModalConfirm(); break;
+    case Modal::TextEdit:      ModalTextEdit(); break;
+    case Modal::Tags:          ModalTags(); break;
     default: break;
     }
 }
@@ -1283,6 +1390,103 @@ void HubApp::ModalConfirm() {
     if (close) { ImGui::CloseCurrentPopup(); m_modal = Modal::None; }
     EndModal();
     if (run) run();
+}
+
+void HubApp::ModalTextEdit() {
+    const bool name = m_editKind == EditKind::DisplayName;
+    ImVec2 o, size;
+    if (!BeginModal("##modal", 520, name ? 250 : 290, &o, &size)) return;
+    bool close = ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const float x = o.x + S(28), w = size.x - S(56);
+    Text(g_bold, 20, ImVec2(x, o.y + S(24)), Col::Text, name ? "Set project display name" : "Command line arguments");
+    if (IconButton("##x", Icon::Close, ImVec2(o.x + size.x - S(56), o.y + S(18)), S(34), 17)) close = true;
+    float y = o.y + S(70);
+    if (!name) {
+        y += DrawWrapped(g_body, 13, ImVec2(x, y), Col::Text2,
+                         "Added after --project when the editor starts this project. Use quotes around values with spaces.", w) + S(10);
+    } else {
+        y += DrawWrapped(g_body, 13, ImVec2(x, y), Col::Text2, "Only changes how the project is listed in the Hub. Leave it empty to use the project's own name.", w) + S(10);
+    }
+    TextField("##editfield", m_editBuf, sizeof(m_editBuf), ImVec2(x, y), ImVec2(w, S(34)), name ? "Display name" : "--example-flag value");
+    const float cb = ButtonWidth("Cancel", 18), sb = ButtonWidth("Save", 22);
+    const float by = o.y + size.y - S(54);
+    bool save = ImGui::IsKeyPressed(ImGuiKey_Enter) && ImGui::IsPopupOpen("##modal");
+    if (Button("##save", "Save", ImVec2(o.x + size.x - S(28) - sb, by), ImVec2(sb, S(34)), ButtonStyle::Primary)) save = true;
+    if (Button("##cancel", "Cancel", ImVec2(o.x + size.x - S(28) - sb - S(8) - cb, by), ImVec2(cb, S(34)), ButtonStyle::Outline)) close = true;
+    if (save) {
+        std::string v = m_editBuf;
+        while (!v.empty() && v.back() == ' ') v.pop_back();
+        while (!v.empty() && v.front() == ' ') v.erase(v.begin());
+        if (name) m_store.SetDisplayName(m_editProject, v); else m_store.SetCommandLine(m_editProject, v);
+        close = true;
+    }
+    if (close) { ImGui::CloseCurrentPopup(); m_modal = Modal::None; }
+    EndModal();
+}
+
+void HubApp::ModalTags() {
+    ImVec2 o, size;
+    if (!BeginModal("##modal", 520, 360, &o, &size)) return;
+    bool close = ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const float x = o.x + S(28), w = size.x - S(56);
+    Text(g_bold, 20, ImVec2(x, o.y + S(24)), Col::Text, "Manage tags");
+    if (IconButton("##x", Icon::Close, ImVec2(o.x + size.x - S(56), o.y + S(18)), S(34), 17)) close = true;
+
+    float y = o.y + S(72);
+    const float addW = ButtonWidth("Add", 18);
+    TextField("##tagfield", m_tagBuf, sizeof(m_tagBuf), ImVec2(x, y), ImVec2(w - addW - S(8), S(34)), "New tag");
+    bool add = ImGui::IsKeyPressed(ImGuiKey_Enter) && m_tagBuf[0] != 0;
+    if (Button("##addtag", "Add", ImVec2(x + w - addW, y), ImVec2(addW, S(34)), ButtonStyle::Outline, m_tagBuf[0] != 0)) add = true;
+    if (add) {
+        std::string t = m_tagBuf;
+        while (!t.empty() && t.back() == ' ') t.pop_back();
+        while (!t.empty() && t.front() == ' ') t.erase(t.begin());
+        if (!t.empty() && !HasValue(m_editTags, t)) m_editTags.push_back(t);
+        m_tagBuf[0] = 0;
+    }
+    y += S(54);
+
+    // the tags on this project: click one to take it off
+    Text(g_bold, 13, ImVec2(x, y), Col::Text2, m_editTags.empty() ? "No tags yet" : "Click a tag to remove it");
+    y += S(28);
+    float cx = x, cy = y;
+    for (size_t i = 0; i < m_editTags.size(); ++i) {
+        const float cw = TextSize(g_bold, 11.5f, m_editTags[i]).x + S(14);
+        if (cx + cw > x + w) { cx = x; cy += S(28); }
+        bool hov = false;
+        if (Hit(("##tag" + std::to_string(i)).c_str(), ImVec2(cx, cy), ImVec2(cw, S(20)), &hov)) { m_editTags.erase(m_editTags.begin() + long(i)); break; }
+        float used = 0;
+        Chip(ImGui::GetWindowDrawList(), ImVec2(cx, cy), m_editTags[i], &used, hov ? IM_COL32(90, 50, 50, 255) : Col::Chip);
+        if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        cx += used + S(6);
+    }
+
+    // tags already used on other projects, offered as shortcuts
+    std::vector<std::string> others;
+    for (const std::string& t : m_store.AllTags()) if (!HasValue(m_editTags, t)) others.push_back(t);
+    if (!others.empty()) {
+        float oy = o.y + size.y - S(54) - S(60);
+        Text(g_bold, 13, ImVec2(x, oy), Col::Text2, "Used elsewhere");
+        oy += S(24);
+        float ox = x;
+        for (size_t i = 0; i < others.size() && i < 8; ++i) {
+            const float cw = TextSize(g_bold, 11.5f, others[i]).x + S(14);
+            if (ox + cw > x + w) break;
+            bool hov = false;
+            if (Hit(("##other" + std::to_string(i)).c_str(), ImVec2(ox, oy), ImVec2(cw, S(20)), &hov)) { m_editTags.push_back(others[i]); break; }
+            float used = 0;
+            Chip(ImGui::GetWindowDrawList(), ImVec2(ox, oy), others[i], &used, hov ? IM_COL32(70, 70, 70, 255) : IM_COL32(44, 44, 44, 255));
+            if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ox += used + S(6);
+        }
+    }
+
+    const float cb = ButtonWidth("Cancel", 18), sb = ButtonWidth("Save", 22);
+    const float by = o.y + size.y - S(54);
+    if (Button("##save", "Save", ImVec2(o.x + size.x - S(28) - sb, by), ImVec2(sb, S(34)), ButtonStyle::Primary)) { m_store.SetTags(m_editProject, m_editTags); close = true; }
+    if (Button("##cancel", "Cancel", ImVec2(o.x + size.x - S(28) - sb - S(8) - cb, by), ImVec2(cb, S(34)), ButtonStyle::Outline)) close = true;
+    if (close) { ImGui::CloseCurrentPopup(); m_modal = Modal::None; }
+    EndModal();
 }
 
 } // namespace Hub
