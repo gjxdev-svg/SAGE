@@ -20,6 +20,7 @@
   <!-- These let scripts call Print(), Move() ... and use Vector2 without writing any "using" lines. -->
   <ItemGroup>
     <Using Include="Sage" />
+    <Using Include="Sage.UI" />
     <Using Include="Sage.Api" Static="true" />
     <Using Include="System.Numerics" />
   </ItemGroup>

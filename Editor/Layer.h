@@ -39,6 +39,11 @@ public:
     virtual void OnRender(float /*alpha*/) {}
     virtual void OnUI() {}
 
+    // True while this layer needs the full frame rate (a game is running, an animation plays ...). When no layer
+    // asks for it and there was no input for a moment, the Application drops to ApplicationConfig::idleFPS to save
+    // battery on laptops.
+    virtual bool WantsContinuousFrames() const { return false; }
+
     const std::string& GetName() const { return m_name; }
     bool IsEnabled() const { return m_enabled; }
     void SetEnabled(bool enabled) { m_enabled = enabled; }   // disabled layers skip update/render/UI (not events)

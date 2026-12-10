@@ -163,13 +163,19 @@ internal static unsafe class ScriptRuntime
     [MethodImpl(MethodImplOptions.NoInlining)]
     static WeakReference? UnloadInternal()
     {
-        foreach (Instance s in s_list) s.Run(s.End, "End", 0f);
+        foreach (Instance s in s_list.ToArray()) s.Destroy();
         s_list.Clear();
         s_byEntity.Clear();
         s_types.Clear();
         s_dataTypes.Clear();
+        s_touching.Clear();
+        s_overlapping.Clear();
+        SaveData.Reset();
         AssetStore.Reset();
         Api.Reset();
+        UI.Ui.Reset();
+        UI.UiJson.Reset();
+        Sage.Sound.StopAll();
 
         if (s_context is null) return null;
         var weak = new WeakReference(s_context);
@@ -194,7 +200,7 @@ internal static unsafe class ScriptRuntime
             var instance = new Instance(type, new Entity(entity), fieldsJson);
             s_byEntity[entity] = instance;
             s_list.Add(instance);
-            instance.Run(instance.Start, "Start", 0f);
+            instance.Create();   // Awake, OnEnable, Start
             return 1;
         }
         catch (Exception e)
@@ -243,32 +249,156 @@ internal static unsafe class ScriptRuntime
     {
         if (!s_byEntity.Remove(entity, out Instance? s)) return;
         s_list.Remove(s);
-        s.Run(s.End, "End", 0f);
+        s.Destroy();   // OnDisable, then End / OnDestroy
+    }
+
+    // ---- lookups for GetScript / FindScript / SendMessage ------------------------------------------------------------
+    internal static Script? ScriptOf(ulong entity) =>
+        s_byEntity.TryGetValue(entity, out Instance? s) && !s.Dead ? s.Script : null;
+
+    internal static void CollectScripts(Type type, List<Script> into)
+    {
+        foreach (Instance s in s_list)
+            if (!s.Dead && type.IsInstanceOfType(s.Script)) into.Add(s.Script);
+    }
+
+    // Scripts can be created or removed while a pass runs (Destroy, AddScript ...): every pass walks a copy of the list.
+    static Instance[] s_snapshot = new Instance[64];
+    static int Snapshot()
+    {
+        if (s_snapshot.Length < s_list.Count) s_snapshot = new Instance[Math.Max(s_list.Count, s_snapshot.Length * 2)];
+        s_list.CopyTo(s_snapshot);
+        return s_list.Count;
     }
 
     [UnmanagedCallersOnly]
     public static void Update(float dt)
     {
-        Api.ElapsedTime += dt;
-        foreach (Instance s in s_list) s.Run(s.Update, "Update", dt);
+        try
+        {
+            // Native owns Clock.Scale (it also slows physics and the built-in systems), so a restart can reset it.
+            float scaled = dt * Native.GetTimeScale();
+            Clock.Unscaled = dt;
+            Clock.UnscaledTotal += dt;
+            Clock.Frames++;
+            Api.ElapsedTime += scaled;
+
+            // Frame order: every Update, then routines and Invoke, then every LateUpdate, then the end of the frame.
+            int n = Snapshot();
+            for (int i = 0; i < n; i++) s_snapshot[i].Tick(scaled, dt);
+            n = Snapshot();
+            for (int i = 0; i < n; i++) s_snapshot[i].RunCoroutines(RoutineWait.Stage.Update, scaled, dt);
+            n = Snapshot();
+            for (int i = 0; i < n; i++) s_snapshot[i].Run(s_snapshot[i].LateUpdate, "LateUpdate", scaled);
+            n = Snapshot();
+            for (int i = 0; i < n; i++) s_snapshot[i].RunCoroutines(RoutineWait.Stage.EndOfFrame, scaled, dt);
+            Array.Clear(s_snapshot, 0, s_snapshot.Length);   // do not keep removed scripts (and their assembly) alive
+            UI.Ui.Update(dt);
+        }
+        catch (Exception e) { Api.PrintError($"Update: {e}"); }
     }
 
     [UnmanagedCallersOnly]
     public static void FixedUpdate(float dt)
     {
-        DispatchHits(dt);
-        foreach (Instance s in s_list) s.Run(s.FixedUpdate, "FixedUpdate", dt);
+        try
+        {
+            float scale = Native.GetTimeScale();
+            if (scale <= 0f) return;   // paused: physics does not step either, so there is nothing new to react to
+            float scaled = dt * scale;
+            Clock.FixedTotal += scaled;
+
+            DispatchHits(scaled);
+            DispatchPhysicsEvents(scaled);
+            int n = Snapshot();
+            for (int i = 0; i < n; i++) s_snapshot[i].Run(s_snapshot[i].FixedUpdate, "FixedUpdate", scaled);
+            n = Snapshot();
+            for (int i = 0; i < n; i++) s_snapshot[i].RunCoroutines(RoutineWait.Stage.FixedUpdate, scaled, dt);
+            Array.Clear(s_snapshot, 0, s_snapshot.Length);
+        }
+        catch (Exception e) { Api.PrintError($"FixedUpdate: {e}"); }
     }
 
     [UnmanagedCallersOnly]
     public static void Render()
     {
         Api.InDraw = true;
-        try { foreach (Instance s in s_list) s.Run(s.Draw, "Draw", 0f); }
+        try
+        {
+            int n = Snapshot();
+            for (int i = 0; i < n; i++) s_snapshot[i].Run(s_snapshot[i].Draw, "Draw", 0f);
+            Array.Clear(s_snapshot, 0, s_snapshot.Length);
+            UI.Ui.Draw();
+        }
+        catch (Exception e) { Api.PrintError($"Render: {e}"); }
         finally { Api.InDraw = false; }
     }
 
     static readonly ulong[] s_contacts = new ulong[4096];   // 2048 pairs per physics step
+
+    // Event kinds: the index into Instance._events, and the order of the native physics event lists (0 collision exit, 1 trigger enter, 2 trigger exit).
+    const int CollisionExit = 0, CollisionStay = 1, TriggerEnter = 2, TriggerExit = 3, TriggerStay = 4;
+    static readonly string[] EventNames = { "OnCollisionExit2D", "OnCollisionStay2D", "OnTriggerEnter2D", "OnTriggerExit2D", "OnTriggerStay2D" };
+
+    // Pairs that are touching / overlapping right now, so the Stay callbacks can run every step. Key: (a, b) as the physics reported them.
+    static readonly HashSet<(ulong, ulong)> s_touching = new(), s_overlapping = new();
+    static readonly List<(ulong, ulong)> s_stale = new();
+
+    static bool Gone(ulong id) => id != 0 && !Native.IsAlive(id);
+
+    static void DispatchPhysicsEvents(float dt)
+    {
+        try
+        {
+            int count = Native.GetPhysicsEvents(1, s_contacts);                       // trigger enter: (the trigger, the visitor)
+            for (int i = 0; i < count; i++)
+            {
+                ulong a = s_contacts[2 * i], b = s_contacts[2 * i + 1];
+                s_overlapping.Add((a, b));
+                DeliverEvent(a, b, TriggerEnter, dt);
+                DeliverEvent(b, a, TriggerEnter, dt);
+            }
+            count = Native.GetPhysicsEvents(2, s_contacts);                           // trigger exit
+            for (int i = 0; i < count; i++)
+            {
+                ulong a = s_contacts[2 * i], b = s_contacts[2 * i + 1];
+                s_overlapping.Remove((a, b));
+                DeliverEvent(a, b, TriggerExit, dt);
+                DeliverEvent(b, a, TriggerExit, dt);
+            }
+            count = Native.GetPhysicsEvents(0, s_contacts);                           // collision exit
+            for (int i = 0; i < count; i++)
+            {
+                ulong a = s_contacts[2 * i], b = s_contacts[2 * i + 1];
+                if (!s_touching.Remove((a, b))) s_touching.Remove((b, a));
+                DeliverEvent(a, b, CollisionExit, dt);
+                DeliverEvent(b, a, CollisionExit, dt);
+            }
+
+            Stay(s_overlapping, TriggerStay, dt);
+            Stay(s_touching, CollisionStay, dt);
+        }
+        catch (Exception e) { Api.PrintError($"Trigger / collision events: {e}"); }
+    }
+
+    // Calls the Stay callback on both sides of every pair still together. A pair with a destroyed object is dropped.
+    static void Stay(HashSet<(ulong, ulong)> pairs, int kind, float dt)
+    {
+        if (pairs.Count == 0) return;
+        s_stale.Clear();
+        foreach (var pair in pairs.ToArray())
+        {
+            if (Gone(pair.Item1) || Gone(pair.Item2)) { s_stale.Add(pair); continue; }
+            DeliverEvent(pair.Item1, pair.Item2, kind, dt);
+            DeliverEvent(pair.Item2, pair.Item1, kind, dt);
+        }
+        foreach (var pair in s_stale) pairs.Remove(pair);
+    }
+
+    static void DeliverEvent(ulong self, ulong other, int kind, float dt)
+    {
+        if (s_byEntity.TryGetValue(self, out Instance? s) && Native.IsAlive(self)) s.RunEvent(kind, new Entity(other), dt);
+    }
 
     // Calls Hit(other) on both sides of every contact that began in the last physics step.
     static void DispatchHits(float dt)
@@ -279,6 +409,7 @@ internal static unsafe class ScriptRuntime
             for (int i = 0; i < count; i++)
             {
                 ulong a = s_contacts[2 * i], b = s_contacts[2 * i + 1];
+                s_touching.Add((a, b));
                 Deliver(a, b, dt);
                 Deliver(b, a, dt);
             }
@@ -295,11 +426,15 @@ internal static unsafe class ScriptRuntime
     // One running script and the methods it chose to define.
     sealed class Instance
     {
-        public readonly Action? Start, Update, FixedUpdate, Draw, End;
+        public readonly Action? Awake, OnEnable, OnDisable, Start, Update, LateUpdate, FixedUpdate, Draw, End;
         readonly Action<Entity>? _hit;
+        readonly Action<Entity>?[] _events = new Action<Entity>?[5];   // see EventKind
         readonly Entity _entity;
         readonly string _name;
+        public readonly Script Script;
         bool _faulted;
+        bool _wasOn;           // was the script switched on at the last check (for OnEnable / OnDisable)
+        public bool Dead;      // removed: gets no more calls
 
         public Instance(Type type, Entity entity, string? fields = null)
         {
@@ -310,16 +445,73 @@ internal static unsafe class ScriptRuntime
             object script;
             try { script = Activator.CreateInstance(type)!; }
             finally { Api.Current = default; }
+            Script = (Script)script;
+            Script.Self = entity;
             ScriptFields.Apply(script, fields);   // the values saved in the scene, before Start
 
             // A script is one class in two files: the blueprint half defines Blueprint_Start, Blueprint_Update ... and the code
             // half defines Start, Update ... Both are found; the blueprint's runs first, then the one written by hand.
+            Awake       = Both(script, "Awake", "void Awake()");
+            OnEnable    = Both(script, "OnEnable", "void OnEnable()");
+            OnDisable   = Both(script, "OnDisable", "void OnDisable()");
             Start       = Both(script, "Start", "void Start()");
             Update      = Both(script, "Update", "void Update()");
+            LateUpdate  = Both(script, "LateUpdate", "void LateUpdate()");
             FixedUpdate = Both(script, "FixedUpdate", "void FixedUpdate()");
             Draw        = Both(script, "Draw", "void Draw()");
-            End         = Both(script, "End", "void End()");
-            _hit        = BothHit(script);
+            // Alternative callback names: OnDestroy is End, OnCollisionEnter2D is Hit.
+            End         = Chain(Both(script, "End", "void End()"), Both(script, "OnDestroy", "void OnDestroy()"));
+            _hit        = Chain(BothHit(script), Find<Action<Entity>>(script, "OnCollisionEnter2D", "void OnCollisionEnter2D(Entity other)", typeof(Entity)));
+            for (int k = 0; k < EventNames.Length; k++)
+                _events[k] = Find<Action<Entity>>(script, EventNames[k], $"void {EventNames[k]}(Entity other)", typeof(Entity));
+        }
+
+        static Action? Chain(Action? first, Action? second) => first is null ? second : second is null ? first : () => { first(); second(); };
+        static Action<Entity>? Chain(Action<Entity>? first, Action<Entity>? second) =>
+            first is null ? second : second is null ? first : other => { first(other); second(other); };
+
+        /// <summary>Awake, OnEnable (if the script is on), then Start: in that order.</summary>
+        public void Create()
+        {
+            Run(Awake, "Awake", 0f);
+            _wasOn = Switchedon;
+            if (_wasOn) Run(OnEnable, "OnEnable", 0f);
+            Run(Start, "Start", 0f);
+        }
+
+        /// <summary>OnDisable (if it was on), then End / OnDestroy. Never called twice.</summary>
+        public void Destroy()
+        {
+            if (Dead) return;
+            if (_wasOn && OnDisable is not null) Run(OnDisable, "OnDisable", 0f);
+            Run(End, "End", 0f);
+            Script.Runner?.StopAll();
+            Script.Runner?.CancelInvoke(null);
+            Dead = true;
+        }
+
+        /// <summary>One frame of this script: notices a switch on / off (OnEnable / OnDisable), then Update.</summary>
+        public void Tick(float scaledDt, float realDt)
+        {
+            if (Dead || _faulted) return;
+            bool on = Switchedon;
+            if (on != _wasOn)
+            {
+                _wasOn = on;
+                Run(on ? OnEnable : OnDisable, on ? "OnEnable" : "OnDisable", scaledDt, force: true);
+            }
+            Run(Update, "Update", scaledDt);
+        }
+
+        /// <summary>Resumes the script's routines and Invoke timers for this part of the frame.</summary>
+        public void RunCoroutines(RoutineWait.Stage stage, float scaledDt, float realDt)
+        {
+            RoutineRunner? runner = Script.Runner;
+            if (runner is null || !runner.Any || Dead || _faulted || !Switchedon) return;
+            Enter(scaledDt);
+            try { runner.Tick(stage, scaledDt, realDt); }
+            catch (Exception e) { Fault("routines", e); }
+            finally { Api.Current = default; }
         }
 
         const string BlueprintPrefix = "Blueprint_";
@@ -359,10 +551,10 @@ internal static unsafe class ScriptRuntime
 
         bool Switchedon => Native.IsComponentEnabled(_entity.Id, ScriptComponent);
 
-        public void Run(Action? method, string methodName, float dt)
+        public void Run(Action? method, string methodName, float dt, bool force = false)
         {
-            if (_faulted) return;
-            if (methodName != "End")
+            if (_faulted || Dead && methodName != "End" && methodName != "OnDisable") return;
+            if (methodName != "End" && !force && methodName != "OnDisable")
             {
                 // A script that is switched off does nothing. Start waits until it is switched on.
                 if (!Switchedon) { if (methodName == "Start") _startPending = true; return; }
@@ -377,6 +569,17 @@ internal static unsafe class ScriptRuntime
             Enter(dt);
             try { method(); }
             catch (Exception e) { Fault(methodName, e); }
+            finally { Api.Current = default; }
+        }
+
+        /// <summary>OnCollisionExit2D / OnCollisionStay2D / OnTriggerEnter2D / OnTriggerExit2D / OnTriggerStay2D, if the script has it.</summary>
+        public void RunEvent(int kind, Entity other, float dt)
+        {
+            Action<Entity>? call = _events[kind];
+            if (call is null || _faulted || !Switchedon) return;
+            Enter(dt);
+            try { call(other); }
+            catch (Exception e) { Fault(EventNames[kind], e); }
             finally { Api.Current = default; }
         }
 

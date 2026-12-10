@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace Sage {
 
@@ -58,16 +59,51 @@ private:
     uint64_t       m_gesture;
 };
 
+// The same kind of change on several objects at once (moving a multi-selection). Merges within one gesture like SetComponentCommand.
+class MultiSetComponentCommand : public Command {
+public:
+    struct Item { Guid target; nlohmann::json before, after; };
+    MultiSetComponentCommand(Scene& scene, std::string component, std::vector<Item> items, std::string label)
+        : m_scene(scene), m_component(std::move(component)), m_items(std::move(items)), m_label(std::move(label)), m_gesture(EditorGestureId()) {}
+
+    const char* Name() const override { return m_label.c_str(); }
+    void Do() override   { for (const Item& i : m_items) Apply(i.target, i.after); }
+    void Undo() override { for (const Item& i : m_items) Apply(i.target, i.before); }
+
+    bool TryMerge(const Command& newer) override {
+        const auto* o = dynamic_cast<const MultiSetComponentCommand*>(&newer);
+        if (!o || o->m_gesture != m_gesture || o->m_component != m_component || o->m_items.size() != m_items.size()) return false;
+        for (size_t k = 0; k < m_items.size(); ++k) if (!(m_items[k].target == o->m_items[k].target)) return false;
+        for (size_t k = 0; k < m_items.size(); ++k) m_items[k].after = o->m_items[k].after;
+        return true;
+    }
+
+private:
+    void Apply(const Guid& target, const nlohmann::json& value) {
+        flecs::entity e = m_scene.FindByGuid(target);
+        const ComponentInfo* info = ComponentRegistry::Get().Find(m_component);
+        if (e.id() == 0 || !info) return;
+        info->fromJson(e, value);
+        info->modified(e);
+    }
+
+    Scene&            m_scene;
+    std::string       m_component;
+    std::vector<Item> m_items;
+    std::string       m_label;
+    uint64_t          m_gesture;
+};
+
 // Adds or removes a component.
 class ComponentPresenceCommand : public Command {
 public:
-    // add == true: Do() adds the component with default values. add == false: Do() removes it.
+    // add == true: Do() adds the component with `savedValue` as its starting values. add == false: Do() removes it.
     ComponentPresenceCommand(Scene& scene, Guid target, std::string component, bool add, nlohmann::json savedValue, std::string label)
         : m_scene(scene), m_target(target), m_component(std::move(component)), m_add(add),
           m_saved(std::move(savedValue)), m_label(std::move(label)) {}
 
     const char* Name() const override { return m_label.c_str(); }
-    void Do() override   { m_add ? Add(nlohmann::json::object()) : Remove(); }
+    void Do() override   { m_add ? Add(m_saved) : Remove(); }
     void Undo() override { m_add ? Remove() : Add(m_saved); }
 
 private:

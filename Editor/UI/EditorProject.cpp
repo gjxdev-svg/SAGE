@@ -78,6 +78,8 @@ bool EditorProject::Load(const fs::path& folderOrFile, EditorProject& out, std::
     project.root       = fs::absolute(file.parent_path(), ec).lexically_normal();
     project.name       = doc.value("name", PathToUtf8(project.root.filename()));
     project.startScene = doc.value("startScene", std::string("Scenes/Main.scene"));
+    project.previewMap = doc.value("previewMap", std::string());
+    if (doc.contains("player")) project.player = PlayerSettings::FromJson(doc["player"]);
     out = std::move(project);
     return true;
 }
@@ -88,6 +90,8 @@ bool EditorProject::Save(std::string* error) const {
     doc["version"]    = 1;
     doc["name"]       = name;
     doc["startScene"] = startScene;
+    if (!previewMap.empty()) doc["previewMap"] = previewMap;
+    doc["player"] = player.ToJson();
 
     std::error_code ec;
     fs::create_directories(root, ec);

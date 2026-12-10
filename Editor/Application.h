@@ -31,7 +31,7 @@ struct ApplicationConfig {
 #else
     RHI::Backend graphicsAPI = RHI::Backend::Vulkan;
 #endif
-    bool         vsync       = true;
+    bool         vsync       = false;      // off: the frame rate is whatever the machine can reach (set true to match the monitor)
 #if defined(NDEBUG)
     bool         gpuValidation = false;
 #else
@@ -49,8 +49,11 @@ struct ApplicationConfig {
     double maxFrameTime    = 0.25;        // longer frames (debugger, window drag) are clamped to this
     int    maxFixedSteps   = 8;           // per frame; stops the "spiral of death" when the sim can't keep up
 
-    int    targetFPS       = 60;          // 0 = uncapped (use that once presenting with vsync)
+    int    targetFPS       = 0;           // 0 = uncapped: shows whatever the machine can reach (60, 144, 240...)
     int    backgroundFPS   = 30;          // used while the window has no focus (0 = same as targetFPS)
+    int    idleFPS         = 0;           // used when nothing happens: no input for idleAfterSeconds and no layer asks for
+                                          // continuous frames (0 = off, always targetFPS). Any input goes back to full speed.
+    double idleAfterSeconds = 1.0;
 };
 
 // Timing info, valid during the frame callbacks (Application::GetTime()).
@@ -105,6 +108,7 @@ public:
     SDL_Window*              GetWindow() const { return m_window; }
     const FrameTime&         GetTime() const { return m_time; }
     const ApplicationConfig& GetConfig() const { return m_config; }
+    ApplicationConfig& MutableConfig() { return m_config; }   // the frame-rate limits can be changed while running
     bool IsRunning() const { return m_running; }
 
 protected:
@@ -155,4 +159,5 @@ private:
     bool m_initialized = false;
     bool m_running     = false;
     bool m_inFrame     = false;   // true while layer callbacks run (layer list must not change)
+    uint64_t m_lastActivityNs = 0;   // last time an input event arrived (for the idle frame-rate drop)
 };

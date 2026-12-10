@@ -30,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -311,10 +312,25 @@ namespace Sage {
             for (const std::filesystem::path& file : m_files) entry(file, m_dir);
             ImGui::Spacing();
             if (ImGui::TreeNodeEx("Engine API (read only)", ImGuiTreeNodeFlags_SpanAvailWidth)) {
+                // One folder per area, in the same layout as Scripts/SageScriptCore/Api.
+                std::map<std::string, std::vector<std::filesystem::path>> groups;
                 for (const std::filesystem::path& file : m_apiFiles) {
                     const std::string name = Utf8(file.filename());
                     if (name == "Native.cs" || name == "Script.cs" || name == "ScriptRuntime.cs") continue;   // engine internals
-                    entry(file, m_apiDir);
+                    std::error_code ec;
+                    const std::filesystem::path rel = std::filesystem::relative(file.parent_path(), m_apiDir, ec);
+                    std::string group = (ec || rel == ".") ? std::string() : Utf8(rel);
+                    for (char& c : group) if (c == '\\') c = '/';
+                    if (group.rfind("Api/", 0) == 0) group.erase(0, 4);
+                    else if (group == "Api") group.clear();
+                    groups[group].push_back(file);
+                }
+                for (const auto& [group, files] : groups) {
+                    if (group.empty()) { for (const auto& f : files) entry(f, m_apiDir); continue; }
+                    if (ImGui::TreeNodeEx(group.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth)) {
+                        for (const auto& f : files) entry(f, m_apiDir);
+                        ImGui::TreePop();
+                    }
                 }
                 ImGui::TreePop();
             }

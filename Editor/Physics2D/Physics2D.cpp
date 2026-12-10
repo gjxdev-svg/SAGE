@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
 
 namespace Sage {
 
@@ -81,8 +82,10 @@ void Physics2D::CreateBodyFor(flecs::entity entity) {
     bodyDef.userData = EncodeEntity(entity);
     const b2BodyId body = b2CreateBody(m_world, &bodyDef);
 
-    auto makeShapeDef = [](float density, float friction, float restitution) {
+    auto makeShapeDef = [](float density, float friction, float restitution, bool trigger) {
         b2ShapeDef shapeDef = b2DefaultShapeDef();
+        shapeDef.isSensor = trigger;            // a trigger overlaps instead of colliding
+        shapeDef.enableSensorEvents = true;     // ... and other shapes can enter it
         shapeDef.density = density;
         shapeDef.material.friction = friction;
         shapeDef.material.restitution = restitution;
@@ -91,13 +94,13 @@ void Physics2D::CreateBodyFor(flecs::entity entity) {
     };
 
     if (box && (sig & 2)) {
-        const b2ShapeDef shapeDef = makeShapeDef(box->density, box->friction, box->restitution);
+        const b2ShapeDef shapeDef = makeShapeDef(box->density, box->friction, box->restitution, box->isTrigger);
         const b2Polygon poly = b2MakeOffsetBox(box->size.x * 0.5f, box->size.y * 0.5f,
                                                b2Vec2{ box->offset.x, box->offset.y }, b2MakeRot(0.0f));
         b2CreatePolygonShape(body, &shapeDef, &poly);
     }
     if (circle && (sig & 4)) {
-        const b2ShapeDef shapeDef = makeShapeDef(circle->density, circle->friction, circle->restitution);
+        const b2ShapeDef shapeDef = makeShapeDef(circle->density, circle->friction, circle->restitution, circle->isTrigger);
         const b2Circle disc{ b2Vec2{ circle->offset.x, circle->offset.y }, std::max(circle->radius, 0.001f) };
         b2CreateCircleShape(body, &shapeDef, &disc);
     }
@@ -150,10 +153,26 @@ void Physics2D::SyncTransforms() {
 
 void Physics2D::CollectContacts() {
     m_contacts.clear();
+    m_contactEnds.clear();
+    m_triggerBegins.clear();
+    m_triggerEnds.clear();
     const b2ContactEvents events = b2World_GetContactEvents(m_world);
     for (int i = 0; i < events.beginCount; ++i) {
         const b2ContactBeginTouchEvent& ev = events.beginEvents[i];
         m_contacts.push_back({ EntityOfShape(ev.shapeIdA), EntityOfShape(ev.shapeIdB) });
+    }
+    for (int i = 0; i < events.endCount; ++i) {   // a shape destroyed this step has no entity any more: the script side treats id 0 as "level" or gone
+        const b2ContactEndTouchEvent& ev = events.endEvents[i];
+        m_contactEnds.push_back({ EntityOfShape(ev.shapeIdA), EntityOfShape(ev.shapeIdB) });
+    }
+    const b2SensorEvents sensors = b2World_GetSensorEvents(m_world);
+    for (int i = 0; i < sensors.beginCount; ++i) {
+        const b2SensorBeginTouchEvent& ev = sensors.beginEvents[i];
+        m_triggerBegins.push_back({ EntityOfShape(ev.sensorShapeId), EntityOfShape(ev.visitorShapeId) });
+    }
+    for (int i = 0; i < sensors.endCount; ++i) {
+        const b2SensorEndTouchEvent& ev = sensors.endEvents[i];
+        m_triggerEnds.push_back({ EntityOfShape(ev.sensorShapeId), EntityOfShape(ev.visitorShapeId) });
     }
 }
 
@@ -188,6 +207,9 @@ void Physics2D::ClearBodies() {
         if (b2Body_IsValid(body)) b2DestroyBody(body);
     m_staticBodies.clear();
     m_contacts.clear();
+    m_contactEnds.clear();
+    m_triggerBegins.clear();
+    m_triggerEnds.clear();
 }
 
 void Physics2D::CreateStaticBoxes(const std::vector<Rect2D>& boxes) {
@@ -232,6 +254,111 @@ void Physics2D::Teleport(flecs::entity entity, Vec2 position) {
     next.position.x = position.x;
     next.position.y = position.y;
     entity.set<Transform>(next);
+}
+
+bool Physics2D::ApplyForce(flecs::entity entity, Vec2 force, bool impulse) {
+    const auto it = m_bodies.find(entity.id());
+    if (it == m_bodies.end() || !b2Body_IsValid(it->second) || !std::isfinite(force.x) || !std::isfinite(force.y)) return false;
+    if (impulse) b2Body_ApplyLinearImpulseToCenter(it->second, b2Vec2{ force.x, force.y }, true);
+    else         b2Body_ApplyForceToCenter(it->second, b2Vec2{ force.x, force.y }, true);
+    return true;
+}
+
+bool Physics2D::GetAngularVelocity(flecs::entity entity, float& radiansPerSecond) const {
+    const auto it = m_bodies.find(entity.id());
+    if (it == m_bodies.end()) return false;
+    radiansPerSecond = b2Body_GetAngularVelocity(it->second);
+    return true;
+}
+
+bool Physics2D::SetAngularVelocity(flecs::entity entity, float radiansPerSecond) {
+    const auto it = m_bodies.find(entity.id());
+    if (it == m_bodies.end() || !std::isfinite(radiansPerSecond)) return false;
+    b2Body_SetAngularVelocity(it->second, radiansPerSecond);
+    return true;
+}
+
+bool Physics2D::GetMass(flecs::entity entity, float& mass) const {
+    const auto it = m_bodies.find(entity.id());
+    if (it == m_bodies.end()) return false;
+    mass = b2Body_GetMass(it->second);
+    return true;
+}
+
+namespace {
+
+    struct RayContext {
+        const Physics2D* physics;
+        uint64_t         ignore;
+        Physics2D::RayHit best;
+        std::function<flecs::entity(b2ShapeId)> entityOf;
+    };
+
+    // Keeps the closest hit; returning the fraction shortens the ray, -1 skips this shape.
+    float RayCallback(b2ShapeId shape, b2Vec2 point, b2Vec2 normal, float fraction, void* context) {
+        auto* ctx = static_cast<RayContext*>(context);
+        if (b2Shape_IsSensor(shape)) return -1.0f;
+        const flecs::entity owner = ctx->entityOf(shape);
+        if (ctx->ignore != 0 && owner.id() == ctx->ignore) return -1.0f;
+        ctx->best.hit = true;
+        ctx->best.point = Vec2(point.x, point.y);
+        ctx->best.normal = Vec2(normal.x, normal.y);
+        ctx->best.fraction = fraction;
+        ctx->best.entity = owner;
+        return fraction;
+    }
+
+    struct OverlapContext {
+        std::vector<flecs::entity>* out;
+        std::function<flecs::entity(b2ShapeId)> entityOf;
+    };
+
+    bool OverlapCallback(b2ShapeId shape, void* context) {
+        auto* ctx = static_cast<OverlapContext*>(context);
+        if (b2Shape_IsSensor(shape)) return true;
+        const flecs::entity owner = ctx->entityOf(shape);
+        // one entry per object, even if several of its shapes overlap; id 0 (level geometry) only once too
+        for (const flecs::entity& known : *ctx->out)
+            if (known.id() == owner.id()) return true;
+        ctx->out->push_back(owner);
+        return ctx->out->size() < 256;
+    }
+
+} // namespace
+
+Physics2D::RayHit Physics2D::RayCast(Vec2 origin, Vec2 direction, float maxDistance, flecs::entity ignore) const {
+    RayHit none;
+    const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
+    if (!(length > 1e-6f) || !(maxDistance > 0.0f) || !std::isfinite(origin.x) || !std::isfinite(origin.y)) return none;
+    if (!std::isfinite(maxDistance)) maxDistance = 100000.0f;
+
+    RayContext ctx{ this, ignore.id(), none, [this](b2ShapeId s) { return EntityOfShape(s); } };
+    const b2Vec2 translation{ direction.x / length * maxDistance, direction.y / length * maxDistance };
+    b2World_CastRay(m_world, b2Vec2{ origin.x, origin.y }, translation, b2DefaultQueryFilter(), RayCallback, &ctx);
+    return ctx.best;
+}
+
+void Physics2D::OverlapCircle(Vec2 center, float radius, std::vector<flecs::entity>& out) const {
+    out.clear();
+    if (!std::isfinite(center.x) || !std::isfinite(center.y) || !(radius >= 0.0f)) return;
+    const b2Vec2 point{ center.x, center.y };
+    const b2ShapeProxy proxy = b2MakeProxy(&point, 1, radius);
+    OverlapContext ctx{ &out, [this](b2ShapeId s) { return EntityOfShape(s); } };
+    b2World_OverlapShape(m_world, &proxy, b2DefaultQueryFilter(), OverlapCallback, &ctx);
+}
+
+void Physics2D::OverlapBox(Vec2 center, Vec2 size, float angleRadians, std::vector<flecs::entity>& out) const {
+    out.clear();
+    if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(angleRadians) || !(size.x >= 0.0f) || !(size.y >= 0.0f)) return;
+    const float hx = size.x * 0.5f, hy = size.y * 0.5f, c = std::cos(angleRadians), s = std::sin(angleRadians);
+    const b2Vec2 corners[4] = {
+        { center.x + (-hx) * c - (-hy) * s, center.y + (-hx) * s + (-hy) * c },
+        { center.x + ( hx) * c - (-hy) * s, center.y + ( hx) * s + (-hy) * c },
+        { center.x + ( hx) * c - ( hy) * s, center.y + ( hx) * s + ( hy) * c },
+        { center.x + (-hx) * c - ( hy) * s, center.y + (-hx) * s + ( hy) * c } };
+    const b2ShapeProxy proxy = b2MakeProxy(corners, 4, 0.0f);
+    OverlapContext ctx{ &out, [this](b2ShapeId s2) { return EntityOfShape(s2); } };
+    b2World_OverlapShape(m_world, &proxy, b2DefaultQueryFilter(), OverlapCallback, &ctx);
 }
 
 bool Physics2D::IsGrounded(flecs::entity entity) const {

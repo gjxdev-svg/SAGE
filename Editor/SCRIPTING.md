@@ -37,3 +37,25 @@ In the Function block's **Node** tab you set the name, the output type and the i
 * Node edits are saved a moment after the last change; code edits with Ctrl+S.
 * Where blocks sit on the canvas is not code: `Scripts/GameScripts/Layout/<Name>.layout.json`. A method you changed in the code editor is arranged again.
 * A new `[Blueprint("Category")]` function in `SageScriptCore/Api` shows up in the palette by itself.
+
+## Engine API
+
+Everything below works in any script without a `using`. The full reference is `SCRIPTING_API.md`;
+`Samples/Platformer/Scripts/ApiTour.cs` is a script that exercises all of it.
+
+| Area | Members |
+|---|---|
+| Callbacks | `Awake`, `OnEnable`, `Start`, `Update`, `LateUpdate`, `FixedUpdate`, `OnDisable`, `OnDestroy` (`End` still works, `Hit` = `OnCollisionEnter2D`) |
+| Routines | `StartRoutine`, `StopRoutine`, `WaitSeconds`, `WaitUntil`, `WaitWhile`, `WaitStep`, `WaitFrameEnd`, `WaitRealtime` |
+| Scheduling | `Invoke`, `InvokeRepeating`, `CancelInvoke`, `IsInvoking` (method name or lambda) |
+| Time | `Clock.DeltaTime`, `UnscaledDeltaTime`, `FixedDeltaTime`, `Elapsed`, `FrameCount`, `Scale` (0 freezes scripts, routines and physics) |
+| Maths | `Maths.*`, `Vector2.MoveTowards`, `Color` presets |
+| Physics | `Probe.Raycast`, `OverlapCircleAll`, `OverlapBoxAll`; `other.AddForce`, `other.AddImpulse` |
+| Triggers and collisions | `OnTriggerEnter2D/Stay2D/Exit2D`, `OnCollisionEnter2D/Stay2D/Exit2D` with `(Entity other)` (tick `isTrigger` on the collider) |
+| Objects | `other.GetScript<T>()`, `FindScript<T>()`, `other.SendMessage`, `Instantiate("PrefabName", pos)`, `Destroy(obj, t)` |
+| Data | `SaveData` (stored in `Library/SaveData.json`), `Diag.Info/Warn/Error` |
+| Attributes | `Expose`, `HideInInspector`, `Range`, `Min`, `Tooltip`, `Header` |
+| Audio | `Sound.Play("coin")`, `Sound.PlayMusic`, `Sound.PlayAt`, `Voice`, `Mixer.Master / Music / Effects` (`.wav`, `.mp3`, `.flac` under Assets); the `AudioSource` component does the same without a script |
+| UI | `Canvas.Create / Load`, `Panel`, `Label`, `Button`, `Slider`, `Toggle`, `InputField`, `Dropdown`, `ScrollView`, `TabView`... (`using Sage.UI;`), `Ui.Toast`, `Ui.Confirm`; design canvases visually in Window > UI Editor |
+| Animation | `entity.Play("run")` with `clips` set on the SpriteAnimator |
+

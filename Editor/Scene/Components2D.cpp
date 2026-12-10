@@ -30,6 +30,7 @@ namespace Sage {
             SAGE_FIELD(BoxCollider2D, density),
             SAGE_FIELD(BoxCollider2D, friction),
             SAGE_FIELD(BoxCollider2D, restitution),
+            SAGE_FIELD(BoxCollider2D, isTrigger),
             });
 
         registry.Register<CircleCollider2D>("CircleCollider2D", {
@@ -38,6 +39,7 @@ namespace Sage {
             SAGE_FIELD(CircleCollider2D, density),
             SAGE_FIELD(CircleCollider2D, friction),
             SAGE_FIELD(CircleCollider2D, restitution),
+            SAGE_FIELD(CircleCollider2D, isTrigger),
             });
 
         registry.Register<SpriteAnimator>("SpriteAnimator", {
@@ -48,6 +50,20 @@ namespace Sage {
             SAGE_FIELD(SpriteAnimator, loop),
             SAGE_FIELD(SpriteAnimator, playing),
             SAGE_FIELD(SpriteAnimator, time),
+            SAGE_FIELD(SpriteAnimator, clips),
+            SAGE_FIELD(SpriteAnimator, clip),
+            });
+
+        registry.Register<AudioSource>("AudioSource", {
+            SAGE_FIELD(AudioSource, clip),
+            SAGE_FIELD(AudioSource, volume),
+            SAGE_FIELD(AudioSource, pitch),
+            SAGE_FIELD(AudioSource, loop),
+            SAGE_FIELD(AudioSource, playOnStart),
+            SAGE_FIELD(AudioSource, spatial),
+            SAGE_FIELD(AudioSource, minDistance),
+            SAGE_FIELD(AudioSource, maxDistance),
+            SAGE_FIELD(AudioSource, bus),
             });
 
         registry.Register<Mover>("Mover", {

@@ -5,9 +5,11 @@
 #include "Layer.h"
 
 #include "Core/Log.h"
+#include "Audio/AudioEngine.h"
 #include "Game/DefaultLevel.h"
 #include "UI/ActiveProject.h"
 #include "Game/PlaceholderArt.h"
+#include "Game/LevelPreview.h"
 #include "Game/ScriptAttachments.h"
 #include "Profiler.h"
 #include "Physics2D/Physics2D.h"
@@ -30,6 +32,8 @@
 #include "UI/InputActionsPanel.h"
 #include "UI/Profiler2DPanel.h"
 #include "UI/ScriptBuild.h"
+#include "UI/PlayerSettingsPanel.h"
+#include "UI/UiCanvasPanel.h"
 #include "UI/ScriptingPanel.h"
 
 #include "imgui.h"
@@ -65,6 +69,8 @@
 class PlatformerGame : public Layer {
 public:
     PlatformerGame() : Layer("Platformer") {}
+
+    bool WantsContinuousFrames() const override { return m_playing; }
 
     void OnAttach() override {
         Application& app = GetApp();
@@ -136,6 +142,25 @@ public:
             };
         m_editor = std::make_unique<Sage::EditorShell>(m_repoRoot / "Library" / "Suggestions" / "suggestions.json");
         m_editor->SetFileMenu([this] { DrawFileMenu(); });
+        m_editor->SetEditMenu([this] {
+            const bool has = m_scene && m_scene->FindByGuid(m_editorCtx.selected).id() != 0;
+            if (ImGui::MenuItem("Copy", "Ctrl+C", false, has)) Sage::CopySelected(m_editorCtx);
+            if (ImGui::MenuItem("Paste", "Ctrl+V", false, !m_playing && Sage::CanPaste())) Sage::PasteClipboard(m_editorCtx);
+            if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, has && !m_playing)) Sage::DuplicateSelected(m_editorCtx);
+            if (ImGui::MenuItem("Delete", "Del", false, has && !m_playing)) Sage::DeleteSelected(m_editorCtx);
+            if (ImGui::MenuItem("Deselect", "Esc", false, has)) m_editorCtx.selected = Sage::Guid{};
+            ImGui::Separator();
+            if (ImGui::MenuItem("Player Settings...")) m_editor->OpenPanel("Player Settings", "Edit menu");
+            if (ImGui::MenuItem("Rebuild Level Preview", nullptr, false, !m_playing && !m_project.previewMap.empty())) BuildMapPreview(/*replace=*/true);
+            if (ImGui::BeginMenu("Performance")) {   // the frame rate is uncapped by default; these are for laptops that run hot
+                ApplicationConfig& cfg = GetApp().MutableConfig();
+                bool cap60 = cfg.targetFPS == 60;
+                if (ImGui::MenuItem("Limit to 60 FPS", nullptr, &cap60)) cfg.targetFPS = cap60 ? 60 : 0;
+                bool idle = cfg.idleFPS > 0;
+                if (ImGui::MenuItem("Save power when idle (30 FPS)", nullptr, &idle)) cfg.idleFPS = idle ? 30 : 0;
+                ImGui::EndMenu();
+            }
+        });
 
         // Window > Input Actions edits Scripts/GameScripts/controls.input and binds its actions in the engine.
         // The scripts look the actions up by name (Actions.Jump, Pressed("Jump") ...), so this panel must exist.
@@ -166,6 +191,14 @@ public:
         m_ctx.renderer = m_renderer.get();
         m_ctx.font = &m_font;
         m_ctx.atlas = AtlasGuid();
+        m_ctx.findTexture = [this](const std::string& name) -> TextureAsset* {
+            if (name.empty()) return m_textures->Resolve(AtlasGuid());
+            const Sage::Guid guid = GetApp().GetAssets().GetGuid(std::filesystem::path(name));
+            return guid.IsValid() ? m_textures->Resolve(guid) : nullptr;
+        };
+
+        Sage::AudioEngine::Get().Init();
+        Sage::AudioEngine::Get().SetAssetRoot(assets.Root());
 
         // C# scripting. The game DLL is built into SAGE_SCRIPT_DIR (by the SageScripts CMake target or the Build button).
         const std::filesystem::path scriptDir = Sage::ProjectHost::EngineScriptDir();
@@ -198,6 +231,7 @@ public:
         m_attachments->Load();
         m_attachments->Apply(*m_scene);   // your objects come back with their scripts
         m_scene->UpdateTransforms();
+        BuildMapPreview(/*replace=*/false);
 
         // Editor panels. While stopped the editor is in Edit mode (undo / redo work); while playing, changes apply
         // directly and are discarded on Stop.
@@ -245,6 +279,11 @@ public:
         m_editor->RegisterPanel("Scene", [this] { DrawSceneView(); }, true, kViewFlags, /*noPadding=*/true);
         m_editor->RegisterPanel("Game", [this] { DrawGameView(); }, true, kViewFlags | ImGuiWindowFlags_NoNavInputs,
             /*noPadding=*/true);
+        m_playerSettings = std::make_unique<Sage::PlayerSettingsPanel>(m_project, [this] { ApplyPlayerSettings(); });
+        m_uiCanvas = std::make_unique<Sage::UiCanvasPanel>([this] { return GetApp().GetAssets().Root(); });
+        m_editor->RegisterPanel("UI Editor", [this] { m_uiCanvas->Draw(); }, false);
+        m_editor->RegisterPanel("Player Settings", [this] { m_playerSettings->Draw(); }, false);
+        ApplyPlayerSettings();
         m_editor->RegisterPanel("Scripting", [this] { m_scripting->Draw(); }, true, ImGuiWindowFlags_NoScrollbar);
         if (m_hasLevel) m_editor->RegisterPanel("Platformer", [this] { DrawGameInfo(); }, true);
         m_editor->RegisterPanel("2D Profiler", [this] { m_profiler.DrawContents(); }, false);
@@ -254,7 +293,54 @@ public:
         if (NeedsBuild()) BuildScripts();   // a project that was just opened or created has no compiled scripts yet
     }
 
+    // Nothing is left unsaved: open files are written every couple of seconds and when the window loses focus (and on Play
+    // and on close). Scripts that changed on disk, from here or from another editor, are rebuilt once the changes settle.
+    // Settings the editor uses right away. The rest are read at launch or by the exported game.
+    void ApplyPlayerSettings() {
+        const Sage::PlayerSettings& ps = m_project.player;
+        ApplicationConfig& cfg = GetApp().MutableConfig();
+        cfg.targetFPS = ps.targetFPS;
+        cfg.idleFPS = ps.idleFPS;
+        m_editorCtx.warnMissingScript = ps.warnOnMissingScript;
+    }
+
+    void AutoSaveAndRebuild(float dt) {
+        const bool focused = (SDL_GetWindowFlags(GetApp().GetWindow()) & SDL_WINDOW_INPUT_FOCUS) != 0;
+        if (m_hadFocus && !focused) SaveEditors();
+        m_hadFocus = focused;
+
+        m_autoTimer += dt;
+        if (m_autoTimer < 1.0f) return;
+        m_autoTimer = 0.0f;
+        const Sage::PlayerSettings& ps = m_project.player;
+        if (ps.autoSave && ++m_autoSaveTick % ps.autoSaveSeconds == 0) SaveEditors();
+
+        if (!ps.autoRebuild || m_build.IsRunning() || !NeedsBuild()) { m_settleSeconds = 0.0f; return; }
+        const Stamp now = SourceStamp();
+        if (now == m_failedStamp) return;                      // already tried these exact files: wait for the next edit
+        if (now != m_seenStamp) { m_seenStamp = now; m_settleSeconds = 0.0f; return; }
+        m_settleSeconds += 1.0f;
+        if (m_settleSeconds >= 1.0f) { m_settleSeconds = 0.0f; BuildScripts(); }
+    }
+
+    // Shows the project's map in the Scene view as real objects (under "Level Preview"), so the world is not empty before Play.
+    void BuildMapPreview(bool replace) {
+        if (m_project.previewMap.empty() || !m_scene || m_playing) return;
+        flecs::entity existing = m_scene->FindByName(Sage::kLevelPreviewName);
+        if (existing.id() && !replace) return;
+        const std::filesystem::path file = m_project.AssetsDir() / m_project.previewMap;
+        std::ifstream in(file, std::ios::binary);
+        if (!in) return;
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        auto build = [&] {
+            if (existing.id()) m_scene->DestroyEntity(existing);
+            Sage::BuildLevelPreview(*m_scene, text, AtlasGuid());
+        };
+        if (replace) m_editorCtx.Structural("Rebuild Level Preview", build); else build();
+    }
+
     void OnDetach() override {
+        SaveEditors();
         if (!m_playing && m_attachments && m_scene) m_attachments->SyncFrom(*m_scene);
         GetApp().GetAssets().RemoveListener(m_listener);
         Sage::Log::SetEntrySink(nullptr);   // the console is about to go away
@@ -262,6 +348,7 @@ public:
         m_editor.reset();
         m_systems.reset();
         m_scripts.reset();    // first: runs OnDestroy on the scripts while the scene and physics still exist
+        Sage::AudioEngine::Get().Shutdown();
         m_sprites.reset();
         m_physics.reset();
         m_scene.reset();
@@ -277,11 +364,25 @@ public:
     void OnUpdate(float dt) override {
         SAGE_ZONE_N("Game update");
         PollBuild();
+        AutoSaveAndRebuild(dt);
 
         // The scripts size the camera and the HUD from the Game panel (pixels), not from the whole window.
         m_ctx.screenWidth = m_gameView.w > 1.0f ? m_gameView.w : 1280.0f;
         m_ctx.screenHeight = m_gameView.h > 1.0f ? m_gameView.h : 720.0f;
         m_ctx.pixelDensity = SDL_GetWindowPixelDensity(GetApp().GetWindow());
+
+        // Sound: volumes from Player Settings, the listener follows the camera.
+        {
+            Sage::AudioEngine& audio = Sage::AudioEngine::Get();
+            const Sage::PlayerSettings& ps = m_project.player;
+            const bool windowFocused = (SDL_GetWindowFlags(GetApp().GetWindow()) & SDL_WINDOW_INPUT_FOCUS) != 0;
+            audio.SetBusVolume(Sage::AudioBus::Master, (ps.muteInBackground && !windowFocused) ? 0.0f : ps.masterVolume);
+            audio.SetBusVolume(Sage::AudioBus::Music, ps.musicVolume);
+            audio.SetBusVolume(Sage::AudioBus::Effects, ps.effectsVolume);
+            audio.SetListener(m_camera.position.x, m_camera.position.y);
+            audio.PauseAll(m_playing && m_paused);
+            audio.Update(dt);
+        }
 
         if (m_reloadLevel) {
             m_reloadLevel = false;
@@ -311,12 +412,12 @@ public:
         if (m_playing) {
             constexpr float kStepDt = 1.0f / 60.0f;
             if (!m_paused) {
-                if (m_scripts) m_scripts->Update(dt);   // starts the Platformer script after a (re)load, then runs OnUpdate
-                if (m_systems) m_systems->Update(dt);
+                if (m_scripts) m_scripts->Update(dt);   // starts the Platformer script after a (re)load, then runs OnUpdate (the scripts apply Clock.Scale themselves)
+                if (m_systems) m_systems->Update(dt * Sage::ScriptEngine::TimeScale());   // movers, followers, animations, lifetimes
             }
             else if (m_stepRequested) {               // one frame while paused
                 if (m_physics) {
-                    m_physics->Update(kStepDt);
+                    m_physics->Update(kStepDt, m_project.player.subSteps);
                     if (m_scripts) m_scripts->FixedUpdate(kStepDt);
                 }
                 if (m_scripts) m_scripts->Update(kStepDt);
@@ -324,6 +425,8 @@ public:
             }
         }
         m_stepRequested = false;
+        m_ctx.typedText.clear();   // consumed by the scripts this frame
+        m_ctx.mouseWheel = 0.0f;
         m_scene->UpdateTransforms();
     }
 
@@ -331,7 +434,7 @@ public:
     void OnFixedUpdate(float dt) override {
         if (!m_physics || !m_playing || m_paused) return;
         SAGE_ZONE_N("Game fixed update");
-        m_physics->Update(dt);
+        m_physics->Update(dt * Sage::ScriptEngine::TimeScale(), m_project.player.subSteps);   // Clock.Scale: 0.5 = slow motion, 0 = frozen
         if (m_scripts) m_scripts->FixedUpdate(dt);
     }
 
@@ -373,6 +476,22 @@ public:
             SAGE_LOG_WARN("[editor] paused: an error was logged (Console > Options > Pause on Error)");
         }
         if (!ImGui::GetCurrentContext() || !m_renderer || !m_physics) return;
+
+        {   // The editor's bars turn orange while the game runs, so nobody edits in play mode by mistake.
+            ImGuiStyle& st = ImGui::GetStyle();
+            static ImVec4 baseMenu, baseOverline, baseTitle;
+            static bool haveBase = false;
+            if (!haveBase) {
+                baseMenu = st.Colors[ImGuiCol_MenuBarBg];
+                baseOverline = st.Colors[ImGuiCol_TabSelectedOverline];
+                baseTitle = st.Colors[ImGuiCol_DockingEmptyBg];
+                haveBase = true;
+            }
+            const bool tint = m_playing && m_project.player.tintOnPlay;
+            st.Colors[ImGuiCol_MenuBarBg] = tint ? ImVec4(0.42f, 0.24f, 0.07f, 1.0f) : baseMenu;
+            st.Colors[ImGuiCol_TabSelectedOverline] = tint ? ImVec4(1.0f, 0.6f, 0.1f, 1.0f) : baseOverline;
+            st.Colors[ImGuiCol_DockingEmptyBg] = tint ? ImVec4(0.16f, 0.10f, 0.05f, 1.0f) : baseTitle;
+        }
 
         DrawProjectPopups();
         if (m_startAfterBuild) {   // the build that Play started has finished
@@ -421,7 +540,7 @@ private:
     void RebuildPhysics() {
         if (m_scripts) m_scripts->SetPhysics(nullptr);
         m_physics.reset();   // destroys its Box2D world and bodies
-        m_physics = std::make_unique<Sage::Physics2D>(*m_scene, Sage::Vec2(0.0f, kGravity));
+        m_physics = std::make_unique<Sage::Physics2D>(*m_scene, Sage::Vec2(0.0f, m_project.player.gravityY));
         if (m_scripts) m_scripts->SetPhysics(m_physics.get());
         m_physics->CreateStaticBoxes(m_tileBoxes);
     }
@@ -445,7 +564,7 @@ private:
         if (m_scripts) m_scripts->SetPhysics(nullptr);
         m_physics.reset();
         m_scene->Clear();
-        m_physics = std::make_unique<Sage::Physics2D>(*m_scene, Sage::Vec2(0.0f, kGravity));
+        m_physics = std::make_unique<Sage::Physics2D>(*m_scene, Sage::Vec2(0.0f, m_project.player.gravityY));
         if (m_scripts) m_scripts->SetPhysics(m_physics.get());
         m_physics->CreateStaticBoxes(m_tileBoxes);
         if (stopScripts && m_scripts) m_scripts->Update(0.0f);   // the old scripts notice their entities are gone
@@ -460,6 +579,7 @@ private:
 
         m_ctx.coins = m_ctx.coinsTotal = m_ctx.deaths = 0;
         m_ctx.time = 0.0f;
+        Sage::ScriptEngine::ResetTimeScale();   // a script that set Clock.Scale = 0 must not leave the next run frozen
         m_restoring = false;
     }
 
@@ -491,6 +611,7 @@ private:
     void StartPlay() {
         if (m_playing) return;
         m_console.OnPlayStarted();   // clears the Console when "Clear on Play" is on
+        if (m_project.player.saveOnPlay) SaveEditors();
         SAGE_LOG_INFO("[editor] Play started");
         if (m_scripts) m_scripts->ReloadIfChanged();   // use what was just built
         m_attachments->SyncFrom(*m_scene);
@@ -513,6 +634,8 @@ private:
         m_playing = false;
         m_paused = false;
         m_holdAttach = false;
+        Sage::AudioEngine::Get().StopAll();
+        if (m_systems) m_systems->StopSounds();
         RestoreScene(/*stopScripts=*/true);
         m_editorCtx.mode = Sage::EditorMode::Edit;
         m_editor->Commands().Clear();   // old undo steps may point at entities the run created
@@ -705,6 +828,15 @@ private:
             ImGui::TextUnformatted(latest.c_str());   // clipped by the bar when it is too long
             ImGui::PopStyleColor();
         }
+
+        {   // the frame rate, right-aligned, uncapped: whatever the machine reaches
+            const FrameTime& t = GetApp().GetTime();
+            char fpsText[48];
+            std::snprintf(fpsText, sizeof(fpsText), "%.0f FPS  %.2f ms", t.fps, t.fps > 0.0 ? 1000.0 / t.fps : 0.0);
+            const float w = ImGui::CalcTextSize(fpsText).x;
+            ImGui::SameLine(ImGui::GetWindowWidth() - w - ImGui::GetStyle().WindowPadding.x - 6.0f);
+            ImGui::TextDisabled("%s", fpsText);
+        }
     }
 
     // "C:\...\Scripts\GameScripts\Player.cs(3,7): error" -> "Player.cs(3,7): error"
@@ -858,9 +990,19 @@ private:
 
     // ---- Scene view ----------------------------------------------------------------------------------------------
     void FrameLevel(float aspect) {
-        const float w = static_cast<float>(std::max(1, m_level.tilemap.width));
-        const float h = static_cast<float>(std::max(1, m_level.tilemap.height));
-        m_sceneCamera.position = Sage::Vec2(w * 0.5f, h * 0.5f);
+        float minX = 0.0f, minY = 0.0f, maxX = static_cast<float>(std::max(1, m_level.tilemap.width)), maxY = static_cast<float>(std::max(1, m_level.tilemap.height));
+        if (m_level.tilemap.width <= 0) {   // no built-in level: frame whatever the scene holds
+            bool any = false;
+            m_scene->World().each([&](const Sage::Sprite&, const Sage::WorldTransform& wt) {
+                const float x = wt.matrix[3][0], y = wt.matrix[3][1];
+                if (!any) { minX = maxX = x; minY = maxY = y; any = true; }
+                minX = std::min(minX, x); maxX = std::max(maxX, x); minY = std::min(minY, y); maxY = std::max(maxY, y);
+            });
+            if (!any) { minX = 0.0f; minY = 0.0f; maxX = 20.0f; maxY = 12.0f; }
+            minX -= 0.5f; minY -= 0.5f; maxX += 0.5f; maxY += 0.5f;
+        }
+        const float w = maxX - minX, h = maxY - minY;
+        m_sceneCamera.position = Sage::Vec2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
         m_sceneCamera.orthoHeight = std::max(h, w / std::max(aspect, 0.1f)) + 2.0f;
         m_sceneCameraFramed = true;
     }
@@ -881,29 +1023,50 @@ private:
         return best;
     }
 
+    // Moves every selected object by a world-space delta (a child moves by the same world amount as its parent).
     void MoveSelected(Sage::Vec2 worldDelta) {
-        flecs::entity e = m_scene->FindByGuid(m_editorCtx.selected);
         const Sage::ComponentInfo* info = Sage::ComponentRegistry::Get().Find("Transform");
-        nlohmann::json before;
-        if (e.id() == 0 || !info || !info->toJson(e, before)) return;
+        if (!info) return;
+        std::vector<Sage::MultiSetComponentCommand::Item> items;
+        for (const Sage::Guid& g : Sage::SelectedTopLevel(m_editorCtx)) {
+            flecs::entity e = m_scene->FindByGuid(g);
+            nlohmann::json before;
+            if (e.id() == 0 || !info->toJson(e, before)) continue;
+            items.push_back({ g, before, MovedTransform(e, before, worldDelta) });
+        }
+        m_editorCtx.SetComponentOnMany("Transform", std::move(items), "Move Entity");
+    }
 
-        Sage::Vec2 d = worldDelta;   // the world movement, expressed in the parent's space
+    // `before` with the position shifted by a world-space delta, expressed in the parent's space.
+    static nlohmann::json MovedTransform(flecs::entity e, const nlohmann::json& before, Sage::Vec2 worldDelta) {
+        Sage::Vec2 d = worldDelta;
         const flecs::entity parent = e.parent();
-        if (parent.id() != 0) {
+        if (parent.id() != 0)
             if (const Sage::WorldTransform* pw = parent.try_get<Sage::WorldTransform>()) {
                 const Sage::Vec4 v = glm::inverse(pw->matrix) * Sage::Vec4(worldDelta.x, worldDelta.y, 0.0f, 0.0f);
                 d = Sage::Vec2(v.x, v.y);
             }
-        }
         nlohmann::json after = before;
         after["position"] = nlohmann::json::array({ before["position"][0].get<float>() + d.x,
                                                     before["position"][1].get<float>() + d.y,
                                                     before["position"][2].get<float>() });
-        m_editorCtx.SetComponent(m_editorCtx.selected, "Transform", before, after, "Move Entity");
+        return after;
     }
 
     void DrawSceneView() {
-        ImGui::SetCursorPos(ImVec2(ImGui::GetStyle().ItemSpacing.x, ImGui::GetStyle().ItemSpacing.y));
+        ImGui::SetScrollY(0.0f);   // the view fills the window; never let a few pixels of overflow scroll the toolbar away
+        // The docked window's content starts below its tab bar: offset from where the cursor is, not from 0.
+        ImGui::SetCursorPos(ImVec2(ImGui::GetStyle().ItemSpacing.x, ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y));
+        {   // tool buttons: Q hand, W move, E rotate, R scale
+            static const char* const names[4] = { "Hand (Q)", "Move (W)", "Rotate (E)", "Scale (R)" };
+            for (int t = 0; t < 4; ++t) {
+                const bool on = m_tool == t;
+                if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+                if (ImGui::Button(names[t])) m_tool = t;
+                if (on) ImGui::PopStyleColor();
+                ImGui::SameLine();
+            }
+        }
         ImGui::Checkbox("Colliders", &m_ctx.debugDraw);
         ImGui::SameLine();
         ImGui::Checkbox("Grid", &m_showGrid);
@@ -913,7 +1076,9 @@ private:
         ImGui::SameLine();
         const bool frame = ImGui::Button("Frame level");
         ImGui::SameLine();
-        ImGui::TextDisabled("Pan: right / middle drag, Space or Alt + left drag    Zoom: wheel (Trackpad on: pinch)    Left: select and move%s", m_playing ? "    (playing: edits are discarded on Stop)" : "");
+        bool frameSelected = ImGui::Button("Frame selected (F)");
+        ImGui::SameLine();
+        ImGui::TextDisabled("Pan: right / middle drag, Space or Alt + left drag    Zoom: wheel (Trackpad on: pinch)    Left: select and move    F: frame selected    Ctrl+D: duplicate    Del: delete%s", m_playing ? "    (playing: edits are discarded on Stop)" : "");
         ImGui::SetCursorPosX(0.0f);
 
         ImVec2 size;
@@ -924,13 +1089,23 @@ private:
         else           ImGui::Dummy(size);
 
         ImGui::SetCursorScreenPos(p0);
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);   // keyboard navigation must not scroll the window to "reveal" this huge item
         ImGui::InvisibleButton("##sceneinput", size,
             ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        ImGui::PopItemFlag();
         const bool hovered = ImGui::IsItemHovered();
         const bool active = ImGui::IsItemActive();
         const ImGuiIO& io = ImGui::GetIO();
         const Sage::Vec2 viewport(size.x, size.y);
         const Sage::Vec2 mouse(io.MousePos.x - p0.x, io.MousePos.y - p0.y);
+        if (m_editorCtx.Editing() && ImGui::BeginDragDropTarget()) {   // a prefab dragged from the Project panel
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SAGE_PREFAB")) {
+                const std::string rel(static_cast<const char*>(payload->Data));
+                const Sage::Vec2 at = m_sceneCamera.ScreenToWorld(mouse, viewport);
+                Sage::InstantiatePrefabAsset(m_editorCtx, rel, at.x, at.y, true);
+            }
+            ImGui::EndDragDropTarget();
+        }
 
         const float perPixel = m_sceneCamera.orthoHeight / size.y;
         // A trackpad sends the wheel as two-finger scroll; a pinch arrives as Ctrl + wheel.
@@ -960,19 +1135,229 @@ private:
             Sage::InfiniteDrag::Request();   // the pointer wraps at the window edge so the pan can go on
         }
 
+        // Shortcuts while the pointer is over the Scene view: F frames the selection, Delete removes it,
+        // Ctrl+D duplicates it, Escape deselects.
+        if (hovered && !io.WantTextInput) {
+            if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyCtrl) frameSelected = true;
+            if (!io.KeyCtrl && !ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+                if (ImGui::IsKeyPressed(ImGuiKey_Q, false)) m_tool = 0;
+                if (ImGui::IsKeyPressed(ImGuiKey_W, false)) m_tool = 1;
+                if (ImGui::IsKeyPressed(ImGuiKey_E, false)) m_tool = 2;
+                if (ImGui::IsKeyPressed(ImGuiKey_R, false)) m_tool = 3;
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) m_editorCtx.selected = Sage::Guid{};
+            if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) Sage::DeleteSelected(m_editorCtx);
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)) Sage::DuplicateSelected(m_editorCtx);
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
+                std::vector<Sage::Guid> all;
+                for (flecs::entity e : m_scene->AllEntities()) all.push_back(m_scene->GetGuid(e));
+                m_editorCtx.SetSelection(all);
+            }
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false)) Sage::CopySelected(m_editorCtx);
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) {   // pastes at the pointer
+                const Sage::Vec2 at = m_sceneCamera.ScreenToWorld(mouse, viewport);
+                Sage::PasteClipboard(m_editorCtx, true, at.x, at.y);
+            }
+        }
+        if (frameSelected) {
+            const flecs::entity sel = m_scene->FindByGuid(m_editorCtx.selected);
+            if (const Sage::WorldTransform* wt = sel.id() ? sel.try_get<Sage::WorldTransform>() : nullptr) {
+                m_sceneCamera.position = Sage::Vec2(wt->matrix[3].x, wt->matrix[3].y);
+                m_sceneCamera.orthoHeight = std::clamp(m_sceneCamera.orthoHeight, 1.0f, 12.0f);
+                if (const Sage::Sprite* sp = sel.try_get<Sage::Sprite>())
+                    m_sceneCamera.orthoHeight = std::clamp(std::max(sp->size.x, sp->size.y) * 4.0f, 4.0f, 60.0f);
+            }
+        }
+
+        // ---- tools -------------------------------------------------------------------------------------------------
+        const Sage::Vec2 mouseWorld = m_sceneCamera.ScreenToWorld(mouse, viewport);
+        const flecs::entity selEnt = m_scene->FindByGuid(m_editorCtx.selected);
+        const Sage::WorldTransform* selWt = selEnt.id() ? selEnt.try_get<Sage::WorldTransform>() : nullptr;
+        const Sage::Vec2 selPos = selWt ? Sage::Vec2(selWt->matrix[3][0], selWt->matrix[3][1]) : Sage::Vec2(0, 0);
+        const bool canGizmo = selWt && m_tool >= 1 && m_editorCtx.Editing();
+
+        m_gizmoHover = (canGizmo && hovered && m_gizmoDrag == 0 && !m_panningLeft) ? HitGizmo(mouseWorld, selPos, perPixel) : 0;
+        if (m_tool == 0 && hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !m_panningLeft) {
-            const flecs::entity hit = PickEntity(m_sceneCamera.ScreenToWorld(mouse, viewport));
-            m_editorCtx.selected = hit.id() != 0 ? m_scene->GetGuid(hit) : Sage::Guid{};
-            m_movingSelection = hit.id() != 0;
+            if (m_tool == 0) {
+                // hand: left drag pans (below)
+            } else if (canGizmo && m_gizmoHover != 0) {
+                BeginGizmoDrag(m_gizmoHover, mouseWorld, selPos);
+            } else {
+                const flecs::entity hit = PickEntity(mouseWorld);
+                const bool additive = io.KeyCtrl || io.KeySuper || io.KeyShift;   // Ctrl / Cmd / Shift: add to or remove from the selection
+                const Sage::Guid hitGuid = hit.id() != 0 ? m_scene->GetGuid(hit) : Sage::Guid{};
+                if (hit.id() == 0) {
+                    if (!additive) m_editorCtx.selected = Sage::Guid{};
+                    m_marquee = true;   // dragging on empty space draws a selection box
+                    m_marqueeStartScreen = io.MousePos;
+                    m_marqueeStartWorld = mouseWorld;
+                    m_movingSelection = false;
+                } else if (additive) {
+                    m_editorCtx.ToggleSelect(hitGuid);
+                    m_movingSelection = false;
+                } else {
+                    if (!m_editorCtx.IsSelected(hitGuid)) m_editorCtx.selected = hitGuid;   // clicking inside a group keeps the group, so it can be dragged
+                    m_movingSelection = m_tool == 1 && m_editorCtx.Editing();               // dragging the object itself moves it with the Move tool
+                }
+            }
+        }
+        if (m_tool == 0 && active && !m_panningLeft && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+            m_sceneCamera.position.x -= io.MouseDelta.x * perPixel;
+            m_sceneCamera.position.y += io.MouseDelta.y * perPixel;
+            Sage::InfiniteDrag::Request();
+        }
+        if (m_gizmoDrag != 0) {
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Left) && selWt) ApplyGizmoDrag(mouseWorld, io.KeyCtrl);
+            else { m_gizmoDrag = 0; Sage::EndEditorGesture(); }   // the whole drag is one undo step
         }
         if (m_movingSelection && !m_panningLeft && active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) &&
             (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
             MoveSelected(Sage::Vec2(io.MouseDelta.x * perPixel, -io.MouseDelta.y * perPixel));
         }
+        if (m_marquee) {
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddRectFilled(m_marqueeStartScreen, io.MousePos, IM_COL32(60, 140, 220, 40));
+                dl->AddRect(m_marqueeStartScreen, io.MousePos, IM_COL32(90, 170, 255, 220));
+            } else {
+                m_marquee = false;
+                const Sage::Vec2 lo(std::min(m_marqueeStartWorld.x, mouseWorld.x), std::min(m_marqueeStartWorld.y, mouseWorld.y));
+                const Sage::Vec2 hi(std::max(m_marqueeStartWorld.x, mouseWorld.x), std::max(m_marqueeStartWorld.y, mouseWorld.y));
+                if (hi.x - lo.x > perPixel * 3.0f || hi.y - lo.y > perPixel * 3.0f) {   // a plain click is not a box
+                    std::vector<Sage::Guid> picked;
+                    if (io.KeyCtrl || io.KeySuper || io.KeyShift) picked = m_editorCtx.Selection();
+                    for (flecs::entity e : m_scene->AllEntities()) {
+                        const Sage::WorldTransform* wt = e.try_get<Sage::WorldTransform>();
+                        if (!wt) continue;
+                        Sage::Vec2 half(0.0f, 0.0f);
+                        if (const Sage::Sprite* sp = e.try_get<Sage::Sprite>())
+                            half = Sage::Vec2(sp->size.x * std::hypot(wt->matrix[0][0], wt->matrix[0][1]),
+                                              sp->size.y * std::hypot(wt->matrix[1][0], wt->matrix[1][1])) * 0.5f;
+                        const float cx = wt->matrix[3][0], cy = wt->matrix[3][1];
+                        if (cx + half.x < lo.x || cx - half.x > hi.x || cy + half.y < lo.y || cy - half.y > hi.y) continue;   // outside the box
+                        const Sage::Guid g = m_scene->GetGuid(e);
+                        if (std::find(picked.begin(), picked.end(), g) == picked.end()) picked.push_back(g);
+                    }
+                    m_editorCtx.SetSelection(picked);
+                }
+            }
+        }
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && m_movingSelection) {
             m_movingSelection = false;
             Sage::EndEditorGesture();   // the whole drag is one undo step
         }
+    }
+
+    // ---- gizmos (Move / Rotate / Scale handles) ----------------------------------------------------------------------
+    // Handle ids: 1 = X axis, 2 = Y axis, 3 = free move / uniform scale, 4 = rotation ring.
+    static constexpr float kArmPx = 70.0f, kRingPx = 60.0f;
+
+    int HitGizmo(Sage::Vec2 m, Sage::Vec2 pos, float pp) const {
+        const float arm = kArmPx * pp;
+        const Sage::Vec2 d = m - pos;
+        if (m_tool == 2) {
+            const float r = std::hypot(d.x, d.y);
+            return std::fabs(r - kRingPx * pp) <= 8.0f * pp ? 4 : 0;
+        }
+        if (std::fabs(d.x) <= 9.0f * pp && std::fabs(d.y) <= 9.0f * pp) return 3;
+        if (std::hypot(d.x - arm, d.y) <= 12.0f * pp || (std::fabs(d.y) <= 6.0f * pp && d.x > 0 && d.x < arm)) return 1;
+        if (std::hypot(d.x, d.y - arm) <= 12.0f * pp || (std::fabs(d.x) <= 6.0f * pp && d.y > 0 && d.y < arm)) return 2;
+        return 0;
+    }
+
+    void BeginGizmoDrag(int handle, Sage::Vec2 mouseWorld, Sage::Vec2 pos) {
+        const Sage::ComponentInfo* info = Sage::ComponentRegistry::Get().Find("Transform");
+        if (!info) return;
+        m_gizmoStarts.clear();
+        for (const Sage::Guid& g : Sage::SelectedTopLevel(m_editorCtx)) {   // the whole selection moves / turns / scales together
+            flecs::entity e = m_scene->FindByGuid(g);
+            nlohmann::json j;
+            if (e.id() != 0 && info->toJson(e, j)) m_gizmoStarts.emplace_back(g, std::move(j));
+        }
+        if (m_gizmoStarts.empty()) return;
+        m_gizmoDrag = handle;
+        m_gizmoStartMouse = mouseWorld;
+        m_gizmoPivot = pos;
+        m_gizmoStartAngle = std::atan2(mouseWorld.y - pos.y, mouseWorld.x - pos.x);
+        const Sage::Vec2 d = mouseWorld - pos;
+        m_gizmoStartDist = handle == 1 ? d.x : handle == 2 ? d.y : std::hypot(d.x, d.y);
+        if (std::fabs(m_gizmoStartDist) < 1e-3f) m_gizmoStartDist = 1.0f;
+    }
+
+    void ApplyGizmoDrag(Sage::Vec2 mouseWorld, bool snap) {
+        const Sage::ComponentInfo* info = Sage::ComponentRegistry::Get().Find("Transform");
+        if (!info || m_gizmoStarts.empty()) return;
+        const auto snapTo = [&](float v, float step) { return snap ? std::round(v / step) * step : v; };
+
+        // What the drag means, the same for every selected object.
+        Sage::Vec2 worldDelta(0, 0);
+        float angle = 0.0f, factor = 1.0f;
+        if (m_tool == 1) {
+            Sage::Vec2 d = mouseWorld - m_gizmoStartMouse;
+            if (m_gizmoDrag == 1) d.y = 0.0f;
+            if (m_gizmoDrag == 2) d.x = 0.0f;
+            Sage::Vec2 p = m_gizmoPivot + d;   // snapping moves the primary object onto the grid; the others keep their distance to it
+            if (m_gizmoDrag != 2) p.x = snapTo(p.x, 0.5f);
+            if (m_gizmoDrag != 1) p.y = snapTo(p.y, 0.5f);
+            worldDelta = p - m_gizmoPivot;
+        }
+        else if (m_tool == 2) {
+            angle = std::atan2(mouseWorld.y - m_gizmoPivot.y, mouseWorld.x - m_gizmoPivot.x) - m_gizmoStartAngle;
+            if (snap) angle = std::round(angle / (3.14159265f / 12.0f)) * (3.14159265f / 12.0f);   // 15 degree steps
+        }
+        else if (m_tool == 3) {
+            const Sage::Vec2 d = mouseWorld - m_gizmoPivot;
+            const float cur = m_gizmoDrag == 1 ? d.x : m_gizmoDrag == 2 ? d.y : std::hypot(d.x, d.y);
+            factor = std::max(0.02f, cur / m_gizmoStartDist);
+        }
+
+        std::vector<Sage::MultiSetComponentCommand::Item> items;
+        for (const auto& [guid, start] : m_gizmoStarts) {
+            flecs::entity e = m_scene->FindByGuid(guid);
+            nlohmann::json before;
+            if (e.id() == 0 || !info->toJson(e, before)) continue;
+            nlohmann::json after = start;
+            if (m_tool == 1) {
+                after = MovedTransform(e, start, worldDelta);
+            }
+            else if (m_tool == 2) {   // each object turns around its own centre
+                const Sage::Quat q0(start["rotation"][3].get<float>(), start["rotation"][0].get<float>(),
+                                    start["rotation"][1].get<float>(), start["rotation"][2].get<float>());
+                const Sage::Quat q = glm::normalize(glm::angleAxis(angle, Sage::Vec3(0, 0, 1)) * q0);
+                after["rotation"] = nlohmann::json::array({ q.x, q.y, q.z, q.w });
+            }
+            else if (m_tool == 3) {
+                float sx = start["scale"][0].get<float>(), sy = start["scale"][1].get<float>();
+                if (m_gizmoDrag != 2) sx = snapTo(sx * factor, 0.1f);
+                if (m_gizmoDrag != 1) sy = snapTo(sy * factor, 0.1f);
+                after["scale"] = nlohmann::json::array({ sx, sy, start["scale"][2].get<float>() });
+            }
+            items.push_back({ guid, before, after });
+        }
+        m_editorCtx.SetComponentOnMany("Transform", std::move(items), m_tool == 1 ? "Move Entity" : m_tool == 2 ? "Rotate Entity" : "Scale Entity");
+    }
+
+    void DrawGizmo(Sage::Vec2 pos, float pp) {
+        const Sage::Vec4 red(0.95f, 0.3f, 0.3f, 1.0f), green(0.4f, 0.9f, 0.4f, 1.0f), blue(0.4f, 0.65f, 1.0f, 1.0f), yellow(1.0f, 0.9f, 0.2f, 1.0f);
+        const auto col = [&](int id, const Sage::Vec4& c) { return (m_gizmoDrag == id || (m_gizmoDrag == 0 && m_gizmoHover == id)) ? yellow : c; };
+        const float arm = kArmPx * pp, t = 2.0f * pp, h = 5.0f * pp;
+        if (m_tool == 2) {
+            const float r = kRingPx * pp;
+            const int n = 64;
+            for (int i = 0; i < n; ++i) {
+                const float a0 = 6.2831853f * i / n, a1 = 6.2831853f * (i + 1) / n;
+                m_renderer->DrawLine(Sage::Vec2(pos.x + r * std::cos(a0), pos.y + r * std::sin(a0)),
+                                     Sage::Vec2(pos.x + r * std::cos(a1), pos.y + r * std::sin(a1)), t, col(4, blue), 101);
+            }
+            return;
+        }
+        m_renderer->DrawLine(pos, Sage::Vec2(pos.x + arm, pos.y), t, col(1, red), 101);
+        m_renderer->DrawLine(pos, Sage::Vec2(pos.x, pos.y + arm), t, col(2, green), 101);
+        m_renderer->DrawQuad(Sage::Vec2(pos.x + arm, pos.y), Sage::Vec2(h * 2, h * 2), m_tool == 1 ? 0.7853982f : 0.0f, col(1, red), 102);
+        m_renderer->DrawQuad(Sage::Vec2(pos.x, pos.y + arm), Sage::Vec2(h * 2, h * 2), m_tool == 1 ? 0.7853982f : 0.0f, col(2, green), 102);
+        m_renderer->DrawQuad(pos, Sage::Vec2(h * 1.8f, h * 1.8f), 0.0f, col(3, Sage::Vec4(0.9f, 0.9f, 0.9f, 1.0f)), 102);
     }
 
     void RenderSceneView(RHI::CommandList& cmd) {
@@ -1018,24 +1403,29 @@ private:
     }
 
     void DrawSelection(float h) {
-        const flecs::entity e = m_scene->FindByGuid(m_editorCtx.selected);
-        if (e.id() == 0) return;
-        const Sage::WorldTransform* wt = e.try_get<Sage::WorldTransform>();
-        if (!wt) return;
-
         const float perPixel = m_sceneCamera.orthoHeight / h;
-        const Sage::Vec4 orange(1.0f, 0.6f, 0.1f, 1.0f);
-        const Sage::Vec2 pos(wt->matrix[3][0], wt->matrix[3][1]);
-        if (const Sage::Sprite* sprite = e.try_get<Sage::Sprite>()) {
-            const float angle = std::atan2(wt->matrix[0][1], wt->matrix[0][0]);
-            const Sage::Vec2 size(sprite->size.x * std::hypot(wt->matrix[0][0], wt->matrix[0][1]),
-                sprite->size.y * std::hypot(wt->matrix[1][0], wt->matrix[1][1]));
-            m_renderer->DrawRect(pos, size, angle, perPixel * 2.5f, orange, 100);
-        }
-        else {
-            const float arm = perPixel * 10.0f;
-            m_renderer->DrawLine(Sage::Vec2(pos.x - arm, pos.y), Sage::Vec2(pos.x + arm, pos.y), perPixel * 2.0f, orange, 100);
-            m_renderer->DrawLine(Sage::Vec2(pos.x, pos.y - arm), Sage::Vec2(pos.x, pos.y + arm), perPixel * 2.0f, orange, 100);
+        const std::vector<Sage::Guid> all = m_editorCtx.Selection();
+        for (const Sage::Guid& g : all) {
+            const bool primary = g == m_editorCtx.selected;
+            const flecs::entity e = m_scene->FindByGuid(g);
+            if (e.id() == 0) continue;
+            const Sage::WorldTransform* wt = e.try_get<Sage::WorldTransform>();
+            if (!wt) continue;
+
+            const Sage::Vec4 orange = primary ? Sage::Vec4(1.0f, 0.6f, 0.1f, 1.0f) : Sage::Vec4(1.0f, 0.8f, 0.45f, 0.9f);   // the primary is the strongest
+            const Sage::Vec2 pos(wt->matrix[3][0], wt->matrix[3][1]);
+            if (const Sage::Sprite* sprite = e.try_get<Sage::Sprite>()) {
+                const float angle = std::atan2(wt->matrix[0][1], wt->matrix[0][0]);
+                const Sage::Vec2 size(sprite->size.x * std::hypot(wt->matrix[0][0], wt->matrix[0][1]),
+                    sprite->size.y * std::hypot(wt->matrix[1][0], wt->matrix[1][1]));
+                m_renderer->DrawRect(pos, size, angle, perPixel * (primary ? 2.5f : 1.8f), orange, 100);
+            }
+            else {
+                const float arm = perPixel * 10.0f;
+                m_renderer->DrawLine(Sage::Vec2(pos.x - arm, pos.y), Sage::Vec2(pos.x + arm, pos.y), perPixel * 2.0f, orange, 100);
+                m_renderer->DrawLine(Sage::Vec2(pos.x, pos.y - arm), Sage::Vec2(pos.x, pos.y + arm), perPixel * 2.0f, orange, 100);
+            }
+            if (primary && m_tool >= 1 && m_editorCtx.Editing()) DrawGizmo(pos, perPixel);
         }
     }
 
@@ -1054,6 +1444,26 @@ private:
 
         if (m_playing && m_gameRT) {
             ImGui::Image(ImTextureRef(TextureId(m_gameRT.get())), size);
+
+            // Pointer and typed characters for the in-game UI (pixels of the game screen, origin at the bottom-left).
+            ImGuiIO& io = ImGui::GetIO();
+            const ImVec2 mp = io.MousePos;
+            m_ctx.mouseX = (mp.x - p0.x) * io.DisplayFramebufferScale.x;
+            m_ctx.mouseY = m_gameView.h - (mp.y - p0.y) * io.DisplayFramebufferScale.y;
+            m_ctx.mouseInside = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) || m_gameFocused;
+            m_ctx.mouseInside = m_ctx.mouseInside && mp.x >= p0.x && mp.y >= p0.y && mp.x < p0.x + size.x && mp.y < p0.y + size.y;
+            if (m_ctx.mouseInside) m_ctx.mouseWheel += io.MouseWheel;
+            // SDL only reports typed characters while text input is on; the in-game text fields need them.
+            if (m_gameFocused && !SDL_TextInputActive(GetApp().GetWindow())) SDL_StartTextInput(GetApp().GetWindow());
+            if (m_gameFocused)
+                for (int i = 0; i < io.InputQueueCharacters.Size; ++i) {
+                    const ImWchar c = io.InputQueueCharacters[i];
+                    if (c < 32 || c == 127) continue;
+                    const uint32_t cp = c;
+                    if (cp < 0x80) m_ctx.typedText += static_cast<char>(cp);
+                    else if (cp < 0x800) { m_ctx.typedText += static_cast<char>(0xC0 | (cp >> 6)); m_ctx.typedText += static_cast<char>(0x80 | (cp & 0x3F)); }
+                    else { m_ctx.typedText += static_cast<char>(0xE0 | (cp >> 12)); m_ctx.typedText += static_cast<char>(0x80 | ((cp >> 6) & 0x3F)); m_ctx.typedText += static_cast<char>(0x80 | (cp & 0x3F)); }
+                }
         }
         else {
             ImGui::Dummy(size);
@@ -1082,8 +1492,8 @@ private:
         RHI::RenderPassDesc pass;
         pass.colorCount = 1;
         pass.colors[0].texture = m_gameRT.get();
-        pass.colors[0].clearColor[0] = 0.18f; pass.colors[0].clearColor[1] = 0.36f;
-        pass.colors[0].clearColor[2] = 0.62f; pass.colors[0].clearColor[3] = 1.0f;
+        pass.colors[0].clearColor[0] = m_project.player.background[0]; pass.colors[0].clearColor[1] = m_project.player.background[1];
+        pass.colors[0].clearColor[2] = m_project.player.background[2]; pass.colors[0].clearColor[3] = 1.0f;
         cmd.BeginRenderPass(pass);
 
         m_renderer->Begin(cmd, m_camera, fw, fh);   // world
@@ -1273,7 +1683,10 @@ private:
     Sage::ScriptBuild                   m_build;
     std::unique_ptr<Sage::ScriptAttachments> m_attachments;
     std::filesystem::path               m_scriptsDir;
-    Stamp                               m_builtStamp, m_buildingStamp, m_failedStamp;
+    Stamp                               m_builtStamp, m_buildingStamp, m_failedStamp, m_seenStamp;
+    float                               m_autoTimer = 0.0f, m_settleSeconds = 0.0f;
+    int                                 m_autoSaveTick = 0;
+    bool                                m_hadFocus = true;
     std::set<Sage::Guid>                m_authored;        // the objects that existed when Play was pressed
     float                               m_syncTimer = 0.0f;
     bool                                m_playWhenBuilt = false;
@@ -1289,6 +1702,8 @@ private:
     bool                             m_reloadLevel = false;
 
     Sage::EditorProject              m_project;
+    std::unique_ptr<Sage::PlayerSettingsPanel> m_playerSettings;
+    std::unique_ptr<Sage::UiCanvasPanel> m_uiCanvas;
     bool                             m_hasLevel = false;   // the project ships Assets/Levels/level1.txt (Platformer sample)
     Sage::ProjectHost::FolderPick    m_folderPick, m_newFolderPick;
     std::filesystem::path            m_pendingOpen;
@@ -1306,6 +1721,14 @@ private:
     bool                             m_sceneCameraFramed = false;
     bool                             m_showGrid = true;
     bool                             m_movingSelection = false;
+    int            m_tool = 1;                 // 0 hand, 1 move, 2 rotate, 3 scale
+    int            m_gizmoDrag = 0, m_gizmoHover = 0;
+    Sage::Vec2     m_gizmoStartMouse{ 0, 0 }, m_gizmoPivot{ 0, 0 };
+    float          m_gizmoStartAngle = 0.0f, m_gizmoStartDist = 1.0f;
+    std::vector<std::pair<Sage::Guid, nlohmann::json>> m_gizmoStarts;   // the Transform of every selected object when the drag began
+    bool           m_marquee = false;            // box select in progress
+    ImVec2         m_marqueeStartScreen{ 0, 0 };
+    Sage::Vec2     m_marqueeStartWorld{ 0, 0 };
     bool                             m_panningLeft = false;   // Space / Alt + left drag pans instead of selecting
     bool                             m_trackpadNav = false;   // scroll pans, pinch zooms
     Sage::ScriptGameContext          m_ctx;           // shared with the C# scripts

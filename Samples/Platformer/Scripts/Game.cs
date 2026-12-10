@@ -20,6 +20,8 @@ public sealed class Game : Script
     public int CoinsTotal { get; private set; }
     public int Deaths { get; private set; }
     public bool Won { get; private set; }
+    /// <summary>The world's vertical gravity right now (changes with the low-gravity toggle).</summary>
+    public float CurrentGravity => _lowGravity ? Settings.Gravity * Settings.LowGravityScale : Settings.Gravity;
 
     LevelBuilder.Result? _level;
     Entity _pet;
@@ -40,6 +42,8 @@ public sealed class Game : Script
     /// <summary>Throws the level away and builds it again from the map file (so edits to the map show up).</summary>
     public void Restart()
     {
+        Entity preview = Find("Level Preview");   // the editor's stand-in for the level, replaced by the live one
+        if (preview.Exists) preview.Destroy();
         if (_level is not null) foreach (Entity e in _level.Spawned) if (e.Exists) e.Destroy();
         if (Player.Exists) Player.Destroy();
         if (_pet.Exists) _pet.Destroy();
@@ -65,22 +69,25 @@ public sealed class Game : Script
         Print($"Level built: {LevelSize.X}x{LevelSize.Y}, {CoinsTotal} coins, {_level.Spawned.Count} objects, {BodyCount()} physics bodies");
     }
 
-    public void AddCoin() { Coins++; Effects.Burst(Player.Position(), 1f, 0.85f, 0.2f, 6); }
+    public void AddCoin() { Coins++; Sound.Play("coin", 0.7f); Effects.Burst(Player.Position(), 1f, 0.85f, 0.2f, 6); }
 
     public void Die()
     {
         if (Won) return;
         Deaths++;
+        Sound.Play("hurt", 0.8f);
         Effects.Burst(Player.Position(), 1f, 0.3f, 0.25f, 16);
         Rumble(0.8f, 0.25f);
         Player.Teleport(_level!.PlayerStart.X, _level.PlayerStart.Y);
     }
 
-    public void Win() { if (Won) return; Won = true; Effects.Burst(Player.Position(), 1f, 0.95f, 0.3f, 30); Rumble(0.5f, 0.5f); }
+    public void Win() { if (Won) return; Won = true; Sound.Play("win"); Effects.Burst(Player.Position(), 1f, 0.95f, 0.3f, 30); Rumble(0.5f, 0.5f); }
 
     void Update()
     {
         _clock += DeltaTime();
+        if (Pressed("F6") && !Ui.WantsKeyboard) UiTour.Toggle();
+        if (Pressed("F7") && !Ui.WantsKeyboard) PauseMenu.Toggle();
         if (Actions.Restart.Pressed) Restart();
         if (Actions.ShowColliders.Pressed) ToggleDebugDraw();
         if (Actions.CrateRain.Pressed) CrateRain(60);
@@ -89,7 +96,7 @@ public sealed class Game : Script
         if (Actions.LowGravity.Pressed)
         {
             _lowGravity = !_lowGravity;
-            SetGravity(0f, _lowGravity ? Settings.Gravity * 0.35f : Settings.Gravity);
+            SetGravity(0f, CurrentGravity);
         }
         UpdateCamera();
     }
@@ -139,7 +146,7 @@ public sealed class Game : Script
 
         if (ShowHints)
         {
-            const string hint = "A/D move   Space jump   Shift dash   R restart   F1 colliders   F2 crates   F4 pet   F5 low gravity";
+            const string hint = "A/D move   Space jump   Shift dash   R restart   F1 colliders   F2 crates   F4 pet   F5 low gravity   F6 UI tour   F7 menu";
             DrawText(hint, pad + 1f, pad + size * 0.6f - 1f, size * 0.6f, shadow, 9);
             DrawText(hint, pad, pad + size * 0.6f, size * 0.6f, new Vector4(1f, 1f, 1f, 0.85f), 10);
         }

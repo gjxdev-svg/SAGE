@@ -12,4 +12,8 @@
     <RollForward>LatestMajor</RollForward>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="SageScriptTests" />
+  </ItemGroup>
+
 </Project>

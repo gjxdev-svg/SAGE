@@ -1,7 +1,7 @@
 /// <summary>The player: run, jump (with coyote time and a jump buffer), dash, stomp enemies, die on spikes.</summary>
 public sealed class Player : Script
 {
-    float _coyote, _jumpBuffer, _dashTime, _facing = 1f, _squash;
+    float _coyote, _jumpBuffer, _jumpHold, _dashTime, _facing = 1f, _squash;
     bool _wasGrounded;
 
     void Update()
@@ -47,14 +47,22 @@ public sealed class Player : Script
         if (_jumpBuffer > 0f && _coyote > 0f && !game.Won)
         {
             v.Y = cfg.JumpSpeed;
-            _jumpBuffer = 0f; _coyote = 0f;
+            Sound.PlayVaried("jump", 0.6f);
+            _jumpBuffer = 0f; _coyote = 0f; _jumpHold = cfg.JumpHoldTime;
             _squash = -0.2f;   // stretch tall
         }
-        if (v.Y > 0f && !Actions.Jump.Held) v.Y *= 0.85f;   // let go early = shorter jump
+
+        // Rising: release (or run out of hold time) and the jump is cut short. Falling: pull down harder.
+        _jumpHold -= dt;
+        if (v.Y > 0f && (!Actions.Jump.Held || _jumpHold <= 0f)) v.Y *= 0.85f;
+        else if (v.Y < 0f) v.Y += game.CurrentGravity * (cfg.FallMultiplier - 1f) * dt;
 
         SetVelocity(v.X, v.Y);
         if (Position().Y < -6f) game.Die();   // fell into a pit
     }
+
+    /// <summary>The flag is a trigger zone: walking into it finishes the level.</summary>
+    void OnTriggerEnter2D(Entity other) { if (other.Is("Goal")) Game.Current?.Win(); }
 
     /// <summary>Called by the engine when this object starts touching another one.</summary>
     void Hit(Entity other)

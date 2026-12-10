@@ -1,10 +1,12 @@
 // Put this file in Editor/UI/EditorPanels.cpp
+#include "Scene/Prefab.h"
 #include "UI/EditorPanels.h"
 
 #include "Scene/ComponentState.h"
 #include "Scene/Components.h"
 #include "Scene/Reflection.h"
 #include "Scene/ScriptComponent.h"
+#include "Scene/VisualScript/ScriptFiles.h"
 #include "UI/ReflectionUI.h"
 #include "UI/InfiniteDrag.h"
 
@@ -16,6 +18,7 @@
 #include <vector>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <chrono>
@@ -52,6 +55,7 @@ namespace Sage {
 
         struct HierarchyState {
             Guid renaming;
+            std::vector<Guid> order;   // the rows drawn this frame, top to bottom (Shift-click selects a range of them)
             char renameBuffer[128] = {};
             bool focusRename = false;
             char filter[64] = {};
@@ -96,9 +100,11 @@ namespace Sage {
             const Guid guid = scene.GetGuid(e);
             const std::vector<flecs::entity> children = scene.Children(e);
 
-            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
+            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+            if (std::strcmp(DisplayName(e), "Level Preview") != 0) flags |= ImGuiTreeNodeFlags_DefaultOpen;   // hundreds of tiles stay folded
             if (children.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
-            if (guid == ctx.selected) flags |= ImGuiTreeNodeFlags_Selected;
+            if (ctx.IsSelected(guid)) flags |= ImGuiTreeNodeFlags_Selected;
+            g_hier.order.push_back(guid);
 
             ImGui::PushID(static_cast<int>(std::hash<Guid>{}(guid) & 0x7fffffff));
 
@@ -130,7 +136,22 @@ namespace Sage {
                 open = ImGui::TreeNodeEx("##node", flags, "%s", DisplayName(e));
                 if (inactive) ImGui::PopStyleColor();
 
-                if (ImGui::IsItemClicked(ImGuiMouseButton_Left) || ImGui::IsItemClicked(ImGuiMouseButton_Right)) ctx.selected = guid;
+                const bool leftClick = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+                if (leftClick || ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                    const ImGuiIO& io = ImGui::GetIO();
+                    if (leftClick && (io.KeyCtrl || io.KeySuper)) ctx.ToggleSelect(guid);         // Ctrl / Cmd: add or remove one
+                    else if (leftClick && io.KeyShift && ctx.selected.IsValid()) {                // Shift: everything between the last pick and this row
+                        const auto& o = g_hier.order;
+                        const auto a = std::find(o.begin(), o.end(), ctx.selected), b = std::find(o.begin(), o.end(), guid);
+                        if (a != o.end() && b != o.end()) {
+                            std::vector<Guid> range(std::min(a, b), std::max(a, b) + 1);
+                            ctx.SetSelection(range);
+                            ctx.selected = guid; ctx.multiPrimary = guid;                          // clicked row is the primary
+                        } else ctx.selected = guid;
+                    }
+                    else if (!ctx.IsSelected(guid)) ctx.selected = guid;                          // right-click on a selected row keeps the group
+                    else if (leftClick) ctx.selected = guid;
+                }
                 if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ctx.Editing()) BeginRename(e, guid);
 
                 if (ImGui::BeginPopupContextItem("node_menu")) {
@@ -140,12 +161,14 @@ namespace Sage {
                     }
                     ImGui::Separator();
                     if (ImGui::MenuItem("Rename", "F2", false, ctx.Editing())) BeginRename(e, guid);
+                    if (ImGui::MenuItem("Copy", "Ctrl+C", false, true)) CopySelected(ctx);
+                    if (ImGui::MenuItem("Paste", "Ctrl+V", false, ctx.Editing() && CanPaste())) deferred = [&ctx] { PasteClipboard(ctx); };
+                    if (ImGui::MenuItem("Save as Prefab", nullptr, false, ctx.Editing() && ctx.assets != nullptr))
+                        deferred = [&ctx, guid] { SaveAsPrefab(ctx, guid); };
+                    if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, ctx.Editing())) deferred = [&ctx] { DuplicateSelected(ctx); };
                     ImGui::Separator();
                     if (ImGui::MenuItem("Delete", "Del", false, ctx.Editing())) {
-                        deferred = [&ctx, guid] {
-                            ctx.Structural("Delete Entity", [&] { ctx.scene->DestroyEntity(ctx.scene->FindByGuid(guid)); });
-                            if (!ctx.scene->FindByGuid(ctx.selected).id()) ctx.selected = Guid{};
-                            };
+                        deferred = [&ctx] { DeleteSelected(ctx); };
                     }
                     ImGui::EndPopup();
                 }
@@ -183,12 +206,164 @@ namespace Sage {
                 if (Lower(DisplayName(e)).find(filter) == std::string::npos) continue;
                 const Guid guid = scene.GetGuid(e);
                 ImGui::PushID(static_cast<int>(std::hash<Guid>{}(guid) & 0x7fffffff));
-                if (ImGui::Selectable(DisplayName(e), guid == ctx.selected)) ctx.selected = guid;
+                if (ImGui::Selectable(DisplayName(e), ctx.IsSelected(guid))) {
+                    const ImGuiIO& io = ImGui::GetIO();
+                    if (io.KeyCtrl || io.KeySuper) ctx.ToggleSelect(guid); else ctx.selected = guid;
+                }
                 ImGui::PopID();
             }
         }
 
     } // namespace
+
+    namespace {
+        flecs::entity CopyEntityRec(Scene& scene, flecs::entity src, flecs::entity parent, int depth, const char* suffix) {
+            if (depth > 32) return flecs::entity{};
+            const Name* n = src.try_get<Name>();
+            flecs::entity dst = scene.CreateEntity((n ? n->value : std::string()) + suffix, parent);
+            for (const ComponentInfo& info : ComponentRegistry::Get().All()) {
+                if (info.name == "Identity" || info.name == "Name" || info.name == "WorldTransform") continue;
+                if (!info.has(src)) continue;
+                nlohmann::json j;
+                if (info.toJson(src, j)) info.fromJson(dst, j);
+            }
+            for (flecs::entity child : scene.Children(src)) CopyEntityRec(scene, child, dst, depth + 1, "");
+            return dst;
+        }
+    }
+
+    // The selected objects without any whose parent is selected too (acting on the parent already covers them).
+    std::vector<Guid> SelectedTopLevel(EditorContext& ctx) {
+        std::vector<Guid> out;
+        if (!ctx.scene) return out;
+        const std::vector<Guid> all = ctx.Selection();
+        for (const Guid& g : all) {
+            flecs::entity e = ctx.scene->FindByGuid(g);
+            if (!e.id()) continue;
+            bool covered = false;
+            for (flecs::entity p = e.parent(); p.id() && !covered; p = p.parent())
+                covered = std::find(all.begin(), all.end(), ctx.scene->GetGuid(p)) != all.end();
+            if (!covered) out.push_back(g);
+        }
+        return out;
+    }
+
+    bool DuplicateSelected(EditorContext& ctx) {
+        if (!ctx.scene || !ctx.Editing()) return false;
+        const std::vector<Guid> sources = SelectedTopLevel(ctx);
+        if (sources.empty()) return false;
+        std::vector<Guid> created;
+        const bool done = ctx.Structural("Duplicate Entity", [&] {
+            for (const Guid& g : sources) {
+                flecs::entity s2 = ctx.scene->FindByGuid(g);
+                if (!s2.id()) continue;
+                const flecs::entity parent = s2.parent();
+                flecs::entity copy = CopyEntityRec(*ctx.scene, s2, parent.id() ? parent : flecs::entity{}, 0, " (1)");
+                if (copy.id()) created.push_back(ctx.scene->GetGuid(copy));
+            }
+        });
+        if (!created.empty()) ctx.SetSelection(created);
+        return done;
+    }
+
+    bool SaveAsPrefab(EditorContext& ctx, const Guid& entity) {
+        if (!ctx.scene || !ctx.assets) return false;
+        flecs::entity e = ctx.scene->FindByGuid(entity);
+        if (!e.id()) return false;
+        std::string name = DisplayName(e);
+        for (char& c : name) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == ' ')) c = '_';
+        if (name.empty() || name == "(unnamed)") name = "Prefab";
+        const std::filesystem::path folder = ctx.assets->Root() / "Prefabs";
+        std::error_code ec;
+        std::filesystem::path file = folder / (name + ".prefab");
+        for (int n = 2; std::filesystem::exists(file, ec); ++n) file = folder / (name + " " + std::to_string(n) + ".prefab");
+        if (!Prefab::Save(*ctx.scene, e, file)) return false;
+        ctx.assets->Poll();
+        return true;
+    }
+
+    bool InstantiatePrefabAsset(EditorContext& ctx, const std::filesystem::path& rel, float x, float y, bool place) {
+        if (!ctx.scene || !ctx.assets) return false;
+        const std::filesystem::path file = ctx.assets->Root() / rel;
+        Guid created;
+        const bool done = ctx.Structural("Instantiate Prefab", [&] {
+            std::optional<Vec2> at;
+            if (place) at = Vec2(x, y);
+            flecs::entity e = Prefab::InstantiateFile(*ctx.scene, file, flecs::entity{}, at);
+            if (e.id()) created = ctx.scene->GetGuid(e);
+        });
+        if (created.IsValid()) ctx.selected = created;
+        return done;
+    }
+
+    bool CopySelected(EditorContext& ctx) {
+        if (!ctx.scene) return false;
+        const std::vector<Guid> sources = SelectedTopLevel(ctx);
+        if (sources.empty()) return false;
+        nlohmann::json clip = Prefab::ToJson(*ctx.scene, ctx.scene->FindByGuid(sources.front()));
+        if (sources.size() > 1) {   // several objects: "all" holds one prefab document per object
+            nlohmann::json all = nlohmann::json::array();
+            for (const Guid& g : sources) all.push_back(Prefab::ToJson(*ctx.scene, ctx.scene->FindByGuid(g)));
+            clip["all"] = all;
+        }
+        ImGui::SetClipboardText(clip.dump().c_str());
+        return true;
+    }
+
+    namespace {
+        nlohmann::json ClipboardPrefab() {
+            const char* text = ImGui::GetClipboardText();
+            if (!text || text[0] != '{') return nlohmann::json();
+            nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+            return (j.is_object() && j.contains("sagePrefab") && j.contains("root")) ? j : nlohmann::json();
+        }
+    }
+
+    bool CanPaste() { return !ClipboardPrefab().is_null(); }
+
+    bool PasteClipboard(EditorContext& ctx, bool place, float x, float y) {
+        if (!ctx.scene || !ctx.Editing()) return false;
+        const nlohmann::json j = ClipboardPrefab();
+        if (j.is_null()) return false;
+        std::vector<nlohmann::json> docs;
+        if (j.contains("all") && j["all"].is_array()) for (const auto& d : j["all"]) docs.push_back(d);
+        else docs.push_back(j);
+        std::vector<Guid> created;
+        const bool done = ctx.Structural("Paste Entity", [&] {
+            std::vector<flecs::entity> made;
+            for (const auto& d : docs) {
+                flecs::entity e = Prefab::Instantiate(*ctx.scene, d, flecs::entity{}, std::nullopt);
+                if (e.id()) made.push_back(e);
+            }
+            if (place && !made.empty()) {   // the group keeps its shape; its first object lands on the pointer
+                const Transform* t0 = made.front().try_get<Transform>();
+                const Vec2 delta = t0 ? Vec2(x - t0->position.x, y - t0->position.y) : Vec2(0, 0);
+                for (flecs::entity e : made)
+                    if (const Transform* t = e.try_get<Transform>()) {
+                        Transform next = *t;
+                        next.position.x += delta.x; next.position.y += delta.y;
+                        e.set<Transform>(next);
+                    }
+            }
+            for (flecs::entity e : made) created.push_back(ctx.scene->GetGuid(e));
+        });
+        if (!created.empty()) ctx.SetSelection(created);
+        return done;
+    }
+
+    bool DeleteSelected(EditorContext& ctx) {
+        if (!ctx.scene || !ctx.Editing()) return false;
+        const std::vector<Guid> doomed = SelectedTopLevel(ctx);
+        if (doomed.empty()) return false;
+        ctx.Structural(doomed.size() > 1 ? "Delete Entities" : "Delete Entity", [&] {
+            for (const Guid& g : doomed) {
+                flecs::entity e = ctx.scene->FindByGuid(g);
+                if (e.id()) ctx.scene->DestroyEntity(e);
+            }
+        });
+        ctx.selected = Guid{};
+        return true;
+    }
 
     void DrawHierarchyPanel(EditorContext& ctx) {
         if (!ctx.scene) return;
@@ -210,22 +385,23 @@ namespace Sage {
         const bool hasSelection = ctx.scene->FindByGuid(ctx.selected).id() != 0;
         if (!hasSelection) ImGui::BeginDisabled();
         if (ImGui::Button("Delete")) {
-            deferred = [&ctx] {
-                ctx.Structural("Delete Entity", [&] { ctx.scene->DestroyEntity(ctx.scene->FindByGuid(ctx.selected)); });
-                ctx.selected = Guid{};
-                };
+            deferred = [&ctx] { DeleteSelected(ctx); };
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Duplicate")) deferred = [&ctx] { DuplicateSelected(ctx); };
         if (!hasSelection) ImGui::EndDisabled();
         if (!editing) ImGui::EndDisabled();
 
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputTextWithHint("##filter", "Search", g_hier.filter, sizeof(g_hier.filter));
-        ImGui::TextDisabled("%zu entities", ctx.scene->EntityCount());
+        if (ctx.Selection().size() > 1) ImGui::TextDisabled("%zu entities, %zu selected", ctx.scene->EntityCount(), ctx.Selection().size());
+        else ImGui::TextDisabled("%zu entities", ctx.scene->EntityCount());
         ImGui::Separator();
 
         if (ImGui::BeginChild("tree", ImVec2(0, 0), ImGuiChildFlags_None)) {
             const std::string filter = Lower(g_hier.filter);
+            g_hier.order.clear();
             if (!filter.empty()) {
                 DrawFilteredList(ctx, filter);
             }
@@ -258,11 +434,17 @@ namespace Sage {
             // Keyboard: F2 renames, Delete deletes (only while this panel is focused and nothing is being typed)
             if (editing && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && hasSelection) {
                 if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) BeginRename(ctx.scene->FindByGuid(ctx.selected), ctx.selected);
+                if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)) deferred = [&ctx] { DuplicateSelected(ctx); };
+                if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false)) CopySelected(ctx);
+                if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) deferred = [&ctx] { PasteClipboard(ctx); };
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ctx.selected = Guid{};
+                if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
+                    std::vector<Guid> all;
+                    for (flecs::entity e : ctx.scene->AllEntities()) all.push_back(ctx.scene->GetGuid(e));
+                    ctx.SetSelection(all);
+                }
                 if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
-                    deferred = [&ctx] {
-                        ctx.Structural("Delete Entity", [&] { ctx.scene->DestroyEntity(ctx.scene->FindByGuid(ctx.selected)); });
-                        ctx.selected = Guid{};
-                        };
+                    deferred = [&ctx] { DeleteSelected(ctx); };
                 }
             }
         }
@@ -276,7 +458,7 @@ namespace Sage {
     // ============================================================================
     namespace {
 
-        // ---- Unity-like look: flat grey bars, a small coloured icon, a gear menu --------------------------------
+        // ---- Component headers: flat grey bars, a small coloured icon, a gear menu --------------------------------
         ImU32 Grey(float v, float a = 1.0f) { return ImGui::ColorConvertFloat4ToU32(ImVec4(v, v, v, a)); }
 
         void IconTile(ImDrawList* dl, ImVec2 p, float size, ImU32 color, const char* letters) {
@@ -296,6 +478,7 @@ namespace Sage {
             if (name == "SpriteAnimator") return { IM_COL32(210, 130, 50, 255), "A" };
             if (name == "Mover") return { IM_COL32(190, 90, 140, 255), "M" };
             if (name == "Follow") return { IM_COL32(190, 90, 140, 255), "F" };
+            if (name == "AudioSource") return { IM_COL32(70, 150, 200, 255), "S" };
             if (name == "Lifetime") return { IM_COL32(170, 80, 80, 255), "L" };
             return { IM_COL32(110, 110, 110, 255), "?" };
         }
@@ -333,7 +516,7 @@ namespace Sage {
             const float tile = h - 10.0f;
             IconTile(dl, ImVec2(p.x + 22, cy - tile * 0.5f), tile, icon.color, icon.letters);
             float textX = p.x + 22 + tile + 8;
-            if (enabled) {   // the on / off checkbox, like Unity's
+            if (enabled) {   // the on / off checkbox
                 const float box = ImGui::GetFrameHeight() - 4.0f;
                 ImGui::SetCursorScreenPos(ImVec2(textX - 2.0f, cy - ImGui::GetFrameHeight() * 0.5f));
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 2.0f));
@@ -346,7 +529,7 @@ namespace Sage {
             }
             dl->AddText(ImVec2(textX, cy - ImGui::GetFontSize() * 0.5f), (enabled && !*enabled) ? Grey(0.50f) : Grey(0.92f), title.c_str());
 
-            if (removeRequested) {   // the gear: three little sliders, as in Unity
+            if (removeRequested) {   // the gear: three little sliders
                 const ImVec2 gp(p.x + w - h, p.y);
                 ImGui::SetCursorScreenPos(gp);
                 const std::string gid = std::string("##gear") + id;
@@ -457,9 +640,23 @@ namespace Sage {
             if (name.empty()) continue;
             nlohmann::json value = values.contains(name) ? values[name] : field["value"];
 
+            // [Header("..")] / [Tooltip("..")] / [Range(a, b)] / [Min(a)] from the script's attributes (see Api/Data/Attributes.cs).
+            const std::string header = field.value("header", std::string());
+            const std::string tooltip = field.value("tooltip", std::string());
+            const bool hasMin = field.contains("min") && field["min"].is_number();
+            const bool hasMax = field.contains("max") && field["max"].is_number();
+            const float minV = hasMin ? field["min"].get<float>() : 0.0f;
+            const float maxV = hasMax ? field["max"].get<float>() : 0.0f;
+
             ImGui::PushID(name.c_str());
+            if (!header.empty()) {
+                ImGui::Spacing();
+                ImGui::TextDisabled("%s", header.c_str());
+                ImGui::Separator();
+            }
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(name.c_str());
+            const bool labelHovered = ImGui::IsItemHovered();
             ImGui::SameLine(x0 + labelWidth);
             ImGui::SetNextItemWidth(-1.0f);
 
@@ -467,12 +664,16 @@ namespace Sage {
             nlohmann::json next = value;
             if (type == "float" || type == "double") {
                 float v = value.is_number() ? value.get<float>() : 0.0f;
-                if (ImGui::DragFloat("##v", &v, 0.05f)) { next = v; changed = true; }
+                const bool edited = hasMin && hasMax ? ImGui::SliderFloat("##v", &v, minV, maxV)                  // [Range]
+                                  : ImGui::DragFloat("##v", &v, 0.05f);                    // [Min] or free
+                if (edited) { if (hasMin) v = std::max(v, minV); if (hasMax) v = std::min(v, maxV); next = v; changed = true; }
                 if (ImGui::IsItemActive()) InfiniteDrag::Request();
             }
             else if (type == "int") {
                 int v = value.is_number() ? value.get<int>() : 0;
-                if (ImGui::DragInt("##v", &v, 0.1f)) { next = v; changed = true; }
+                const bool edited = hasMin && hasMax ? ImGui::SliderInt("##v", &v, static_cast<int>(minV), static_cast<int>(maxV))
+                                  : ImGui::DragInt("##v", &v, 0.1f);
+                if (edited) { if (hasMin) v = std::max(v, static_cast<int>(minV)); if (hasMax) v = std::min(v, static_cast<int>(maxV)); next = v; changed = true; }
                 if (ImGui::IsItemActive()) InfiniteDrag::Request();
             }
             else if (type == "bool") {
@@ -514,6 +715,7 @@ namespace Sage {
 
             if (changed) { values[name] = next; changedName = name; anyChange = true; }
             if (ImGui::IsItemDeactivatedAfterEdit() || (changed && (type == "bool" || type == "asset"))) gestureEnded = true;
+            if (!tooltip.empty() && (labelHovered || ImGui::IsItemHovered())) ImGui::SetTooltip("%s", tooltip.c_str());
             ImGui::PopID();
         }
         return anyChange;
@@ -724,6 +926,31 @@ namespace Sage {
         if (gestureEnded) EndEditorGesture();
     }
 
+    // A box for typing a script name. Enter picks the script of that name, or creates it when there is none yet.
+    // Returns the class name to use, or an empty string while nothing was chosen.
+    static std::string ScriptNameBox(EditorContext& ctx, const std::vector<std::string>& names, std::string& filter) {
+        static char buf[64] = {};
+        static std::string error;
+        if (ImGui::IsWindowAppearing()) { buf[0] = 0; error.clear(); ImGui::SetKeyboardFocusHere(); }
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const bool enter = ImGui::InputTextWithHint("##scriptname", "Type a script name, Enter to use or create", buf, sizeof(buf),
+                                                    ImGuiInputTextFlags_EnterReturnsTrue);
+        filter = Lower(buf);
+        if (!error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", error.c_str());
+        if (!enter || !buf[0]) return {};
+        std::string typed = buf;
+        while (!typed.empty() && typed.back() == ' ') typed.pop_back();
+        if (typed.size() > 3 && Lower(typed.substr(typed.size() - 3)) == ".cs") typed.resize(typed.size() - 3);
+        for (const std::string& n : names)
+            if (Lower(n) == Lower(typed)) return n;
+        if (ctx.scriptsDir.empty()) { error = "No scripts folder is set for this project."; return {}; }
+        const ScriptFiles::Result made = ScriptFiles::Create(ctx.scriptsDir, typed, 0);
+        if (!made.ok) { error = made.error; return {}; }
+        error.clear();
+        return typed;
+    }
+
+
     void DrawInspectorPanel(EditorContext& ctx) {
         if (!ctx.scene) return;
         flecs::entity e = ctx.scene->FindByGuid(ctx.selected);
@@ -736,7 +963,7 @@ namespace Sage {
 
         if (!ctx.Editing()) ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "Play mode: changes are discarded when you press Stop.");
 
-        // Unity-like colours and tight rows for this panel only.
+        // Flat colours and tight rows for this panel only.
         ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.17f, 0.17f, 0.17f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.21f, 0.21f, 0.21f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.24f, 0.24f, 0.24f, 1.0f));
@@ -752,14 +979,14 @@ namespace Sage {
         ComponentRegistry& registry = ComponentRegistry::Get();
         std::function<void()> deferred;
 
-        // The object's name, on top (Unity style), edited through the undo stack like any other field.
+        // The object's name, on top edited through the undo stack like any other field.
         if (const ComponentInfo* nameInfo = registry.Find("Name")) {
             if (Name* n = static_cast<Name*>(nameInfo->access(e))) {
                 char buffer[256];
                 std::strncpy(buffer, n->value.c_str(), sizeof(buffer) - 1);
                 buffer[sizeof(buffer) - 1] = '\0';
                 const nlohmann::json before = ComponentJson(*nameInfo, e);
-                const float tile = ImGui::GetFrameHeight() + 8.0f;   // object icon, like Unity's cube
+                const float tile = ImGui::GetFrameHeight() + 8.0f;   // object icon
                 {
                     ImDrawList* dl = ImGui::GetWindowDrawList();
                     const ImVec2 ip = ImGui::GetCursorScreenPos();
@@ -769,7 +996,7 @@ namespace Sage {
                 ImGui::Dummy(ImVec2(tile, tile));
                 ImGui::SameLine();
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (tile - ImGui::GetFrameHeight()) * 0.5f);
-                // The object's own on / off switch, like Unity's checkbox next to the name.
+                // The object's own on / off switch, next to the name.
                 bool active = ComponentToggle::IsSwitchedOn(e, ComponentToggle::Object);
                 if (ImGui::Checkbox("##objectactive", &active)) {
                     const ComponentState* cur = e.try_get<ComponentState>();
@@ -801,7 +1028,7 @@ namespace Sage {
             std::string title = info.name;
             if (isScript) {
                 if (const Script* sc = e.try_get<Script>()) scriptClass = sc->className;
-                title = scriptClass.empty() ? "Script (none)" : scriptClass + " (Script)";   // like Unity: "MyScript (Script)"
+                title = scriptClass.empty() ? "Script (none)" : scriptClass + " (Script)";   // shown as "MyScript (Script)"
             }
             ImGui::PushID(info.name.c_str());
 
@@ -845,13 +1072,19 @@ namespace Sage {
                 const float openWidth = ImGui::CalcTextSize("Open").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
                 ImGui::SetNextItemWidth(-openWidth);
                 if (ImGui::BeginCombo("##scriptclass", scriptClass.empty() ? "None" : scriptClass.c_str())) {
+                    std::string filter;
+                    const std::string typed = ScriptNameBox(ctx, names, filter);
+                    auto choose = [&](const std::string& n) {
+                        if (n == scriptClass) return;
+                        const nlohmann::json before = ComponentJson(info, e);
+                        nlohmann::json after = before;
+                        after["className"] = n;
+                        ctx.SetComponent(ctx.selected, info.name, before, after, "Change Script");
+                    };
+                    if (!typed.empty()) { choose(typed); ImGui::CloseCurrentPopup(); }
                     for (const std::string& n : names) {
-                        if (ImGui::Selectable(n.c_str(), n == scriptClass) && n != scriptClass) {
-                            const nlohmann::json before = ComponentJson(info, e);
-                            nlohmann::json after = before;
-                            after["className"] = n;
-                            ctx.SetComponent(ctx.selected, info.name, before, after, "Change Script");
-                        }
+                        if (!filter.empty() && Lower(n).find(filter) == std::string::npos) continue;
+                        if (ImGui::Selectable(n.c_str(), n == scriptClass)) choose(n);
                     }
                     if (names.empty()) ImGui::TextDisabled("No scripts yet. Make one in Scripting.");
                     ImGui::EndCombo();
@@ -860,8 +1093,12 @@ namespace Sage {
                 if (!canOpen) ImGui::BeginDisabled();
                 if (ImGui::Button("Open")) ctx.openFile(ctx.scriptsDir / (scriptClass + ".cs"));
                 if (!canOpen) ImGui::EndDisabled();
-                if (!scriptClass.empty() && std::find(names.begin(), names.end(), scriptClass) == names.end())
+                if (ctx.warnMissingScript && !scriptClass.empty() && std::find(names.begin(), names.end(), scriptClass) == names.end())
+                {
                     ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.4f, 1.0f), "There is no script file named %s.cs", scriptClass.c_str());
+                    if (!ctx.scriptsDir.empty() && ImGui::Button(("Create " + scriptClass + ".cs").c_str()))
+                        ScriptFiles::Create(ctx.scriptsDir, scriptClass, 0);
+                }
                 if (!scriptClass.empty() && ctx.describeScript) DrawScriptFields(ctx, e, info, scriptClass);
             }
             else if (expanded) {
@@ -900,11 +1137,16 @@ namespace Sage {
                         }
                         };
                     };
-                if (info.name == "Script") {   // pick which script, like Unity's Add Component > Scripts
+                if (info.name == "Script") {   // pick which script
                     if (ImGui::BeginMenu("Script")) {
                         const std::vector<std::string> names2 = ctx.listScripts ? ctx.listScripts() : std::vector<std::string>();
-                        for (const std::string& n : names2)
+                        std::string filter;
+                        const std::string typed = ScriptNameBox(ctx, names2, filter);
+                        if (!typed.empty()) { add(nlohmann::json{ { "className", typed } }); ImGui::CloseCurrentPopup(); }
+                        for (const std::string& n : names2) {
+                            if (!filter.empty() && Lower(n).find(filter) == std::string::npos) continue;
                             if (ImGui::MenuItem(n.c_str())) add(nlohmann::json{ { "className", n } });
+                        }
                         if (names2.empty()) ImGui::TextDisabled("No scripts yet. Make one in Scripting.");
                         ImGui::EndMenu();
                     }
@@ -921,6 +1163,22 @@ namespace Sage {
         if (deferred) deferred();
     }
 
+    // Opens a file with the program the operating system has for it.
+    static void OpenWithSystem(const std::filesystem::path& file) {
+        std::string path = file.string();
+        std::string quoted = "'";
+        for (char c : path) { if (c == '\'') quoted += "'\\''"; else quoted += c; }
+        quoted += "'";
+#if defined(_WIN32)
+        const std::string cmd = "start \"\" \"" + path + "\"";
+#elif defined(__APPLE__)
+        const std::string cmd = "open " + quoted + " >/dev/null 2>&1 &";
+#else
+        const std::string cmd = "xdg-open " + quoted + " >/dev/null 2>&1 &";
+#endif
+        std::system(cmd.c_str());
+    }
+
     // ============================================================================
     //  Asset browser
     // ============================================================================
@@ -930,6 +1188,11 @@ namespace Sage {
         static std::string currentFolder;   // relative to Assets/, forward slashes, "" = root
         static char filter[64] = {};
         static Guid selectedAsset;
+        static bool inScripts = false;          // the Scripts view: the project's .cs files
+        static char newName[64] = {};
+        static std::string newError;
+        static int  newKind = 0;                // 1 folder, 2 script (what the name popup creates)
+        static bool openNew = false;
 
         ImGui::SetNextItemWidth(220.0f);
         ImGui::InputTextWithHint("##assetfilter", "Search assets", filter, sizeof(filter));
@@ -942,7 +1205,10 @@ namespace Sage {
 
         auto openAsset = [&](const AssetInfo& a) {
             const std::string ext = Lower(a.path.extension().string());
+            const std::filesystem::path full = ctx.assets->Root() / a.path;
             if (ext == ".scene" && ctx.openScene) ctx.openScene(a.path);
+            else if (ext == ".cs" && ctx.openFile) ctx.openFile(full);
+            else OpenWithSystem(full);
             };
 
         auto drawFile = [&](const AssetInfo& a, const std::string& label) {
@@ -951,6 +1217,18 @@ namespace Sage {
                 selectedAsset = a.guid;
                 ctx.SelectFile(ctx.assets->Root() / a.path, a.guid);   // the Inspector shows it
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) openAsset(a);
+            }
+            if (Lower(a.path.extension().string()) == ".prefab") {
+                const std::string rel = a.path.generic_string();
+                if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
+                    ImGui::SetDragDropPayload("SAGE_PREFAB", rel.c_str(), rel.size() + 1);
+                    ImGui::Text("Prefab: %s", a.path.filename().string().c_str());
+                    ImGui::EndDragDropSource();
+                }
+                if (ImGui::BeginPopupContextItem("prefab_menu")) {
+                    if (ImGui::MenuItem("Instantiate in Scene", nullptr, false, ctx.Editing())) InstantiatePrefabAsset(ctx, a.path, 0, 0, false);
+                    ImGui::EndPopup();
+                }
             }
             if (ImGui::IsItemHovered()) {
                 ImGui::BeginTooltip();
@@ -968,6 +1246,19 @@ namespace Sage {
                     const std::string path = a.path.generic_string();
                     if (Lower(path).find(needle) != std::string::npos) drawFile(a, path);
                 }
+            }
+            else if (inScripts) {
+                if (ImGui::Selectable("[..]  Scripts")) inScripts = false;
+                const std::vector<std::string> names = ctx.listScripts ? ctx.listScripts() : std::vector<std::string>();
+                for (const std::string& n : names) {
+                    ImGui::PushID(n.c_str());
+                    if (ImGui::Selectable((n + ".cs").c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                        ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ctx.openFile)
+                        ctx.openFile(ctx.scriptsDir / (n + ".cs"));
+                    if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::TextDisabled("Double click to open"); ImGui::EndTooltip(); }
+                    ImGui::PopID();
+                }
+                if (names.empty()) ImGui::TextDisabled("No scripts yet. Right-click > Create > Script.");
             }
             else {
                 if (!currentFolder.empty()) {
@@ -989,6 +1280,14 @@ namespace Sage {
                     else folders.insert(rest.substr(0, slash));
                 }
 
+                {   // folders that hold no asset yet still show
+                    std::error_code ec;
+                    for (const auto& de : std::filesystem::directory_iterator(ctx.assets->Root() / currentFolder, ec)) {
+                        const std::string nm = de.path().filename().string();
+                        if (de.is_directory(ec) && !nm.empty() && nm[0] != '.') folders.insert(nm);
+                    }
+                }
+                if (currentFolder.empty() && !ctx.scriptsDir.empty() && ImGui::Selectable("[+]  Scripts")) inScripts = true;
                 for (const std::string& folder : folders) {
                     if (ImGui::Selectable(("[+]  " + folder).c_str())) currentFolder = prefix + folder;
                 }
@@ -998,7 +1297,9 @@ namespace Sage {
             // Right-click: Create > Data Asset > <a DataAsset class from the scripts>
             if (ImGui::BeginPopupContextWindow("assets_create", ImGuiPopupFlags_MouseButtonRight)) {
                 if (ImGui::BeginMenu("Create")) {
-                    if (ImGui::BeginMenu("Data Asset")) {
+                    if (ImGui::MenuItem("Folder", nullptr, false, !inScripts)) { newKind = 1; newName[0] = 0; newError.clear(); openNew = true; }
+                    if (ImGui::MenuItem("Script", nullptr, false, !ctx.scriptsDir.empty())) { newKind = 2; newName[0] = 0; newError.clear(); openNew = true; }
+                    if (ImGui::BeginMenu("Data Asset", !inScripts)) {
                         const nlohmann::json types = ctx.listDataTypes ? nlohmann::json::parse(ctx.listDataTypes(), nullptr, false) : nlohmann::json();
                         if (!types.is_array() || types.empty()) {
                             ImGui::TextDisabled("No data asset classes yet.");
@@ -1026,6 +1327,42 @@ namespace Sage {
             }
         }
         ImGui::EndChild();
+
+        if (openNew) { ImGui::OpenPopup("Create##projectnew"); openNew = false; }
+        if (ImGui::BeginPopup("Create##projectnew")) {
+            ImGui::TextUnformatted(newKind == 1 ? "Folder name" : "Script name");
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+            if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            bool go = ImGui::InputText("##projectnewname", newName, sizeof(newName), ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::SameLine();
+            go |= ImGui::Button("Create");
+            if (!newError.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", newError.c_str());
+            if (go) {
+                std::string nm = newName;
+                while (!nm.empty() && nm.back() == ' ') nm.pop_back();
+                if (nm.empty()) newError = "Type a name first.";
+                else if (newKind == 1) {
+                    if (nm.find_first_of("/\\:*?\"<>|") != std::string::npos) newError = "A folder name cannot contain / \\ : * ? \" < > |";
+                    else {
+                        std::error_code ec;
+                        const std::filesystem::path dir = ctx.assets->Root() / currentFolder / nm;
+                        if (std::filesystem::exists(dir, ec)) newError = "That folder already exists.";
+                        else if (!std::filesystem::create_directories(dir, ec)) newError = "Could not create the folder.";
+                        else { currentFolder = currentFolder.empty() ? nm : currentFolder + "/" + nm; ImGui::CloseCurrentPopup(); }
+                    }
+                }
+                else {
+                    const ScriptFiles::Result made = ScriptFiles::Create(ctx.scriptsDir, nm, 0);
+                    if (!made.ok) newError = made.error;
+                    else {
+                        inScripts = true;
+                        if (ctx.openFile) ctx.openFile(ScriptFiles::CodePath(ctx.scriptsDir, nm));
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+            }
+            ImGui::EndPopup();
+        }
     }
 
 } // namespace Sage

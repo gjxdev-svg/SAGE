@@ -72,6 +72,20 @@ internal static class AssetStore
         catch (Exception e) { Api.PrintWarning($"'{path}' could not be read: {e.Message}"); return null; }
     }
 
+    public static bool WriteText(string path, string text)
+    {
+        try
+        {
+            string root = Path.GetFullPath(Native.GetAssetRoot());
+            string file = Path.GetFullPath(Path.Combine(root, path.Replace('\\', '/').TrimStart('/')));
+            if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase)) { Api.PrintWarning($"'{path}' is outside the Assets folder"); return false; }
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, text);
+            return true;
+        }
+        catch (Exception e) { Api.PrintWarning($"'{path}' could not be written: {e.Message}"); return false; }
+    }
+
     static DataAsset? WrongType(string path, Type wanted, Type actual)
     {
         Api.PrintWarning($"Data asset '{path}' is a {actual.Name}, not a {wanted.Name}");

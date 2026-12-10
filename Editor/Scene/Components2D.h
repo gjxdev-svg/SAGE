@@ -33,6 +33,7 @@ struct BoxCollider2D {
     float density = 1.0f;
     float friction = 0.6f;
     float restitution = 0.0f;
+    bool  isTrigger = false;     // no collision: overlaps raise OnTriggerEnter2D / OnTriggerStay2D / OnTriggerExit2D in scripts
 };
 
 // A circle shape for the physics body (the same RigidBody2D drives it). With a BoxCollider2D too, the body has both shapes.
@@ -42,6 +43,7 @@ struct CircleCollider2D {
     float density = 1.0f;
     float friction = 0.6f;
     float restitution = 0.0f;
+    bool  isTrigger = false;     // see BoxCollider2D
 };
 
 // Plays frames of a sprite sheet on the object's Sprite. `frames` lists cells, counted left to right then top to bottom
@@ -54,6 +56,26 @@ struct SpriteAnimator {
     bool  loop = true;
     bool  playing = true;
     float time = 0.0f;           // seconds since the animation started
+    // Optional named clips, named animation states: "idle=0-3@8, run=4-9@12, jump=10@1!"  (name=frames@fps, a trailing ! plays once).
+    // When `clip` names one of them it replaces frames/fps/loop. Scripts switch with entity.Play("run"); changing `clip` restarts it.
+    std::string clips;
+    std::string clip;
+    std::string lastClip;        // bookkeeping: the clip that is currently playing
+};
+
+// Plays a sound for this object while the game runs. `clip` is a file name under Assets ("coin", "Audio/theme.wav").
+// With spatial on, the sound gets quieter the further the object is from the camera: full volume inside minDistance,
+// silent beyond maxDistance. bus: 1 = Music (streams), 2 = Effects.
+struct AudioSource {
+    std::string clip;
+    float volume = 1.0f;
+    float pitch = 1.0f;
+    bool  loop = false;
+    bool  playOnStart = true;
+    bool  spatial = false;
+    float minDistance = 2.0f;
+    float maxDistance = 15.0f;
+    int   bus = 2;
 };
 
 // Moves and spins an object by itself, without physics. Units per second and degrees per second.

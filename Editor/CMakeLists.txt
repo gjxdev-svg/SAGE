@@ -11,9 +11,23 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Default to Debug for single-config generators
+# Default to RelWithDebInfo for single-config generators: optimized (smooth on old laptops) but still debuggable.
+# Pass -DCMAKE_BUILD_TYPE=Debug when you want to step through code line by line.
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
-    set(CMAKE_BUILD_TYPE "Debug")
+    set(CMAKE_BUILD_TYPE "RelWithDebInfo")
+endif()
+
+# Compiler flags that differ between MSVC (Windows) and GCC/Clang (Mac, Linux).
+if(MSVC)
+    add_compile_options(/MP /utf-8 /permissive-)
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+    set(SAGE_WARN /W3)
+    set(SAGE_NOWARN /w)
+    set(SAGE_WARN_TESTS /W3)
+else()
+    set(SAGE_WARN -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+    set(SAGE_NOWARN -w)
+    set(SAGE_WARN_TESTS -Wall -Wextra -Wno-unused-parameter)
 endif()
 
 # Generate Config.h inside the build/ folder
@@ -141,7 +155,7 @@ add_library(imgui STATIC
 )
 target_include_directories(imgui PUBLIC "${SAGE_IMGUI_DIR}")
 target_link_libraries(imgui PUBLIC SageSDL3)
-target_compile_options(imgui PRIVATE -w)
+target_compile_options(imgui PRIVATE ${SAGE_NOWARN})
 
 # ============================================================================
 #  flecs (ECS), GLM (math), nlohmann/json
@@ -154,7 +168,7 @@ find_package(Threads REQUIRED)
 add_library(flecs STATIC "${SAGE_FLECS_DIR}/flecs.c")
 target_include_directories(flecs PUBLIC "${SAGE_FLECS_DIR}")
 # (flecs.h from the distr folder already defines flecs_STATIC itself)
-target_compile_options(flecs PRIVATE -w)
+target_compile_options(flecs PRIVATE ${SAGE_NOWARN})
 target_link_libraries(flecs PUBLIC Threads::Threads)
 if(WIN32)
     target_link_libraries(flecs PUBLIC ws2_32 dbghelp)
@@ -203,7 +217,7 @@ foreach(_f stb_image.h stb_truetype.h)
 endforeach()
 add_library(sage_stb STATIC "${CMAKE_CURRENT_SOURCE_DIR}/Renderer2D/StbImpl.cpp")
 target_include_directories(sage_stb PUBLIC "${SAGE_STB_DIR}")
-target_compile_options(sage_stb PRIVATE -w)
+target_compile_options(sage_stb PRIVATE ${SAGE_NOWARN})
 
 # ============================================================================
 #  Tracy client (optional: skipped when the source is not in Library/Include/tracy)
@@ -220,7 +234,7 @@ if(SAGE_ENABLE_TRACY AND EXISTS "${SAGE_TRACY_DIR}/TracyClient.cpp")
     target_include_directories(TracyClient PUBLIC "${SAGE_TRACY_DIR}")
     target_compile_definitions(TracyClient PUBLIC TRACY_ENABLE TRACY_ON_DEMAND)
     target_link_libraries(TracyClient PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
-    target_compile_options(TracyClient PRIVATE -w)
+    target_compile_options(TracyClient PRIVATE ${SAGE_NOWARN})
     set(SAGE_HAS_TRACY ON)
     message(STATUS "Tracy: enabled (${SAGE_TRACY_DIR})")
 else()
@@ -246,14 +260,31 @@ file(GLOB_RECURSE SAGE_CORE_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/Physics2D/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Physics2D/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Audio/AudioEngine.h"
 )
+# ----------------------------------------------------------------------------
+#  Audio: miniaudio (single header, public domain / MIT-0) in Editor/ThirdParty/miniaudio
+# ----------------------------------------------------------------------------
+add_library(sage_miniaudio STATIC "${CMAKE_CURRENT_SOURCE_DIR}/Audio/MiniaudioImpl.cpp")
+target_include_directories(sage_miniaudio PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty")
+target_compile_options(sage_miniaudio PRIVATE ${SAGE_NOWARN})
+if(APPLE)
+    find_library(COREAUDIO_FRAMEWORK    CoreAudio    REQUIRED)
+    find_library(AUDIOTOOLBOX_FRAMEWORK AudioToolbox REQUIRED)
+    find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+    target_link_libraries(sage_miniaudio PUBLIC "${COREAUDIO_FRAMEWORK}" "${AUDIOTOOLBOX_FRAMEWORK}" "${COREFOUNDATION_FRAMEWORK}")
+elseif(UNIX)
+    target_link_libraries(sage_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+
 add_library(SageCore STATIC ${SAGE_CORE_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/Profiler.h")
 target_include_directories(SageCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")   # so "Core/..." "Scene/..." "Profiler.h" resolve
-target_link_libraries(SageCore PUBLIC flecs sage_glm sage_json box2d Threads::Threads)
+target_link_libraries(SageCore PUBLIC flecs sage_glm sage_json box2d sage_miniaudio Threads::Threads)
 if(SAGE_HAS_TRACY)
     target_link_libraries(SageCore PUBLIC TracyClient)
 endif()
-target_compile_options(SageCore PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+target_compile_options(SageCore PRIVATE ${SAGE_WARN})
 
 # ============================================================================
 #  Engine executable
@@ -321,7 +352,7 @@ if(SAGE_VULKAN_SDK)
     target_compile_definitions(MyEngine PRIVATE SAGE_VULKAN_SDK_DIR="${SAGE_VULKAN_SDK}")
 endif()
 
-target_compile_options(MyEngine PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+target_compile_options(MyEngine PRIVATE ${SAGE_WARN})
 
 target_link_libraries(MyEngine PRIVATE SageCore SageSDL3 volk imgui sage_stb)
 
@@ -442,6 +473,6 @@ if(SAGE_BUILD_TESTS)
     file(GLOB SAGE_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tests/*.cpp")
     add_executable(SageTests ${SAGE_TEST_SOURCES})
     target_link_libraries(SageTests PRIVATE SageCore)
-    target_compile_options(SageTests PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_compile_options(SageTests PRIVATE ${SAGE_WARN_TESTS})
     add_test(NAME SageTests COMMAND SageTests)
 endif()

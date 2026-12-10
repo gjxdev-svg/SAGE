@@ -56,7 +56,30 @@ public:
     void  Teleport(flecs::entity entity, Vec2 position);   // also zeroes the velocity
     bool  IsGrounded(flecs::entity entity) const;           // touching something that pushes up on it
 
-    const std::vector<ContactEvent2D>& ContactEvents() const { return m_contacts; }
+    // ---- forces and impulses, ray casts and overlap queries -------------------------------------------------------
+    bool  ApplyForce(flecs::entity entity, Vec2 force, bool impulse);   // force: units per second squared; impulse: instant. False if no body
+    bool  GetAngularVelocity(flecs::entity entity, float& radiansPerSecond) const;
+    bool  SetAngularVelocity(flecs::entity entity, float radiansPerSecond);
+    bool  GetMass(flecs::entity entity, float& mass) const;
+
+    struct RayHit {
+        bool          hit = false;
+        Vec2          point{ 0.0f, 0.0f };
+        Vec2          normal{ 0.0f, 0.0f };
+        float         fraction = 0.0f;   // 0 .. 1 along the ray
+        flecs::entity entity;            // id 0 when the ray hit the level's own walls and floors
+    };
+    // Closest thing the ray hits. 'ignore' (may be an invalid entity) is skipped: use it so a body does not hit itself.
+    RayHit RayCast(Vec2 origin, Vec2 direction, float maxDistance, flecs::entity ignore = flecs::entity{}) const;
+
+    // Everything touching a circle / (rotated) box. An invalid entity (id 0) in the result stands for level geometry.
+    void OverlapCircle(Vec2 center, float radius, std::vector<flecs::entity>& out) const;
+    void OverlapBox(Vec2 center, Vec2 size, float angleRadians, std::vector<flecs::entity>& out) const;
+
+    const std::vector<ContactEvent2D>& ContactEvents() const { return m_contacts; }               // began touching (collision)
+    const std::vector<ContactEvent2D>& ContactEndEvents() const { return m_contactEnds; }         // stopped touching
+    const std::vector<ContactEvent2D>& TriggerBeginEvents() const { return m_triggerBegins; }     // a = the trigger, b = what entered it
+    const std::vector<ContactEvent2D>& TriggerEndEvents() const { return m_triggerEnds; }
     const PhysicsStats& Stats() const { return m_stats; }
     int BodyCount() const { return static_cast<int>(m_bodies.size()); }
 
@@ -75,7 +98,7 @@ private:
     std::unordered_map<uint64_t, b2BodyId> m_bodies;   // flecs entity id -> body
     std::unordered_map<uint64_t, int>      m_shapeSig; // which colliders / switches the body was built from; a change rebuilds it
     std::vector<b2BodyId> m_staticBodies;              // tile colliders
-    std::vector<ContactEvent2D> m_contacts;
+    std::vector<ContactEvent2D> m_contacts, m_contactEnds, m_triggerBegins, m_triggerEnds;
     PhysicsStats m_stats;
 };
 

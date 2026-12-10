@@ -69,6 +69,32 @@ internal unsafe struct NativeApi
     public delegate* unmanaged<ulong, byte*, int> RemoveComponent;           // 1 removed, 0 was not there, < 0 failed
     // ---- added with data assets ----
     public delegate* unmanaged<byte*, int, int> GetAssetRoot;                // UTF-8 path of the project's Assets folder into the buffer; its length, or -1
+    // ---- scripting API additions ----
+    public delegate* unmanaged<float, void> SetTimeScale;
+    public delegate* unmanaged<float> GetTimeScale;
+    public delegate* unmanaged<ulong, float, float, int, int> ApplyForce;    // entity, x, y, 1 = impulse / 0 = force; 1 done, 0 no body
+    public delegate* unmanaged<ulong, float*, int> GetAngularVelocity;
+    public delegate* unmanaged<ulong, float, int> SetAngularVelocity;
+    public delegate* unmanaged<ulong, float*, int> GetMass;
+    public delegate* unmanaged<float, float, float, float, float, ulong, float*, ulong*, int> Raycast;   // origin, direction, max distance, ignored object; out: x, y, normal x, normal y, fraction + the object hit
+    public delegate* unmanaged<float, float, float, ulong*, int, int> OverlapCircle;                    // center, radius, ids, capacity -> count (id 0 = level geometry)
+    public delegate* unmanaged<float, float, float, float, float, ulong*, int, int> OverlapBox;         // center, size, angle, ids, capacity -> count
+    public delegate* unmanaged<byte*, ulong*, int, int> FindAllByName;
+    public delegate* unmanaged<ulong, float, float, int, ulong> CloneEntity;                            // entity, x, y, 1 = place the copy at x, y -> the copy's id or 0
+    public delegate* unmanaged<int, ulong*, int, int> GetPhysicsEvents;                                // 0 collision exit, 1 trigger enter, 2 trigger exit; id pairs -> pair count
+    public delegate* unmanaged<byte*, float, float, int, ulong> InstantiatePrefab;                      // name, x, y, 1 = place at x, y -> the copy's id or 0
+    // ---- added with audio and UI ----
+    public delegate* unmanaged<byte*, float, float, float, int, int, uint> PlaySound;
+    public delegate* unmanaged<uint, int, float, float, float*, int> VoiceOp;
+    public delegate* unmanaged<int, float, void> SetBusVolume;
+    public delegate* unmanaged<int, float> GetBusVolume;
+    public delegate* unmanaged<float, float, void> SetListener;
+    public delegate* unmanaged<byte*, float> ClipLength;
+    public delegate* unmanaged<void> StopAllSounds;
+    public delegate* unmanaged<float*, void> GetMouse;
+    public delegate* unmanaged<byte*, int, int> GetTypedText;
+    public delegate* unmanaged<float, float, float, float, float, float, float, float, int, void> DrawBox;
+    public delegate* unmanaged<byte*, int, float, float, float, float, float, float, float, float, int, int, int> DrawPicture;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -308,4 +334,116 @@ internal static unsafe class Native
     public static bool ConsumeCrateRain() => Api.ConsumeCrateRain() != 0;
     public static void RequestRestart() => Api.RequestRestart();
     public static void ToggleDebugDraw() => Api.ToggleDebugDraw();
+
+    // ---- scripting API additions ------------------------------------------------------------------------------------------
+    public static void SetTimeScale(float scale) { if (Api.SetTimeScale != null) Api.SetTimeScale(scale); }
+    public static float GetTimeScale() => Api.GetTimeScale != null ? Api.GetTimeScale() : 1f;
+
+    public static bool ApplyForce(ulong id, Vector2 v, bool impulse) => Api.ApplyForce(id, v.X, v.Y, impulse ? 1 : 0) != 0;
+
+    public static bool TryGetAngularVelocity(ulong id, out float radiansPerSecond)
+    {
+        float w;
+        bool ok = Api.GetAngularVelocity(id, &w) != 0;
+        radiansPerSecond = ok ? w : 0f;
+        return ok;
+    }
+
+    public static bool SetAngularVelocity(ulong id, float radiansPerSecond) => Api.SetAngularVelocity(id, radiansPerSecond) != 0;
+
+    public static bool TryGetMass(ulong id, out float mass)
+    {
+        float m;
+        bool ok = Api.GetMass(id, &m) != 0;
+        mass = ok ? m : 0f;
+        return ok;
+    }
+
+    public static bool Raycast(Vector2 origin, Vector2 direction, float maxDistance, ulong ignore,
+        out Vector2 point, out Vector2 normal, out float fraction, out ulong entity)
+    {
+        float* o = stackalloc float[5];
+        ulong e = 0;
+        bool hit = Api.Raycast(origin.X, origin.Y, direction.X, direction.Y, maxDistance, ignore, o, &e) != 0;
+        point = hit ? new Vector2(o[0], o[1]) : default;
+        normal = hit ? new Vector2(o[2], o[3]) : default;
+        fraction = hit ? o[4] : 0f;
+        entity = hit ? e : 0;
+        return hit;
+    }
+
+    public static int OverlapCircle(Vector2 center, float radius, Span<ulong> ids)
+    {
+        fixed (ulong* p = ids) return Api.OverlapCircle(center.X, center.Y, radius, p, ids.Length);
+    }
+
+    public static int OverlapBox(Vector2 center, Vector2 size, float angle, Span<ulong> ids)
+    {
+        fixed (ulong* p = ids) return Api.OverlapBox(center.X, center.Y, size.X, size.Y, angle, p, ids.Length);
+    }
+
+    public static int FindAll(string name, Span<ulong> ids)
+    {
+        fixed (byte* n = Utf8Z(name))
+        fixed (ulong* p = ids)
+            return Api.FindAllByName(n, p, ids.Length);
+    }
+
+    public static int GetPhysicsEvents(int kind, Span<ulong> pairs)
+    {
+        fixed (ulong* p = pairs)
+            return Api.GetPhysicsEvents(kind, p, pairs.Length / 2);
+    }
+
+    public static ulong InstantiatePrefab(string name, Vector2? at)
+    {
+        fixed (byte* n = Utf8Z(name))
+            return Api.InstantiatePrefab(n, at?.X ?? 0f, at?.Y ?? 0f, at.HasValue ? 1 : 0);
+    }
+
+    public static ulong CloneEntity(ulong id, Vector2? at) => Api.CloneEntity(id, at?.X ?? 0f, at?.Y ?? 0f, at.HasValue ? 1 : 0);
+
+    // ---- audio ----
+    public static uint PlaySound(string clip, float volume, float pitch, float pan, bool loop, int bus)
+    {
+        fixed (byte* c = Utf8Z(clip)) return Api.PlaySound(c, volume, pitch, pan, loop ? 1 : 0, bus);
+    }
+    public static bool VoiceOp(uint voice, int op, float a, float b, out float result)
+    {
+        float r;
+        int ok = Api.VoiceOp(voice, op, a, b, &r);
+        result = r;
+        return ok != 0;
+    }
+    public static float ClipLength(string clip)
+    {
+        fixed (byte* c = Utf8Z(clip)) return Api.ClipLength(c);
+    }
+
+    // ---- mouse, typing and flat drawing ----
+    public static void GetMouse(out Vector2 position, out float wheel, out bool inside)
+    {
+        float* m = stackalloc float[4];
+        Api.GetMouse(m);
+        position = new Vector2(m[0], m[1]);
+        wheel = m[2];
+        inside = m[3] > 0.5f;
+    }
+    public static string TypedText()
+    {
+        byte* buffer = stackalloc byte[256];
+        int n = Api.GetTypedText(buffer, 256);
+        return n <= 0 ? "" : Encoding.UTF8.GetString(buffer, n);
+    }
+    public static bool DrawPicture(string name, int cell, Vector2 position, Vector2 size, Vector4 color, int layer, bool flipX)
+    {
+        fixed (byte* n = Utf8Z(name))
+            return Api.DrawPicture(n, cell, position.X, position.Y, size.X, size.Y, color.X, color.Y, color.Z, color.W, layer, flipX ? 1 : 0) != 0;
+    }
+
+    public static void StopAllSounds() => Api.StopAllSounds();
+    public static float BusVolume(int bus) => Api.GetBusVolume(bus);
+    public static void SetBusVolume(int bus, float volume) => Api.SetBusVolume(bus, volume);
+    public static void SetListener(Vector2 position) => Api.SetListener(position.X, position.Y);
+    public static void DrawBox(float x, float y, float w, float h, Vector4 c, int layer) => Api.DrawBox(x, y, w, h, c.X, c.Y, c.Z, c.W, layer);
 }

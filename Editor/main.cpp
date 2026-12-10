@@ -128,14 +128,21 @@ int main(int argc, char* argv[]) {
     Sage::ConsoleLog::CaptureEngineMessages();   // so the Console panel also shows what is logged during startup
 
     ApplicationConfig config;
-    config.title = std::string("SAGE Editor v") + SAGE_VERSION + " [" + CMAKE_BUILD_CONFIG + "] HelloWorld";
-    config.width = 800;
-    config.height = 600;
+#if defined(__APPLE__)
+    const char* const hostPlatform = "Apple";
+#elif defined(_WIN32)
+    const char* const hostPlatform = "Windows";
+#else
+    const char* const hostPlatform = "Linux";
+#endif
+    config.title = std::string("SAGE Editor v") + SAGE_VERSION + " | " + hostPlatform;
+    config.width = 0;    // 0 = size from the screen (see Application::Init)
+    config.height = 0;
 
     // Default backend comes from ApplicationConfig (Metal on macOS, Vulkan elsewhere); --vulkan forces Vulkan.
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--vulkan") config.graphicsAPI = RHI::Backend::Vulkan;
-    config.title += std::string(" [") + RHI::BackendName(config.graphicsAPI) + "]";
+    config.title += std::string(" | ") + RHI::BackendName(config.graphicsAPI);
 
     // Which game project is open: --project <folder>, else the last one, else a fresh "My Game". The project's Assets
     // folder is the asset root, its Scripts folder holds the C#.
@@ -146,7 +153,12 @@ int main(int argc, char* argv[]) {
             SDL_Log("Project: %s", projectError.c_str());
         if (!Sage::ProjectHost::g_project.root.empty()) {
             config.assetDirectory = Sage::PathToUtf8(Sage::ProjectHost::g_project.AssetsDir());
-            config.title += " - " + Sage::ProjectHost::g_project.name;
+            const Sage::PlayerSettings& ps = Sage::ProjectHost::g_project.player;
+            config.title += " - " + (ps.productName.empty() ? Sage::ProjectHost::g_project.name : ps.productName);
+            config.vsync = ps.vsync;
+            config.fixedStep = 1.0 / static_cast<double>(ps.fixedHz);
+            config.targetFPS = ps.targetFPS;
+            config.idleFPS = ps.idleFPS;
         }
     }
 

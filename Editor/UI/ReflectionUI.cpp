@@ -10,7 +10,7 @@
 
 namespace {
 
-    // Unity style: one row, a small coloured letter in front of each number (X Y Z W).
+    // One row, a small coloured letter in front of each number (X Y Z W).
     bool DragVec(const char* id, float* v, int n, float speed) {
         static const char* names[4] = { "X", "Y", "Z", "W" };
         static const ImVec4 colors[4] = { ImVec4(0.90f, 0.42f, 0.42f, 1), ImVec4(0.55f, 0.82f, 0.42f, 1), ImVec4(0.42f, 0.64f, 0.95f, 1), ImVec4(0.72f, 0.72f, 0.72f, 1) };
@@ -45,7 +45,7 @@ namespace {
 bool DrawFieldEditor(const Sage::FieldDesc& field, void* object) {
     char* base = static_cast<char*>(object) + field.offset;
 
-    // Unity layout: the name on the left, the editor filling the right side. The widgets get a hidden "##" label.
+    // The name on the left, the editor filling the right side. The widgets get a hidden "##" label.
     const float x0 = ImGui::GetCursorPosX();
     const float labelWidth = ImGui::GetContentRegionAvail().x * 0.38f;
     ImGui::AlignTextToFramePadding();

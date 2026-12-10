@@ -4,10 +4,13 @@
 #include "Scene/ComponentSystems.h"
 #include "Scene/Components2D.h"
 #include "Scene/Reflection.h"
+#include "Scene/Prefab.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneSerializer.h"
+#include "UI/EditorContext.h"
 
 #include <cmath>
+#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -277,8 +280,101 @@ TEST(ComponentSystems_MoverFollowLifetimeAnimator) {
     systems.Update(0.5f);
     CHECK(Near(anim.try_get<Sprite>()->uv.x, 0.5f + 0.0005f));                       // time 1.5: index 3 wraps to frame 1, cell 1 (second column)
 
+    {   // named clips: "idle=0,1@2, run=2-3@4, jump=3@1!"
+        SpriteAnimator a = *anim.try_get<SpriteAnimator>();
+        a.clips = "idle=0,1@2, run=2-3@4, jump=3@1!";
+        a.clip = "run"; a.columns = 4; a.rows = 1;
+        anim.set<SpriteAnimator>(a);
+        systems.Update(0.3f);                                                        // restarts at 0, 4 fps: index 1 -> cell 3
+        CHECK(Near(anim.try_get<Sprite>()->uv.x, 0.75f + 0.0005f));
+        a = *anim.try_get<SpriteAnimator>(); a.clip = "jump"; anim.set<SpriteAnimator>(a);
+        systems.Update(5.0f);                                                        // plays once and stops on its last frame
+        CHECK(!anim.try_get<SpriteAnimator>()->playing);
+        std::string f; float fps = 0; bool loop = true;
+        CHECK(ComponentSystems::FindClip("idle=0,2-3@2, run=4@8", "run", f, fps, loop) && f == "4" && Near(fps, 8.0f) && loop);
+        CHECK(!ComponentSystems::FindClip("idle=0", "fly", f, fps, loop));
+    }
+
     ComponentToggle::SetEnabled(mover, ComponentToggle::Mover, false);              // switched off: it stops
     const float x = mover.try_get<Transform>()->position.x;
     systems.Update(1.0f);
     CHECK(Near(mover.try_get<Transform>()->position.x, x));
+}
+
+TEST(Prefab_SaveInstantiateAndFind) {
+    Scene scene;
+    BuildSampleScene(scene);
+    flecs::entity parent = scene.FindByName("Parent");
+    CHECK(parent.id() != 0);
+    const size_t before = scene.EntityCount();
+
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "sage_prefab_test";
+    std::filesystem::remove_all(dir);
+    CHECK(Prefab::Save(scene, parent, dir / "Sub" / "Tree.prefab"));
+    CHECK(!Prefab::Find(dir, "Tree").empty());          // found without the folder
+    CHECK(!Prefab::Find(dir, "Sub/Tree").empty());      // and with it
+    CHECK(Prefab::Find(dir, "Nope").empty());
+
+    flecs::entity copy = Prefab::InstantiateFile(scene, Prefab::Find(dir, "Tree"), flecs::entity{}, Vec2(10.0f, 20.0f));
+    CHECK(copy.id() != 0);
+    size_t subtree = 0;
+    std::function<void(flecs::entity)> count = [&](flecs::entity e) { ++subtree; for (flecs::entity c : scene.Children(e)) count(c); };
+    count(parent);
+    CHECK(scene.EntityCount() == before + subtree);     // the whole subtree was copied
+    CHECK(scene.GetGuid(copy) != scene.GetGuid(parent)); // with a new identity
+    scene.UpdateTransforms();
+    const Transform* t = copy.try_get<Transform>();
+    CHECK(t && Near(t->position.x, 10.0f) && Near(t->position.y, 20.0f));
+    CHECK(scene.Children(copy).size() == scene.Children(parent).size());
+
+    CHECK(!Prefab::Instantiate(scene, nlohmann::json::object()).id());   // not a prefab
+    std::filesystem::remove_all(dir);
+}
+
+
+TEST(Selection_MultiSelectAndGroupUndo) {
+    Scene scene;
+    Guid ids[3];
+    for (int i = 0; i < 3; ++i) {
+        flecs::entity e = scene.CreateEntity("E" + std::to_string(i));
+        e.set<Transform>(Transform{ Vec3(float(i), 0, 0), Quat(1, 0, 0, 0), Vec3(1, 1, 1) });
+        ids[i] = scene.GetGuid(e);
+    }
+    CommandStack stack;
+    EditorContext ctx;
+    ctx.scene = &scene;
+    ctx.commands = &stack;
+
+    ctx.selected = ids[0];
+    CHECK(ctx.Selection().size() == 1);
+    ctx.ToggleSelect(ids[1]);
+    ctx.ToggleSelect(ids[2]);
+    CHECK(ctx.Selection().size() == 3 && ctx.selected == ids[2]);          // the last pick is the primary
+    ctx.ToggleSelect(ids[2]);
+    CHECK(ctx.Selection().size() == 2 && ctx.IsSelected(ids[0]) && !ctx.IsSelected(ids[2]) && ctx.selected == ids[1]);
+    ctx.selected = ids[2];                                                  // a plain assignment makes it the only selection
+    CHECK(ctx.Selection().size() == 1 && ctx.IsSelected(ids[2]));
+    ctx.SetSelection({ ids[0], ids[1] });
+
+    // Moving the group is one undo step.
+    const ComponentInfo* info = ComponentRegistry::Get().Find("Transform");
+    for (int step = 1; step <= 3; ++step) {
+        std::vector<MultiSetComponentCommand::Item> items;
+        for (const Guid& g : ctx.Selection()) {
+            flecs::entity e = scene.FindByGuid(g);
+            nlohmann::json before, after;
+            info->toJson(e, before);
+            after = before;
+            after["position"][1] = float(step);
+            items.push_back({ g, before, after });
+        }
+        ctx.SetComponentOnMany("Transform", std::move(items), "Move");
+    }
+    CHECK(Near(scene.FindByGuid(ids[0]).try_get<Transform>()->position.y, 3.0f));
+    CHECK(Near(scene.FindByGuid(ids[1]).try_get<Transform>()->position.y, 3.0f));
+    CHECK(Near(scene.FindByGuid(ids[2]).try_get<Transform>()->position.y, 0.0f));   // not selected, untouched
+    stack.Undo();                                                           // all three frames merged into one step
+    CHECK(Near(scene.FindByGuid(ids[0]).try_get<Transform>()->position.y, 0.0f));
+    CHECK(Near(scene.FindByGuid(ids[1]).try_get<Transform>()->position.y, 0.0f));
+    EndEditorGesture();
 }

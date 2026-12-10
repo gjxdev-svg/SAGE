@@ -100,8 +100,13 @@ public static class LevelBuilder
                         break;
 
                     case 'F':
-                        Add(Spawn("Goal", x, y, 1f, 1f, Cell.Flag, 1));
+                    {
+                        // The flag needs a body and a trigger zone, or the player could never touch it.
+                        Entity goal = Add(Spawn("Goal", x, y, 1f, 1f, Cell.Flag, 1));
+                        goal.AddPhysics(BodyType.Static);
+                        goal.AddTrigger(1f, 1.4f);
                         break;
+                    }
                 }
             }
         }

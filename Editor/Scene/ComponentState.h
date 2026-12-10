@@ -24,7 +24,8 @@ namespace Sage {
         enum Id {
             Sprite = 0, RigidBody2D = 1, BoxCollider2D = 2, Script = 3, Object = 4,
             SpriteAnimator = 5, Mover = 6, Follow = 7, Lifetime = 8, CircleCollider2D = 9,
-            Count = 10
+            AudioSource = 10,
+            Count = 11
         };
 
         inline int IndexOf(std::string_view name) {
@@ -37,6 +38,7 @@ namespace Sage {
             if (name == "Follow") return Follow;
             if (name == "Lifetime") return Lifetime;
             if (name == "CircleCollider2D") return CircleCollider2D;
+            if (name == "AudioSource") return AudioSource;
             return -1;   // Transform and the rest cannot be switched off
         }
 

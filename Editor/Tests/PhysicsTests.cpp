@@ -148,3 +148,95 @@ TEST(Physics_CircleCollider_RollsOnGroundAndRebuildsWhenSwitched) {
     physics.Update(1.0f / 60.0f);
     CHECK(physics.HasBody(ball));
 }
+
+TEST(Physics_RayCastHitsGroundAndSkipsIgnored) {
+    Scene scene;
+    Physics2D physics(scene, Vec2(0.0f, 0.0f));
+    flecs::entity ground = MakeBox(scene, "Ground", Vec2(0, 0), Vec2(20, 1), 0);   // top at y = 0.5
+    flecs::entity box = MakeBox(scene, "Box", Vec2(0, 3), Vec2(1, 1), 2);
+    scene.UpdateTransforms();
+    physics.Update(1.0f / 60.0f);
+
+    Physics2D::RayHit hit = physics.RayCast(Vec2(5, 10), Vec2(0, -1), 20.0f, flecs::entity{});
+    CHECK(hit.hit);
+    CHECK(Near(hit.point.y, 0.5f));
+    CHECK(Near(hit.normal.y, 1.0f));
+    CHECK(hit.entity == ground);
+
+    hit = physics.RayCast(Vec2(0, 10), Vec2(0, -1), 20.0f, flecs::entity{});       // the box is in the way
+    CHECK(hit.hit && hit.entity == box);
+    hit = physics.RayCast(Vec2(0, 10), Vec2(0, -1), 20.0f, box);                   // ignore it: ground again
+    CHECK(hit.hit && hit.entity == ground);
+    hit = physics.RayCast(Vec2(0, 10), Vec2(0, -1), 2.0f, flecs::entity{});        // too short
+    CHECK(!hit.hit);
+}
+
+TEST(Physics_OverlapAndForces) {
+    Scene scene;
+    Physics2D physics(scene, Vec2(0.0f, 0.0f));
+    flecs::entity a = MakeBox(scene, "A", Vec2(0, 0), Vec2(1, 1), 2);
+    flecs::entity b = MakeBox(scene, "B", Vec2(10, 0), Vec2(1, 1), 2);
+    scene.UpdateTransforms();
+    physics.Update(1.0f / 60.0f);
+
+    std::vector<flecs::entity> found;
+    physics.OverlapCircle(Vec2(0, 0), 1.0f, found);
+    CHECK(found.size() == 1 && found[0] == a);
+    found.clear();
+    physics.OverlapBox(Vec2(10, 0), Vec2(2, 2), 0.0f, found);
+    CHECK(found.size() == 1 && found[0] == b);
+    found.clear();
+    physics.OverlapCircle(Vec2(50, 50), 1.0f, found);
+    CHECK(found.empty());
+
+    float mass = 0.0f, w = 0.0f;
+    CHECK(physics.GetMass(a, mass) && mass > 0.0f);
+    CHECK(physics.ApplyForce(a, Vec2(5.0f, 0.0f), true));                         // impulse: speed = impulse / mass
+    CHECK(Near(physics.GetVelocity(a).x, 5.0f / mass, 0.01f));
+    CHECK(physics.SetAngularVelocity(a, 2.0f));
+    CHECK(physics.GetAngularVelocity(a, w) && Near(w, 2.0f, 0.01f));
+}
+
+TEST(Physics_TriggerEnterExitAndCollisionExit) {
+    Scene scene;
+    Physics2D physics(scene, Vec2(0.0f, -10.0f));
+
+    flecs::entity zone = MakeBox(scene, "Zone", Vec2(0, 0), Vec2(4, 2), 0);     // a static trigger at y = -1 .. 1
+    BoxCollider2D zoneBox = *zone.try_get<BoxCollider2D>();
+    zoneBox.isTrigger = true;
+    zone.set<BoxCollider2D>(zoneBox);
+    flecs::entity ball = MakeBox(scene, "Ball", Vec2(0, 4), Vec2(0.5f, 0.5f), 2);   // falls through the zone (no ground)
+    scene.UpdateTransforms();
+
+    int enters = 0, exits = 0;
+    for (int i = 0; i < 240; ++i) {
+        physics.Update(1.0f / 60.0f);
+        scene.UpdateTransforms();
+        for (const ContactEvent2D& ev : physics.TriggerBeginEvents()) if (ev.a == zone && ev.b == ball) ++enters;
+        for (const ContactEvent2D& ev : physics.TriggerEndEvents())   if (ev.a == zone && ev.b == ball) ++exits;
+    }
+    CHECK(enters == 1);
+    CHECK(exits == 1);
+    CHECK(physics.ContactEvents().empty());   // a trigger never collides
+
+    // A ball that lands on the ground and is then lifted away: collision begin, then end.
+    Scene scene2;
+    Physics2D physics2(scene2, Vec2(0.0f, -10.0f));
+    MakeBox(scene2, "Ground", Vec2(0, 0), Vec2(20, 1), 0);
+    flecs::entity b2 = MakeBox(scene2, "Ball", Vec2(0, 1.2f), Vec2(1, 1), 2);
+    scene2.UpdateTransforms();
+    int began = 0, ended = 0;
+    for (int i = 0; i < 120; ++i) {
+        physics2.Update(1.0f / 60.0f);
+        scene2.UpdateTransforms();
+        began += static_cast<int>(physics2.ContactEvents().size());
+    }
+    physics2.SetVelocity(b2, Vec2(0.0f, 20.0f));
+    for (int i = 0; i < 30; ++i) {
+        physics2.Update(1.0f / 60.0f);
+        scene2.UpdateTransforms();
+        ended += static_cast<int>(physics2.ContactEndEvents().size());
+    }
+    CHECK(began >= 1);
+    CHECK(ended >= 1);
+}

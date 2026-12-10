@@ -42,6 +42,7 @@ namespace Sage {
         void OpenPanel(const std::string& name, const std::string& source);
 
         // Drawn in the middle of the main menu bar every frame (the play / pause / step buttons).
+        void SetEditMenu(std::function<void()> draw) { m_editMenu = std::move(draw); }   // extra items at the end of the Edit menu
         void SetFileMenu(std::function<void()> draw) { m_fileMenu = std::move(draw); }   // items of the File menu
         void SetMenuBarWidget(std::function<void()> draw) { m_menuWidget = std::move(draw); }
 
@@ -87,6 +88,7 @@ namespace Sage {
 
         std::function<void()> m_menuWidget;
         std::function<void()> m_fileMenu;
+        std::function<void()> m_editMenu;
         std::function<void()> m_statusWidget;
         bool m_layoutChecked = false;
         bool m_applyLayout = false;

@@ -12,6 +12,8 @@
 //
 // The engine only knows the project through this struct, so one engine build can open any number of games.
 
+#include "UI/PlayerSettings.h"
+
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -33,6 +35,8 @@ inline std::filesystem::path PathFromUtf8(const std::string& s) {
 struct EditorProject {
     std::string           name = "Untitled";
     std::string           startScene = "Scenes/Main.scene";   // relative to Assets/
+    std::string           previewMap;                         // optional text map (relative to Assets/) shown in the Scene view while editing
+    PlayerSettings        player;                             // how the game runs and is presented (Window > Player Settings)
     std::filesystem::path root;                               // folder that contains project.sage
 
     std::filesystem::path FilePath() const         { return root / kProjectFileName; }

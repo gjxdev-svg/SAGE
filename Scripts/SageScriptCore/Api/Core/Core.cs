@@ -28,5 +28,6 @@ public static partial class Api
         s_locations.Clear();
         s_actions.Clear();
         s_actionTypes.Clear();
+        Clock.Reset();
     }
 }

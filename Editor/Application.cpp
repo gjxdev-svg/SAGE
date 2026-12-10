@@ -109,7 +109,19 @@ bool Application::Init() {
 
     const SDL_WindowFlags flags = m_config.windowFlags | SDL_WINDOW_HIGH_PIXEL_DENSITY |
                                   static_cast<SDL_WindowFlags>(backendFlags);
-    m_window = SDL_CreateWindow(m_config.title.c_str(), m_config.width, m_config.height, flags);
+
+    // width/height <= 0: size the window from the screen (90% x 85% of the usable area, within sane limits) so the
+    // editor panels have room on both small laptops and big monitors.
+    int winW = m_config.width, winH = m_config.height;
+    if (winW <= 0 || winH <= 0) {
+        winW = 1280; winH = 720;
+        SDL_Rect usable{};
+        if (SDL_DisplayID display = SDL_GetPrimaryDisplay(); display != 0 && SDL_GetDisplayUsableBounds(display, &usable) && usable.w > 0 && usable.h > 0) {
+            winW = std::clamp(static_cast<int>(usable.w * 0.90), std::min(usable.w, 900), 1920);
+            winH = std::clamp(static_cast<int>(usable.h * 0.85), std::min(usable.h, 600), 1200);
+        }
+    }
+    m_window = SDL_CreateWindow(m_config.title.c_str(), winW, winH, flags);
     if (!m_window) {
         SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
         SDL_Quit();
@@ -249,6 +261,7 @@ void Application::PumpEvents() {
 
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        m_lastActivityNs = SDL_GetTicksNS();
         m_input->ProcessEvent(event);   // the manager always sees everything first
         if (m_imgui) m_imgui->ProcessEvent(event);
 
@@ -274,6 +287,19 @@ void Application::LimitFrameRate(uint64_t frameStartNs) const {
     const bool focused = (SDL_GetWindowFlags(m_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
     int fps = m_config.targetFPS;
     if (!focused && m_config.backgroundFPS > 0) fps = m_config.backgroundFPS;
+
+    // Nothing happening (no input for a moment, no game running): drop the frame rate. Costs nothing visible and
+    // keeps a low-end laptop cool and its battery alive; the first input event returns to full speed.
+    if (m_config.idleFPS > 0 && (fps <= 0 || m_config.idleFPS < fps)) {
+        const double idleFor = static_cast<double>(frameStartNs - m_lastActivityNs) * 1e-9;
+        if (idleFor >= m_config.idleAfterSeconds) {
+            bool busy = false;
+            for (const auto& layer : m_layers) {
+                if (layer->IsEnabled() && layer->WantsContinuousFrames()) { busy = true; break; }
+            }
+            if (!busy) fps = m_config.idleFPS;
+        }
+    }
     if (fps <= 0) return;
 
     const uint64_t targetNs  = 1000000000ull / static_cast<uint64_t>(fps);
@@ -297,6 +323,7 @@ int Application::Run() {
     double   fpsTimer      = 0.0;
     uint32_t fpsFrames     = 0;
     uint64_t lastNs        = SDL_GetTicksNS();
+    m_lastActivityNs       = lastNs;
 
     while (m_running) {
         const uint64_t frameStartNs = SDL_GetTicksNS();

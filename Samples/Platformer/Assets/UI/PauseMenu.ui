@@ -1,0 +1,109 @@
+{
+  "name": "PauseMenu",
+  "sortOrder": 20,
+  "visible": true,
+  "opacity": 1,
+  "scaleMode": "ConstantPoints",
+  "scale": 1,
+  "referenceHeight": 720,
+  "widgets": [
+    {
+      "type": "Panel",
+      "props": {
+        "Fill": [
+          0,
+          0,
+          0,
+          0.5
+        ],
+        "Anchor": "Stretch"
+      }
+    },
+    {
+      "type": "Panel",
+      "props": {
+        "BorderColor": [
+          0.3,
+          0.32,
+          0.38,
+          1
+        ],
+        "Name": "box",
+        "Anchor": "Center",
+        "MinSize": [
+          300,
+          0
+        ],
+        "Layout": "Vertical",
+        "Spacing": 10,
+        "Padding": 20,
+        "ChildAlign": "Center"
+      },
+      "children": [
+        {
+          "type": "Label",
+          "props": {
+            "Text": "Paused",
+            "FontSize": 28
+          }
+        },
+        {
+          "type": "Separator"
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Resume",
+            "Name": "resume",
+            "MinSize": [
+              220,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Restart",
+            "Name": "restart",
+            "MinSize": [
+              220,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Label",
+          "props": {
+            "Text": "Music volume",
+            "TextColor": [
+              0.62,
+              0.65,
+              0.7,
+              1
+            ]
+          }
+        },
+        {
+          "type": "Slider",
+          "props": {
+            "Value": 1,
+            "Name": "music",
+            "Size": [
+              220,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Toggle",
+          "props": {
+            "Text": "Show hints",
+            "Checked": true,
+            "Name": "hints"
+          }
+        }
+      ]
+    }
+  ]
+}

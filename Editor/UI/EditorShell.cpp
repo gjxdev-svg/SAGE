@@ -24,6 +24,15 @@ namespace Sage {
     } // namespace
 
     bool EditorShell::LayoutIsCurrent() const {
+        // The marker only says something while the imgui.ini it describes still exists. Without this check, deleting
+        // imgui.ini (the usual way to reset a layout) left the marker behind: no default layout was built and every
+        // panel ended up floating on top of each other.
+        {
+            const char* ini = ImGui::GetIO().IniFilename;
+            std::error_code ec;
+            const std::filesystem::path iniPath = ini ? ini : "imgui.ini";
+            if (!std::filesystem::exists(iniPath, ec) || ec || std::filesystem::file_size(iniPath, ec) == 0 || ec) return false;
+        }
         std::ifstream in(LayoutMarkerPath());
         int version = 0;
         return (in >> version) && version == kLayoutVersion;
@@ -34,7 +43,7 @@ namespace Sage {
         if (out) out << kLayoutVersion << "\n";
     }
 
-    // Unity-like: Hierarchy on the left, Inspector on the right, Scene / Game / scripting tabs in the middle,
+    // Layout: Hierarchy on the left, Inspector on the right, Scene / Game / scripting tabs in the middle,
     // Project / Console / profiler tabs along the bottom.
     void EditorShell::BuildDefaultLayout(unsigned int dockspaceId) {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -202,6 +211,7 @@ namespace Sage {
                 const std::string redo = m_commands.CanRedo() ? std::string("Redo ") + m_commands.RedoName() : std::string("Redo");
                 if (ImGui::MenuItem(undo.c_str(), "Ctrl+Z", false, m_commands.CanUndo())) m_commands.Undo();
                 if (ImGui::MenuItem(redo.c_str(), "Ctrl+Shift+Z", false, m_commands.CanRedo())) m_commands.Redo();
+                if (m_editMenu) { ImGui::Separator(); m_editMenu(); }
                 ImGui::EndMenu();
             }
 

@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Sage;
 
 /// <summary>
-/// Base class for data assets (like Unity's ScriptableObject): a class that only holds data, saved as a
+/// Base class for data assets : a class that only holds data, saved as a
 /// <c>.asset</c> file in the project's Assets folder. Make one in the Project panel (right-click > Create > Data Asset),
 /// edit its fields in the Inspector, and use it from scripts with <see cref="Assets.Load{T}(string)"/> or as a script field.
 /// <code>

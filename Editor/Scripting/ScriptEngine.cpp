@@ -2,7 +2,9 @@
 #include <cstring>
 #include "Scene/ComponentState.h"
 #include "Scripting/ScriptEngine.h"
+#include "Scene/Prefab.h"
 
+#include "Audio/AudioEngine.h"
 #include "Core/Log.h"
 #include "Game/PlaceholderArt.h"
 #include "Input/ControlsFile.h"
@@ -102,6 +104,33 @@ namespace Sage {
         int      (*RemoveComponent)(uint64_t entity, const char* component);                      // 1 removed, 0 it was not there, <0 failed
         // ---- added with data assets ----
         int      (*GetAssetRoot)(char* buffer, int capacity);                                    // the project's Assets folder (UTF-8): its length, or -1
+        // ---- scripting API additions ----
+        void     (*SetTimeScale)(float scale);
+        float    (*GetTimeScale)();
+        int      (*ApplyForce)(uint64_t entity, float x, float y, int impulse);                 // 1 done, 0 no body
+        int      (*GetAngularVelocity)(uint64_t entity, float* radiansPerSecond);
+        int      (*SetAngularVelocity)(uint64_t entity, float radiansPerSecond);
+        int      (*GetMass)(uint64_t entity, float* mass);
+        int      (*Raycast)(float ox, float oy, float dx, float dy, float maxDistance, uint64_t ignore, float* out5, uint64_t* entity);   // 1 hit: out5 = x, y, normal x, normal y, fraction
+        int      (*OverlapCircle)(float x, float y, float radius, uint64_t* ids, int max);      // count; an id of 0 is level geometry
+        int      (*OverlapBox)(float x, float y, float width, float height, float angle, uint64_t* ids, int max);
+        int      (*FindAllByName)(const char* name, uint64_t* ids, int max);                    // count
+        uint64_t (*CloneEntity)(uint64_t entity, float x, float y, int moveTo);                 // the copy's id, or 0
+        int      (*GetPhysicsEvents)(int kind, uint64_t* pairs, int maxPairs);                  // 0 collision exit, 1 trigger enter, 2 trigger exit: count of pairs (a, b)
+        uint64_t (*InstantiatePrefab)(const char* name, float x, float y, int moveTo);   // a copy of Assets/**/name.prefab: its id, or 0
+        // ---- added with audio and UI ----
+        uint32_t (*PlaySound)(const char* clip, float volume, float pitch, float pan, int loop, int bus);   // a voice id, 0 = not played
+        int      (*VoiceOp)(uint32_t voice, int op, float a, float b, float* out);               // 1 done, 0 the voice is gone
+        void     (*SetBusVolume)(int bus, float volume);
+        float    (*GetBusVolume)(int bus);
+        void     (*SetListener)(float x, float y);
+        float    (*ClipLength)(const char* clip);
+        void     (*StopAllSounds)();
+        void     (*GetMouse)(float* out4);                                                       // x, y, wheel, inside (1 or 0)
+        int      (*GetTypedText)(char* buffer, int capacity);                                    // UTF-8 typed this frame: its length
+        void     (*DrawBox)(float x, float y, float w, float h, float r, float g, float b, float a, int layer);   // x, y = bottom-left
+        int      (*DrawPicture)(const char* name, int cell, float x, float y, float w, float h,
+                                float r, float g, float b, float a, int layer, int flipX);       // 1 drawn, 0 texture not found
     };
 
     struct ScriptEngine::ManagedApi {
@@ -280,6 +309,21 @@ namespace Sage {
             return n;
         }
 
+        int BGetPhysicsEvents(int kind, uint64_t* pairs, int maxPairs) {
+            if (!g.physics || !pairs) return 0;
+            const std::vector<ContactEvent2D>& list = kind == 0 ? g.physics->ContactEndEvents()
+                                                    : kind == 1 ? g.physics->TriggerBeginEvents()
+                                                                : g.physics->TriggerEndEvents();
+            int n = 0;
+            for (const ContactEvent2D& c : list) {
+                if (n >= maxPairs) break;
+                pairs[2 * n] = c.a.id();
+                pairs[2 * n + 1] = c.b.id();
+                ++n;
+            }
+            return n;
+        }
+
         int BGetBodyCount() { return g.physics ? static_cast<int>(g.physics->BodyCount()) : 0; }
 
         // ---- more input / sprites / physics ----------------------------------------------------------------------------
@@ -394,6 +438,110 @@ namespace Sage {
             return 1;
         }
 
+        // ---- Scripting API: time scale, forces, queries, clone ----------------------------------------------------------
+        float g_timeScale = 1.0f;
+
+        void  BSetTimeScale(float scale) { g_timeScale = std::isfinite(scale) ? std::clamp(scale, 0.0f, 100.0f) : 1.0f; }
+        float BGetTimeScale() { return g_timeScale; }
+
+        int BApplyForce(uint64_t id, float x, float y, int impulse) {
+            flecs::entity e = Find(id);
+            return (g.physics && e.id() && g.physics->ApplyForce(e, Vec2(x, y), impulse != 0)) ? 1 : 0;
+        }
+
+        int BGetAngularVelocity(uint64_t id, float* out) {
+            flecs::entity e = Find(id);
+            return (g.physics && e.id() && out && g.physics->GetAngularVelocity(e, *out)) ? 1 : 0;
+        }
+
+        int BSetAngularVelocity(uint64_t id, float radiansPerSecond) {
+            flecs::entity e = Find(id);
+            return (g.physics && e.id() && g.physics->SetAngularVelocity(e, radiansPerSecond)) ? 1 : 0;
+        }
+
+        int BGetMass(uint64_t id, float* out) {
+            flecs::entity e = Find(id);
+            return (g.physics && e.id() && out && g.physics->GetMass(e, *out)) ? 1 : 0;
+        }
+
+        int BRaycast(float ox, float oy, float dx, float dy, float maxDistance, uint64_t ignore, float* out5, uint64_t* entity) {
+            if (!g.physics || !out5 || !entity) return 0;
+            const Physics2D::RayHit hit = g.physics->RayCast(Vec2(ox, oy), Vec2(dx, dy), maxDistance, Find(ignore));
+            if (!hit.hit) return 0;
+            out5[0] = hit.point.x; out5[1] = hit.point.y; out5[2] = hit.normal.x; out5[3] = hit.normal.y; out5[4] = hit.fraction;
+            *entity = hit.entity.id();
+            return 1;
+        }
+
+        int CopyIds(const std::vector<flecs::entity>& found, uint64_t* ids, int max) {
+            const int n = std::min(static_cast<int>(found.size()), std::max(max, 0));
+            for (int i = 0; i < n; ++i) ids[i] = found[static_cast<size_t>(i)].id();
+            return n;
+        }
+
+        int BOverlapCircle(float x, float y, float radius, uint64_t* ids, int max) {
+            if (!g.physics || !ids) return 0;
+            std::vector<flecs::entity> found;
+            g.physics->OverlapCircle(Vec2(x, y), radius, found);
+            return CopyIds(found, ids, max);
+        }
+
+        int BOverlapBox(float x, float y, float w, float h, float angle, uint64_t* ids, int max) {
+            if (!g.physics || !ids) return 0;
+            std::vector<flecs::entity> found;
+            g.physics->OverlapBox(Vec2(x, y), Vec2(w, h), angle, found);
+            return CopyIds(found, ids, max);
+        }
+
+        int BFindAllByName(const char* name, uint64_t* ids, int max) {
+            if (!g.scene || !name || !ids || max <= 0) return 0;
+            int n = 0;
+            g.scene->World().each([&](flecs::entity e, const Name& nm) {
+                if (n < max && nm.value == name && e.has<Identity>()) ids[n++] = e.id();
+            });
+            return n;
+        }
+
+        // Copies an object with all its components and children. A copied Script starts on the next frame.
+        flecs::entity CloneRec(flecs::entity src, flecs::entity parent, int depth) {
+            if (depth > 32) return flecs::entity{};
+            const Name* n = src.try_get<Name>();
+            flecs::entity dst = g.scene->CreateEntity(n ? n->value : std::string{}, parent);
+            for (const ComponentInfo& info : ComponentRegistry::Get().All()) {
+                if (info.name == "Identity" || info.name == "Name" || info.name == "WorldTransform") continue;
+                if (!info.has(src)) continue;
+                nlohmann::json j;
+                if (info.toJson(src, j)) info.fromJson(dst, j);
+            }
+            for (flecs::entity child : g.scene->Children(src)) CloneRec(child, dst, depth + 1);
+            return dst;
+        }
+
+        uint64_t BInstantiatePrefab(const char* name, float x, float y, int moveTo) {
+            if (!g.scene || !name) return 0;
+            const std::filesystem::path file = Prefab::Find(g.assetRoot, name);
+            if (file.empty()) return 0;
+            std::optional<Vec2> at;
+            if (moveTo) at = Vec2(x, y);
+            return Prefab::InstantiateFile(*g.scene, file, flecs::entity{}, at).id();
+        }
+
+        uint64_t BCloneEntity(uint64_t id, float x, float y, int moveTo) {
+            flecs::entity src = Find(id);
+            if (!src.id()) return 0;
+            const flecs::entity parent = src.parent();
+            flecs::entity dst = CloneRec(src, parent.id() ? parent : flecs::entity{}, 0);
+            if (!dst.id()) return 0;
+            if (moveTo) {
+                if (const Transform* t = dst.try_get<Transform>()) {
+                    Transform next = *t;
+                    next.position = Vec3(x, y, t->position.z);
+                    dst.set<Transform>(next);
+                }
+            }
+            return dst.id();
+        }
+
         // ---- controls --------------------------------------------------------------------------------------------------
         // Actions bound by scripts, so a hot reload can drop old keys without touching actions the engine bound itself.
         std::set<InputManager::ActionId> g_scriptControls;
@@ -491,6 +639,46 @@ namespace Sage {
         int BConsumeCrateRain() {
             if (!g.game || !g.game->crateRainRequested) return 0;
             g.game->crateRainRequested = false;
+            return 1;
+        }
+
+        // ---- audio ------------------------------------------------------------------------------------------------------
+        uint32_t BPlaySound(const char* clip, float volume, float pitch, float pan, int loop, int bus) {
+            return AudioEngine::Get().Play(clip ? clip : "", volume, pitch, pan, loop != 0, static_cast<AudioBus>(std::clamp(bus, 1, 2)));
+        }
+        int BVoiceOp(uint32_t voice, int op, float a, float b, float* out) {
+            return AudioEngine::Get().VoiceOp(voice, static_cast<VoiceOpKind>(op), a, b, out) ? 1 : 0;
+        }
+        void  BSetBusVolume(int bus, float volume) { AudioEngine::Get().SetBusVolume(static_cast<AudioBus>(std::clamp(bus, 0, 2)), volume); }
+        float BGetBusVolume(int bus) { return AudioEngine::Get().GetBusVolume(static_cast<AudioBus>(std::clamp(bus, 0, 2))); }
+        void  BSetListener(float x, float y) { AudioEngine::Get().SetListener(x, y); }
+        float BClipLength(const char* clip) { return AudioEngine::Get().ClipLength(clip ? clip : ""); }
+        void  BStopAllSounds() { AudioEngine::Get().StopAll(); }
+
+        // ---- mouse, typing and flat drawing for the UI ------------------------------------------------------------------
+        void BGetMouse(float* out4) {
+            out4[0] = out4[1] = out4[2] = out4[3] = 0.0f;
+            if (!g.game) return;
+            out4[0] = g.game->mouseX; out4[1] = g.game->mouseY; out4[2] = g.game->mouseWheel; out4[3] = g.game->mouseInside ? 1.0f : 0.0f;
+        }
+        int BGetTypedText(char* buffer, int capacity) {
+            if (!g.game || !buffer || capacity < 1) return 0;
+            const std::string& t = g.game->typedText;
+            const int n = std::min(static_cast<int>(t.size()), capacity - 1);
+            std::memcpy(buffer, t.data(), static_cast<size_t>(n));
+            buffer[n] = 0;
+            return n;
+        }
+        void BDrawBox(float x, float y, float w, float h, float r, float gr, float b, float a, int layer) {
+            if (!g.game || !g.game->rendering || !g.game->renderer || a <= 0.0f || w <= 0.0f || h <= 0.0f) return;
+            g.game->renderer->DrawQuad(Vec2(x + w * 0.5f, y + h * 0.5f), Vec2(w, h), 0.0f, Vec4(r, gr, b, a), layer);
+        }
+        int BDrawPicture(const char* name, int cell, float x, float y, float w, float h, float r, float gr, float b, float a, int layer, int flipX) {
+            if (!g.game || !g.game->rendering || !g.game->renderer || !g.game->findTexture) return 0;
+            TextureAsset* texture = g.game->findTexture(name ? name : "");
+            if (!texture) return 0;
+            const Vec4 uv = (name && name[0]) ? Vec4(0, 0, 1, 1) : PlaceholderArt::CellUV(cell);
+            g.game->renderer->DrawSprite(texture, Vec2(x + w * 0.5f, y + h * 0.5f), Vec2(w, h), 0.0f, uv, Vec4(r, gr, b, a), layer, flipX != 0);
             return 1;
         }
 
@@ -600,7 +788,11 @@ namespace Sage {
             BActionReleased, BKeyState, BMouseState, BRumble, BSetSpriteColor, BSetSpriteLayer, BSetGravity,
             BHasName, BAddScript, BResetControls, BClearControl, BBindInput,
             BLogAt, BIsComponentEnabled, BSetComponentEnabled, BSetComponentJson, BRemoveComponent,
-            BGetAssetRoot };
+            BGetAssetRoot,
+            BSetTimeScale, BGetTimeScale, BApplyForce, BGetAngularVelocity, BSetAngularVelocity, BGetMass,
+            BRaycast, BOverlapCircle, BOverlapBox, BFindAllByName, BCloneEntity, BGetPhysicsEvents, BInstantiatePrefab,
+            BPlaySound, BVoiceOp, BSetBusVolume, BGetBusVolume, BSetListener, BClipLength, BStopAllSounds,
+            BGetMouse, BGetTypedText, BDrawBox, BDrawPicture };
         m_managed = new ManagedApi{};
         initialize(m_native, m_managed, static_cast<int>(sizeof(NativeApi)));
         if (!m_managed->LoadGameAssembly) { SAGE_LOG_ERROR("Scripting: managed side did not initialize"); return false; }
@@ -685,6 +877,9 @@ namespace Sage {
             m_managed->CreateScript(id, name.c_str(), fieldsOf[id].c_str());
         }
     }
+
+    float ScriptEngine::TimeScale() { return BGetTimeScale(); }
+    void  ScriptEngine::ResetTimeScale() { BSetTimeScale(1.0f); }
 
     void ScriptEngine::Update(float dt) {
         if (!m_ready) return;

@@ -1,1 +1,1 @@
-{ "type": "GameConfig", "fields": { "MapFile": "Maps/world1.txt", "MoveSpeed": 7, "JumpSpeed": 12, "CameraHeight": 12, "Slime": "Config/Slime" } }
+{ "type": "GameConfig", "fields": { "MapFile": "Maps/world1.txt", "MoveSpeed": 7, "CameraHeight": 12, "Slime": "Config/Slime" } }

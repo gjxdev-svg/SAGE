@@ -7,11 +7,11 @@ namespace Sage.Interop;
 
 /// <summary>
 /// Script fields: the public fields and properties of a script class that the editor shows in the Inspector and saves
-/// with the object (like Unity's serialized fields). Supported types: float, double, int, bool, string, Vector2, Vector3.
+/// with the object . Supported types: float, double, int, bool, string, Vector2, Vector3.
 /// </summary>
 internal static class ScriptFields
 {
-    sealed record Member(string Name, Type Type, Func<object, object?> Get, Action<object, object?> Set);
+    sealed record Member(string Name, Type Type, Func<object, object?> Get, Action<object, object?> Set, MemberInfo Info);
 
     static bool IsSupported(Type t) => Supported.Contains(t) || typeof(DataAsset).IsAssignableFrom(t);
 
@@ -23,24 +23,36 @@ internal static class ScriptFields
 
     static IEnumerable<Member> Members(Type type)
     {
-        const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+        const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
         var seen = new HashSet<string>();
         for (Type? t = type; t is not null && t != typeof(Script) && t != typeof(object); t = t.BaseType)
         {
             foreach (FieldInfo f in t.GetFields(flags))
             {
-                if (f.IsInitOnly || f.IsLiteral || !IsSupported(f.FieldType) || !seen.Add(f.Name)) continue;
+                bool shown = f.IsPublic ? f.GetCustomAttribute<HideInInspectorAttribute>() is null : f.GetCustomAttribute<ExposeAttribute>() is not null;
+                if (!shown || f.IsInitOnly || f.IsLiteral || !IsSupported(f.FieldType) || !seen.Add(f.Name)) continue;
                 FieldInfo field = f;
-                yield return new Member(f.Name, f.FieldType, o => field.GetValue(o), (o, v) => field.SetValue(o, v));
+                yield return new Member(f.Name, f.FieldType, o => field.GetValue(o), (o, v) => field.SetValue(o, Limit(field, v)), f);
             }
             foreach (PropertyInfo p in t.GetProperties(flags))
             {
-                if (p.GetMethod is not { IsPublic: true } || p.SetMethod is not { IsPublic: true } ||
+                if (p.GetCustomAttribute<HideInInspectorAttribute>() is not null ||
+                    p.GetMethod is not { IsPublic: true } || p.SetMethod is not { IsPublic: true } ||
                     p.GetIndexParameters().Length != 0 || !IsSupported(p.PropertyType) || !seen.Add(p.Name)) continue;
                 PropertyInfo prop = p;
-                yield return new Member(p.Name, p.PropertyType, o => prop.GetValue(o), (o, v) => prop.SetValue(o, v));
+                yield return new Member(p.Name, p.PropertyType, o => prop.GetValue(o), (o, v) => prop.SetValue(o, Limit(prop, v)), p);
             }
         }
+    }
+
+    // [Range] and [Min] keep a loaded number inside its limits.
+    static object? Limit(MemberInfo info, object? v)
+    {
+        if (v is not (float or double or int)) return v;
+        double d = Convert.ToDouble(v);
+        if (info.GetCustomAttribute<RangeAttribute>() is { } r) d = Math.Clamp(d, r.Min, r.Max);
+        if (info.GetCustomAttribute<MinAttribute>() is { } m) d = Math.Max(d, m.Value);
+        return v switch { int => (object)(int)Math.Round(d), float => (float)d, _ => d };
     }
 
     static JsonNode? ToJson(Type t, object? v)
@@ -88,6 +100,10 @@ internal static class ScriptFields
             bool isAsset = typeof(DataAsset).IsAssignableFrom(m.Type);
             value ??= m.Type == typeof(string) ? "" : isAsset ? "" : m.Type.IsValueType ? Activator.CreateInstance(m.Type) : null;
             var entry = new JsonObject { ["name"] = m.Name, ["type"] = TypeName(m.Type), ["value"] = ToJson(m.Type, value) };
+            if (m.Info.GetCustomAttribute<RangeAttribute>() is { } rg) { entry["min"] = rg.Min; entry["max"] = rg.Max; }
+            else if (m.Info.GetCustomAttribute<MinAttribute>() is { } mn) entry["min"] = mn.Value;
+            if (m.Info.GetCustomAttribute<TooltipAttribute>() is { } tt) entry["tooltip"] = tt.Text;
+            if (m.Info.GetCustomAttribute<HeaderAttribute>() is { } hd) entry["header"] = hd.Text;
             if (isAsset)   // which saved assets the field accepts: its own type and every data asset class derived from it
             {
                 var accepts = new JsonArray();

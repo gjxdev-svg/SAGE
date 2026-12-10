@@ -52,6 +52,10 @@ public static partial class Api
         float offsetY = 0f, float density = 1f, float friction = 0.6f, float bounce = 0f) =>
         ThisObject.AddCollider(width, height, offsetX, offsetY, density, friction, bounce);
 
+    /// <summary>Makes this object a trigger zone: things pass through it and OnTriggerEnter2D / OnTriggerExit2D run. Give it AddPhysics(Static) too.</summary>
+    [Blueprint("Physics")] public static void AddTriggerBox(float width = 1f, float height = 1f, float offsetX = 0f, float offsetY = 0f) =>
+        ThisObject.AddTrigger(width, height, offsetX, offsetY);
+
     /// <summary>Speed and direction of this object.</summary>
     [Blueprint("Physics")] public static Vector2 Velocity() => ThisObject.Velocity();
     /// <summary>Sets the speed and direction of this object.</summary>

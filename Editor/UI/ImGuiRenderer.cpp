@@ -16,6 +16,42 @@ namespace {
 struct Params { float scale[2]; float translate[2]; };   // matches Params in ImGui.slang
 }
 
+// A flat dark look: grey panels, thin borders, a blue accent, slightly rounded controls.
+static void ApplyEditorTheme() {
+    ImGui::StyleColorsDark();
+    ImGuiStyle& st = ImGui::GetStyle();
+    st.WindowRounding = 0.0f;   st.ChildRounding = 2.0f;   st.FrameRounding = 3.0f;  st.PopupRounding = 3.0f;
+    st.ScrollbarRounding = 6.0f; st.GrabRounding = 3.0f;   st.TabRounding = 3.0f;
+    st.WindowBorderSize = 1.0f; st.FrameBorderSize = 0.0f; st.PopupBorderSize = 1.0f;
+    st.WindowPadding = ImVec2(8, 6); st.FramePadding = ImVec2(6, 3); st.ItemSpacing = ImVec2(8, 4);
+    st.ScrollbarSize = 13.0f;   st.TabBarBorderSize = 1.0f; st.SeparatorTextBorderSize = 1.0f;
+
+    auto C = [](float r, float g, float b, float a = 1.0f) { return ImVec4(r / 255.0f, g / 255.0f, b / 255.0f, a); };
+    const ImVec4 panel = C(56, 56, 56), dark = C(40, 40, 40), darker = C(33, 33, 33), field = C(42, 42, 42), border = C(24, 24, 24);
+    const ImVec4 hover = C(76, 76, 76), active = C(92, 92, 92), accent = C(44, 93, 135), accentHi = C(58, 121, 173);
+    ImVec4* c = st.Colors;
+    c[ImGuiCol_Text] = C(210, 210, 210);         c[ImGuiCol_TextDisabled] = C(128, 128, 128);
+    c[ImGuiCol_WindowBg] = panel;                 c[ImGuiCol_ChildBg] = dark;           c[ImGuiCol_PopupBg] = C(46, 46, 46);
+    c[ImGuiCol_Border] = border;                  c[ImGuiCol_BorderShadow] = C(0, 0, 0, 0);
+    c[ImGuiCol_FrameBg] = field;                  c[ImGuiCol_FrameBgHovered] = C(52, 52, 52);  c[ImGuiCol_FrameBgActive] = C(62, 62, 62);
+    c[ImGuiCol_TitleBg] = darker;                 c[ImGuiCol_TitleBgActive] = darker;   c[ImGuiCol_TitleBgCollapsed] = darker;
+    c[ImGuiCol_MenuBarBg] = C(36, 36, 36);
+    c[ImGuiCol_ScrollbarBg] = C(36, 36, 36);      c[ImGuiCol_ScrollbarGrab] = C(80, 80, 80);
+    c[ImGuiCol_ScrollbarGrabHovered] = C(100, 100, 100); c[ImGuiCol_ScrollbarGrabActive] = C(120, 120, 120);
+    c[ImGuiCol_CheckMark] = accentHi;             c[ImGuiCol_SliderGrab] = accentHi;    c[ImGuiCol_SliderGrabActive] = C(80, 150, 205);
+    c[ImGuiCol_Button] = C(78, 78, 78);           c[ImGuiCol_ButtonHovered] = hover;    c[ImGuiCol_ButtonActive] = active;
+    c[ImGuiCol_Header] = accent;                  c[ImGuiCol_HeaderHovered] = C(72, 72, 72); c[ImGuiCol_HeaderActive] = accentHi;
+    c[ImGuiCol_Separator] = border;               c[ImGuiCol_SeparatorHovered] = accentHi; c[ImGuiCol_SeparatorActive] = accentHi;
+    c[ImGuiCol_ResizeGrip] = C(0, 0, 0, 0);       c[ImGuiCol_ResizeGripHovered] = accent; c[ImGuiCol_ResizeGripActive] = accentHi;
+    c[ImGuiCol_Tab] = darker;                     c[ImGuiCol_TabHovered] = C(70, 70, 70);
+    c[ImGuiCol_TabSelected] = panel;              c[ImGuiCol_TabSelectedOverline] = accentHi;
+    c[ImGuiCol_TabDimmed] = darker;               c[ImGuiCol_TabDimmedSelected] = C(48, 48, 48); c[ImGuiCol_TabDimmedSelectedOverline] = C(0, 0, 0, 0);
+    c[ImGuiCol_DockingPreview] = C(44, 93, 135, 180); c[ImGuiCol_DockingEmptyBg] = darker;
+    c[ImGuiCol_TextSelectedBg] = C(44, 93, 135, 150); c[ImGuiCol_DragDropTarget] = accentHi;
+    c[ImGuiCol_NavCursor] = accentHi;
+    c[ImGuiCol_TableHeaderBg] = dark;             c[ImGuiCol_TableBorderStrong] = border; c[ImGuiCol_TableBorderLight] = C(30, 30, 30);
+}
+
 ImGuiRenderer::ImGuiRenderer(SDL_Window* window, RHI::Device& device) : m_device(device) {
     // ---- RHI resources first, so a failure leaves ImGui untouched ----------------------------
     m_shader = device.CreateShader("ImGui");
@@ -69,7 +105,7 @@ ImGuiRenderer::ImGuiRenderer(SDL_Window* window, RHI::Device& device) : m_device
     io.BackendRendererName = "sage_rhi";
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
 
-    ImGui::StyleColorsDark();
+    ApplyEditorTheme();
     const float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
     if (scale > 0.0f) {
         ImGui::GetStyle().ScaleAllSizes(scale);

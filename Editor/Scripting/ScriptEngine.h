@@ -40,6 +40,11 @@ namespace Sage {
         float       screenWidth = 0.0f;
         float       screenHeight = 0.0f;
         float       pixelDensity = 1.0f;
+        // Mouse in game-screen pixels, (0, 0) at the bottom-left like DrawText; set every frame by the game layer.
+        float       mouseX = 0.0f, mouseY = 0.0f, mouseWheel = 0.0f;
+        bool        mouseInside = false;          // the pointer is over the game screen
+        std::string typedText;                    // UTF-8 characters typed this frame
+        std::function<TextureAsset*(const std::string&)> findTexture;   // asset path -> texture; "" = the sprite atlas
         bool        rendering = false;    // true only while ScriptEngine::Render runs (DrawText is valid then)
 
         // ---- written by scripts, read by the game layer ----
@@ -79,6 +84,8 @@ namespace Sage {
         std::string ListDataTypes();                                  // JSON array of the data asset class names
         void SetAssetRoot(const std::filesystem::path& root);        // the project's Assets folder (Assets.Load reads from it)
         void ReloadIfChanged();                // reload now if the game DLL was rebuilt (call before starting to play)
+        static float TimeScale();              // Clock.Scale from scripts (1 = normal, 0 = paused): the game layer scales physics and systems with it
+        static void  ResetTimeScale();         // back to 1; call when play stops
 
     private:
         struct NativeApi;

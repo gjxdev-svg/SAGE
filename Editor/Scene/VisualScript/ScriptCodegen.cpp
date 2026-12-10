@@ -640,7 +640,9 @@ namespace Sage {
                 const std::string returns = n.config.value("returns", std::string("void"));
                 std::set<int> seen;
                 const auto t = FlowTargets(n.id, kNext);
-                if (returns != "void" && !n.config.value("exprBody", false) && (t.empty() || !AlwaysEnds(*this, t[0], seen)))
+                // A routine (iterator) returns its values with "yield return", not "return": nothing to check.
+                const bool iterator = returns.rfind("IEnumerator", 0) == 0 || returns.rfind("IEnumerable", 0) == 0;
+                if (returns != "void" && !iterator && !n.config.value("exprBody", false) && (t.empty() || !AlwaysEnds(*this, t[0], seen)))
                     out.push_back({ Diagnostic::Severity::Error, n.id, name + " returns " + returns + ", but not every path ends in Return." });
                 if (n.config.contains("params") && n.config["params"].is_array()) {
                     std::set<std::string> ps;

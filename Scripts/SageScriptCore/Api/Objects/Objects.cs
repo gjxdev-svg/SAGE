@@ -25,23 +25,23 @@ public readonly partial record struct Entity
         return this;
     }
 
-    /// <summary>Turns a component of the object on or off: Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime or Script. A component that is off stays on the object but does nothing (a sprite is not drawn, a body or collider is not simulated, a script does not run).</summary>
+    /// <summary>Turns a component of the object on or off: Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime, AudioSource or Script. A component that is off stays on the object but does nothing (a sprite is not drawn, a body or collider is not simulated, a script does not run).</summary>
     [Blueprint("Components")] public void SetEnabled(string component, bool enabled = true)
     {
         int index = ComponentIndex(component);
-        if (index < 0) { Api.WarnOnce($"SetEnabled: '{component}' cannot be switched. Use Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime or Script."); return; }
+        if (index < 0) { Api.WarnOnce($"SetEnabled: '{component}' cannot be switched. Use Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime, AudioSource or Script."); return; }
         Native.SetComponentEnabled(Id, index, enabled);
     }
 
-    /// <summary>True if the object's component is on (Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime or Script).</summary>
+    /// <summary>True if the object's component is on (Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime, AudioSource or Script).</summary>
     [Blueprint("Components")] public bool IsEnabled(string component)
     {
         int index = ComponentIndex(component);
-        if (index < 0) { Api.WarnOnce($"IsEnabled: '{component}' cannot be switched. Use Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime or Script."); return false; }
+        if (index < 0) { Api.WarnOnce($"IsEnabled: '{component}' cannot be switched. Use Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime, AudioSource or Script."); return false; }
         return Native.IsComponentEnabled(Id, index);
     }
 
-    /// <summary>Turns the whole object on or off, like Unity's SetActive. An inactive object and its children are not drawn, have no physics and run no scripts. Turn it back on from another object's script.</summary>
+    /// <summary>Turns the whole object on or off. An inactive object and its children are not drawn, have no physics and run no scripts. Turn it back on from another object's script.</summary>
     [Blueprint("Components")] public void SetActive(bool active = true) => Native.SetComponentEnabled(Id, 4, active);
 
     /// <summary>True if the object is on (and so are its parents).</summary>
@@ -81,9 +81,9 @@ public static partial class Api
     /// <summary>Attaches a script class to this object. The script starts on the next frame.</summary>
     [Blueprint("Objects")] public static void AddScript(string className) => ThisObject.AddScript(className);
 
-    /// <summary>Turns a component of this object on or off: Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime or Script. A component that is off stays on the object but does nothing.</summary>
+    /// <summary>Turns a component of this object on or off: Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime, AudioSource or Script. A component that is off stays on the object but does nothing.</summary>
     [Blueprint("Components")] public static void SetEnabled(string component, bool enabled = true) => ThisObject.SetEnabled(component, enabled);
-    /// <summary>True if this object's component is on (Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime or Script).</summary>
+    /// <summary>True if this object's component is on (Sprite, RigidBody2D, BoxCollider2D, CircleCollider2D, SpriteAnimator, Mover, Follow, Lifetime, AudioSource or Script).</summary>
     [Blueprint("Components")] public static bool IsEnabled(string component) => ThisObject.IsEnabled(component);
     /// <summary>Turns this whole object on or off. An inactive object is not drawn, has no physics and runs no scripts, so switch it back on from another object.</summary>
     [Blueprint("Components")] public static void SetActive(bool active = true) => ThisObject.SetActive(active);

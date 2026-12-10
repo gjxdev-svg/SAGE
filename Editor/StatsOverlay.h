@@ -43,5 +43,5 @@ private:
     static constexpr int kHistory = 120;
     float m_frameMs[kHistory] = {};
     int   m_offset = 0;
-    bool  m_visible = true;
+    bool  m_visible = false;   // F3 shows it (it used to start on top of the Hierarchy / Scripting panels)
 };

@@ -374,3 +374,14 @@ TEST(RealScripts_RoundTripUnchanged) {
         CHECK(w.text == text);
     }
 }
+
+TEST(Scripting_CoroutineScriptHasNoProblemsAndRoundTrips) {
+    const std::string cs =
+        "using System.Collections;\n\npublic sealed class Co : Script\n{\n"
+        "    void Start() => StartRoutine(Run());\n\n"
+        "    IEnumerator Run()\n    {\n        yield return new WaitSeconds(1f);\n        Print(\"done\");\n    }\n}\n";
+    const auto r = ScriptSource::Read(cs, "Co");
+    CHECK(r.foundClass);
+    CHECK(r.graph.Diagnose().empty());
+    CHECK(ScriptSource::Write(cs, r.graph).text == cs);
+}

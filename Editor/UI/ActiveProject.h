@@ -159,6 +159,7 @@ inline bool CreateProject(const fs::path& parent, const std::string& name, Edito
         "  <!-- These let scripts call Print(), Move() ... and use Vector2 without writing any \"using\" lines. -->\n"
         "  <ItemGroup>\n"
         "    <Using Include=\"Sage\" />\n"
+        "    <Using Include=\"Sage.UI\" />\n"
         "    <Using Include=\"Sage.Api\" Static=\"true\" />\n"
         "    <Using Include=\"System.Numerics\" />\n"
         "  </ItemGroup>\n"
@@ -195,7 +196,7 @@ inline bool CreateProject(const fs::path& parent, const std::string& name, Edito
         "}\n");
 
     WriteText(project.ScriptsDir() / "ExampleData.cs",
-        "/// <summary>A data asset (like Unity's ScriptableObject): data that lives in a file, not on an object.\n"
+        "/// <summary>A data asset: data that lives in a file, not on an object.\n"
         "/// Make one in the Project panel: right-click > Create > Data Asset > ExampleData. Edit it in the Inspector,\n"
         "/// then use it from a script: public ExampleData? Data;   or   Assets.Load&lt;ExampleData&gt;(\"MyData\")</summary>\n"
         "public sealed class ExampleData : DataAsset\n"
