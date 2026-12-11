@@ -359,6 +359,74 @@ target_link_libraries(MyEngine PRIVATE SageCore SageSDL3 volk imgui sage_stb)
 # C# scripting: nethost + SAGE_SCRIPT_DIR / SAGE_DOTNET_ROOT defines + SageScripts build target + .NET copy
 sage_link_dotnet(MyEngine)
 
+# ============================================================================
+#  Player: the exported game's executable. Same runtime as the editor (renderer, physics, scripts, sound, in-game UI)
+#  but no editor: no panels, no undo, no asset editing, and (release) no Dear ImGui compiled or linked at all.
+#    SagePlayer     release player: the engine and the game, nothing else
+#    SagePlayerDev  development player: adds the debug overlay (Player/DevOverlay.h) for testing a game
+# ============================================================================
+function(sage_add_player name)
+    set(dev FALSE)
+    if("${ARGV1}" STREQUAL "DEV")
+        set(dev TRUE)
+    endif()
+    add_executable(${name}
+        Input/ControlsFile.cpp
+        Input/ControlsFile.h
+        InputManager.cpp
+        InputManager.h
+        Application.h
+        Application.cpp
+        Layer.h
+        Profiler.h
+        Game/PlaceholderArt.h
+        UI/EditorProject.cpp
+        UI/EditorProject.h
+        UI/PlayerSettings.h
+        Player/main.cpp
+        Player/PlayerGame.h
+        Player/DevOverlay.h
+        ${SAGE_RHI_SOURCES}
+        ${SAGE_RENDERER2D_SOURCES}
+        ${SAGE_SCRIPTING_SOURCES}
+        ${SAGE_WIN_RC}
+    )
+    target_include_directories(${name} PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${SAGE_INCLUDE_DIR}"
+        "${SAGE_INCLUDE_DIR}/vma"
+    )
+    target_compile_definitions(${name} PRIVATE
+        SAGE_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/Shaders"   # a packaged game finds <exeDir>/Shaders first
+        $<$<CONFIG:Debug>:SAGE_DEBUG>
+    )
+    if(SAGE_VULKAN_SDK)
+        target_compile_definitions(${name} PRIVATE SAGE_VULKAN_SDK_DIR="${SAGE_VULKAN_SDK}")
+    endif()
+    target_compile_options(${name} PRIVATE ${SAGE_WARN})
+    target_link_libraries(${name} PRIVATE SageCore SageSDL3 volk sage_stb)
+    if(dev)
+        target_compile_definitions(${name} PRIVATE SAGE_PLAYER_DEV)
+        target_link_libraries(${name} PRIVATE imgui)
+        target_sources(${name} PRIVATE UI/ImGuiRenderer.cpp UI/ImGuiRenderer.h UI/InfiniteDrag.h)
+    else()
+        target_compile_definitions(${name} PRIVATE SAGE_NO_IMGUI)
+    endif()
+    sage_link_dotnet(${name} RUNTIME_ONLY)
+    if(APPLE)
+        target_include_directories(${name} PRIVATE "${SAGE_INCLUDE_DIR}/metal-cpp-main")
+        find_library(METAL_FRAMEWORK      Metal      REQUIRED)
+        find_library(FOUNDATION_FRAMEWORK Foundation REQUIRED)
+        find_library(QUARTZCORE_FRAMEWORK QuartzCore REQUIRED)
+        target_link_libraries(${name} PRIVATE "${METAL_FRAMEWORK}" "${FOUNDATION_FRAMEWORK}" "${QUARTZCORE_FRAMEWORK}")
+        if(SAGE_USE_SDL3_FRAMEWORK)
+            set_target_properties(${name} PROPERTIES BUILD_RPATH "${SAGE_SDL3_FRAMEWORK_DIR};@executable_path/../Frameworks" INSTALL_RPATH "@executable_path/../Frameworks")
+        endif()
+    endif()
+    add_dependencies(${name} SageShaders)
+endfunction()
+
 if(APPLE)
     # metal-cpp + its required frameworks
     target_include_directories(MyEngine PRIVATE "${SAGE_INCLUDE_DIR}/metal-cpp-main")
@@ -486,6 +554,55 @@ endif()
 
 add_custom_target(SageShaders DEPENDS ${SAGE_SHADER_OUTPUTS})
 add_dependencies(MyEngine SageShaders)
+
+sage_add_player(SagePlayer)
+sage_add_player(SagePlayerDev DEV)
+
+# ============================================================================
+#  Player kit: everything an exported game needs next to the editor, one folder per platform:
+#      PlayerKit/<platform>/  SagePlayer(.exe)  SagePlayerDev(.exe)  kit.json  Shaders/  dotnet/ (runtime only)
+#                             SageScriptCore.dll + .runtimeconfig.json + .deps.json  Assets/Fonts/  [Frameworks/SDL3.framework]
+#  The editor's Export panel copies the kit of the chosen platform and adds the game. This build only produces the kit
+#  of the machine it runs on; the other platforms' kits come from the CI build (PlayerKit-<platform> artifacts) and are
+#  copied into PlayerKit/ next to this one.
+# ============================================================================
+string(TOLOWER "${CMAKE_SYSTEM_NAME}" _sage_os)
+if(_sage_os STREQUAL "darwin")
+    set(_sage_os "macos")
+endif()
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _sage_cpu)
+if(_sage_cpu MATCHES "^(x86_64|amd64)$")
+    set(_sage_cpu "x64")
+elseif(_sage_cpu MATCHES "^(aarch64|arm64)$")
+    set(_sage_cpu "arm64")
+endif()
+set(SAGE_PLAYER_PLATFORM "${_sage_os}-${_sage_cpu}")
+set(SAGE_PLAYER_KIT_ROOT "${CMAKE_CURRENT_BINARY_DIR}/PlayerKit")
+set(SAGE_PLAYER_KIT_DIR  "${SAGE_PLAYER_KIT_ROOT}/${SAGE_PLAYER_PLATFORM}")
+file(GENERATE OUTPUT "${SAGE_PLAYER_KIT_DIR}/kit.json" CONTENT
+"{ \"platform\": \"${SAGE_PLAYER_PLATFORM}\", \"player\": \"$<TARGET_FILE_NAME:SagePlayer>\", \"playerDev\": \"$<TARGET_FILE_NAME:SagePlayerDev>\", \"version\": \"${PROJECT_VERSION}\" }\n")
+set(SAGE_KIT_FRAMEWORK_COMMAND ${CMAKE_COMMAND} -E echo "player kit: ${SAGE_PLAYER_PLATFORM}")
+if(SAGE_USE_SDL3_FRAMEWORK)
+    set(SAGE_KIT_FRAMEWORK_COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${SAGE_SDL3_FRAMEWORK_DIR}/SDL3.framework" "${SAGE_PLAYER_KIT_DIR}/Frameworks/SDL3.framework")
+endif()
+add_custom_target(SagePlayerKit
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:SagePlayer>" "$<TARGET_FILE:SagePlayerDev>" "${SAGE_PLAYER_KIT_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_BINARY_DIR}/Shaders" "${SAGE_PLAYER_KIT_DIR}/Shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_BINARY_DIR}/dotnet" "${SAGE_PLAYER_KIT_DIR}/dotnet"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_BINARY_DIR}/Scripts/SageScriptCore.dll"
+            "${CMAKE_CURRENT_BINARY_DIR}/Scripts/SageScriptCore.runtimeconfig.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/Scripts/SageScriptCore.deps.json"
+            "${SAGE_PLAYER_KIT_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${SAGE_ROOT}/Assets/Fonts" "${SAGE_PLAYER_KIT_DIR}/Assets/Fonts"
+    COMMAND ${SAGE_KIT_FRAMEWORK_COMMAND}
+    COMMENT "Assembling the player kit (${SAGE_PLAYER_PLATFORM})"
+    DEPENDS SagePlayer SagePlayerDev SageShaders
+    VERBATIM)
+add_dependencies(SagePlayerKit SageScripts)
+add_dependencies(MyEngine SagePlayerKit)
+target_compile_definitions(MyEngine PRIVATE SAGE_PLAYER_KIT_DIR="${SAGE_PLAYER_KIT_ROOT}" SAGE_PLAYER_PLATFORM="${SAGE_PLAYER_PLATFORM}")
 
 # ============================================================================
 #  Unit tests (no GPU or window needed, so CI runs them on every platform): ctest --test-dir build

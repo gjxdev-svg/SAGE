@@ -6,7 +6,11 @@
 #include "InputManager.h"
 #include "Layer.h"
 #include "RHI/RHI.h"
+#ifdef SAGE_NO_IMGUI
+#include "UI/ImGuiRendererStub.h"   // the player: no Dear ImGui is compiled or linked
+#else
 #include "UI/ImGuiRenderer.h"
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -38,6 +42,7 @@ struct ApplicationConfig {
     bool         gpuValidation = true;    // Vulkan validation layer / Metal debug layer
 #endif
     std::string  shaderDirectory;         // empty = SAGE_SHADER_DIR (build/Shaders)
+    std::string  windowIconFile;          // PNG for the window; empty = the engine icon (editor), "none" = leave the system default
     bool         enableImGui = true;      // Dear ImGui host (docking); layers draw in OnUI()
 
     // Runtime services

@@ -1,0 +1,52 @@
+# Exporting a game
+
+`File > Build Game...` packs the open project into something that runs without the editor.
+
+| Platform | Result |
+|---|---|
+| macOS | `<Name>.app` (double-click it) |
+| Windows | folder `<Name>/` with `<Name>.exe` |
+| Linux | folder `<Name>/` with the `<Name>` executable |
+
+The package holds the engine's player and the game, nothing else: no editor code, no Dear ImGui, no C# sources, no SDK.
+
+```
+<Name>.app/Contents/MacOS/<Name>              the player
+<Name>.app/Contents/Resources/Shaders, dotnet (runtime only), SageScriptCore.*, Assets/Fonts
+<Name>.app/Contents/Resources/Game/           project.sage, Assets/, GameScripts.dll, controls.input, scene_scripts.json
+<Name>.app/Contents/Frameworks/SDL3.framework
+```
+Windows and Linux are the same, flat: the executable, the runtime files beside it, and `Game/`.
+
+## Release and development builds
+
+* **Release** (default): the engine and the game only. Give this one to players.
+* **Development build** (checkbox): same game, plus a small debug overlay and a Debug script build.
+  `F9` overlay (frame time, physics stats, log), `F10` collider outlines, `F11` pause, `F12` single step.
+  Script errors open the log by itself.
+
+`icon.png` in the project folder (next to `project.sage`) is used as the game's window icon.
+Name, version, company and bundle id come from `Window > Player Settings`.
+
+## Which platforms can I export to?
+
+A platform is selectable once its player exists on disk under `PlayerKit/<platform>/` in the editor's build folder.
+`cmake --build build` makes the kit for the machine you are on (`SagePlayerKit` target), so a Mac builds the macOS kit.
+Kits for the other systems come from the `Players` GitHub Action: run it, download `PlayerKit-windows-x64` (or the
+Linux one), and copy its contents to `build/PlayerKit/windows-x64/`. Then Windows shows up in the Platform list on your Mac.
+
+## Notes
+
+* macOS: the exporter signs the app ad-hoc when it runs on a Mac. That is enough to run it on that Mac. Giving it to other
+  people needs an Apple Developer ID signature and notarization, which is outside the exporter.
+  An app from another Mac or the web is quarantined: right-click > Open the first time.
+* Linux: the player needs a Vulkan driver (Mesa or the vendor's) and ALSA or PulseAudio/PipeWire at runtime.
+* The output folder is only ever replaced when the exporter made it (it leaves a `.sage-export` marker).
+* Only the macOS build has been tested on a real machine by you; Windows and the Linux distributions are listed as
+  supported only after their jobs in `.github/workflows/players.yml` are green.
+
+## Tested so far
+
+* Linux x86-64 (Ubuntu 24.04, software Vulkan): export from the editor, the packaged game runs from another folder
+  with its own .NET runtime and shaders; the release player contains no ImGui symbols.
+* Unit tests cover the package layout for Linux, macOS bundle, release vs development and the safe-replace rule.

@@ -97,6 +97,7 @@ else()
 endif()
 
 # Call after add_executable(<target> ...).
+# sage_link_dotnet(<target> [RUNTIME_ONLY]): RUNTIME_ONLY ships just the .NET runtime (the exported game's player)
 function(sage_link_dotnet target)
     target_include_directories(${target} PRIVATE "${SAGE_DOTNET_DIR}")
     target_link_libraries(${target} PRIVATE "${SAGE_NETHOST}" ${CMAKE_DL_LIBS})
@@ -111,6 +112,7 @@ function(sage_link_dotnet target)
 
     # Builds SageScriptCore + GameScripts into <build>/Scripts with the BUNDLED SDK (never the system one).
     # Re-run it to hot reload the scripts while the game runs.
+    if(NOT TARGET SageScripts)
     add_custom_target(SageScripts
         COMMAND ${CMAKE_COMMAND} -E env
                 DOTNET_ROOT=${SAGE_DOTNET_ROOT}
@@ -121,10 +123,11 @@ function(sage_link_dotnet target)
                 -c $<CONFIG> -o "${CMAKE_CURRENT_BINARY_DIR}/Scripts" --nologo -v:q
         COMMENT "dotnet build SageScriptCore (bundled .NET ${SAGE_DOTNET_CHANNEL})"
         VERBATIM)
+    endif()
     add_dependencies(${target} SageScripts)
 
     # Ship .NET next to the executable: <exeDir>/dotnet
-    if(SAGE_BUNDLE_DOTNET_SDK)
+    if(SAGE_BUNDLE_DOTNET_SDK AND NOT "${ARGV1}" STREQUAL "RUNTIME_ONLY")
         # Editor: the whole install (dotnet executable, host/, shared/, sdk/, packs/ ...) so scripts can be compiled.
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E ${_sage_copy_dir} "${SAGE_DOTNET_ROOT}" "$<TARGET_FILE_DIR:${target}>/dotnet"

@@ -32,6 +32,7 @@
 #include "UI/InputActionsPanel.h"
 #include "UI/Profiler2DPanel.h"
 #include "UI/ScriptBuild.h"
+#include "UI/ExportPanel.h"
 #include "UI/PlayerSettingsPanel.h"
 #include "UI/UiCanvasPanel.h"
 #include "UI/ScriptingPanel.h"
@@ -182,6 +183,7 @@ public:
             if (e.type == Sage::AssetEventType::Changed && e.guid == m_levelGuid) m_reloadLevel = true;
             });
 
+        m_scenePath = m_project.StartScenePath();
         m_scene = std::make_unique<Sage::Scene>();
         m_sprites = std::make_unique<SpriteSystem>(*m_scene);
 
@@ -230,6 +232,7 @@ public:
             m_hasLevel ? Sage::ScriptAttachments::Entry{ "GameController", "Platformer" } : Sage::ScriptAttachments::Entry{});
         m_attachments->Load();
         m_attachments->Apply(*m_scene);   // your objects come back with their scripts
+        LoadSceneFromDisk();              // the saved scene, when there is one, replaces all of the above
         m_scene->UpdateTransforms();
         BuildMapPreview(/*replace=*/false);
 
@@ -243,6 +246,7 @@ public:
 
         m_scripting = std::make_unique<Sage::ScriptingPanel>(m_scriptsDir, Sage::ProjectHost::ScriptCoreSourceDir());
         m_scripting->onSelectFile = [this](const std::filesystem::path& file) { m_editorCtx.SelectFile(file); };
+        m_editorCtx.openScene = [this](const std::filesystem::path& rel) { OpenScene(rel); };
         m_editorCtx.assetRenamed = [this](const std::string& from, const std::string& to) { FixAssetReferences(from, to); };
         m_editorCtx.listDataTypes = [this] { return m_scripts ? m_scripts->ListDataTypes() : std::string("[]"); };
         m_editorCtx.describeScript = [this](const std::string& cls) { return m_scripts ? m_scripts->DescribeScript(cls) : std::string(); };
@@ -283,6 +287,8 @@ public:
         m_uiCanvas = std::make_unique<Sage::UiCanvasPanel>([this] { return GetApp().GetAssets().Root(); });
         m_editor->RegisterPanel("UI Editor", [this] { m_uiCanvas->Draw(); }, false);
         m_editor->RegisterPanel("Player Settings", [this] { m_playerSettings->Draw(); }, false);
+        m_exportPanel = std::make_unique<Sage::ExportPanel>(m_project, GetApp().GetWindow(), [this] { SaveEditors(); });
+        m_editor->RegisterPanel("Build Game", [this] { m_exportPanel->Draw(); }, false);
         ApplyPlayerSettings();
         m_editor->RegisterPanel("Scripting", [this] { m_scripting->Draw(); }, true, ImGuiWindowFlags_NoScrollbar);
         if (m_hasLevel) m_editor->RegisterPanel("Platformer", [this] { DrawGameInfo(); }, true);
@@ -299,6 +305,8 @@ public:
     float m_audioApplied[3] = {-1.0f, -1.0f, -1.0f};
     bool  m_audioForce = true;
     bool  m_textInputStarted = false;
+    std::filesystem::path m_scenePath;   // the scene being edited
+    std::string           m_savedScene;  // its text as last written or read, to tell when something changed
 
     void ApplyPlayerSettings() {
         const Sage::PlayerSettings& ps = m_project.player;
@@ -786,6 +794,69 @@ private:
 
     void SaveEditors() {
         if (m_scripting) m_scripting->SaveAll();   // code and nodes are the same file
+        SaveScene();
+    }
+
+    // ---- the scene file (Assets/<startScene>, Scenes/Main.scene by default) ---------------------------------------------
+    // The scene as it goes to disk: what the author placed, without the level preview that is rebuilt on every start.
+    std::string SceneText() {
+        nlohmann::json doc = Sage::SceneSerializer::ToJson(*m_scene);
+        std::set<std::string> drop;
+        if (flecs::entity preview = m_scene->FindByName(Sage::kLevelPreviewName); preview.id()) drop.insert(m_scene->GetGuid(preview).ToString());
+        for (bool grew = !drop.empty(); grew;) {
+            grew = false;
+            for (const nlohmann::json& item : doc["entities"])
+                if (item.contains("parent") && drop.count(item["parent"].get<std::string>()) && drop.insert(item["guid"].get<std::string>()).second) grew = true;
+        }
+        nlohmann::json kept = nlohmann::json::array();
+        for (nlohmann::json& item : doc["entities"])
+            if (!drop.count(item["guid"].get<std::string>())) kept.push_back(std::move(item));
+        doc["entities"] = std::move(kept);
+        return doc.dump(2) + "\n";
+    }
+
+    // Writes the scene when it changed. Never while the game runs: play-mode edits are thrown away on Stop.
+    void SaveScene() {
+        if (m_playing || !m_scene || m_restoring || m_scenePath.empty()) return;
+        const std::string text = SceneText();
+        if (text == m_savedScene) return;
+        std::error_code ec;
+        std::filesystem::create_directories(m_scenePath.parent_path(), ec);
+        std::filesystem::path temp = m_scenePath;
+        temp += ".tmp";
+        {
+            std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+            out << text;
+            if (!out) ec = std::make_error_code(std::errc::io_error);
+        }
+        if (!ec) std::filesystem::rename(temp, m_scenePath, ec);
+        if (ec) { SAGE_LOG_ERROR("Could not save the scene %s: %s", m_scenePath.string().c_str(), ec.message().c_str()); return; }
+        m_savedScene = text;
+    }
+
+    bool LoadSceneFromDisk() {
+        std::error_code ec;
+        if (m_scenePath.empty() || !std::filesystem::exists(m_scenePath, ec)) return false;
+        std::string error;
+        if (!Sage::SceneSerializer::Load(*m_scene, m_scenePath, &error)) {
+            SAGE_LOG_ERROR("Could not open the scene %s: %s", m_scenePath.string().c_str(), error.c_str());
+            return false;
+        }
+        m_savedScene = SceneText();
+        m_editorCtx.selected = Sage::Guid{};
+        return true;
+    }
+
+    // Project panel: double click on a .scene file.
+    void OpenScene(const std::filesystem::path& relativeToAssets) {
+        if (m_playing) { SAGE_LOG_WARN("Stop the game before opening another scene"); return; }
+        SaveScene();
+        const std::filesystem::path before = m_scenePath;
+        m_scenePath = m_project.AssetsDir() / relativeToAssets;
+        if (!LoadSceneFromDisk()) { m_scenePath = before; return; }
+        m_editor->Commands().Clear();
+        BuildMapPreview(/*replace=*/false);
+        m_status = "Scene: " + Sage::PathToUtf8(relativeToAssets);
     }
 
     void BuildScripts() {
@@ -1589,6 +1660,9 @@ private:
 
     void DrawFileMenu() {
         ImGui::TextDisabled("Project: %s", m_project.name.c_str());
+        if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, !m_playing)) SaveScene();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Build Game...", nullptr, false, !m_playing)) m_editor->OpenPanel("Build Game", "File menu");
         ImGui::Separator();
         if (ImGui::MenuItem("New Project...")) {
             m_openNewProject = true;
@@ -1720,6 +1794,7 @@ private:
 
     Sage::EditorProject              m_project;
     std::unique_ptr<Sage::PlayerSettingsPanel> m_playerSettings;
+    std::unique_ptr<Sage::ExportPanel> m_exportPanel;
     std::unique_ptr<Sage::UiCanvasPanel> m_uiCanvas;
     bool                             m_hasLevel = false;   // the project ships Assets/Levels/level1.txt (Platformer sample)
     Sage::ProjectHost::FolderPick    m_folderPick, m_newFolderPick;

@@ -33,11 +33,14 @@ std::string ResolveShaderDirectory(const std::string& configured) {
 // dev builds fall back to the repo copy baked in by CMake. Failure is never fatal (just logs).
 // Windows .exe icon (Explorer, pinned taskbar) comes from the .rc resource; macOS .app icon comes from
 // sage.icns in the bundle; Linux launcher icon comes from the installed .desktop + hicolor icons.
-void ApplyWindowIcon(SDL_Window* window) {
+void ApplyWindowIcon(SDL_Window* window, const std::string& custom) {
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::path iconPath;
-    if (const char* base = SDL_GetBasePath()) {
+    if (custom == "none") return;
+    if (!custom.empty() && fs::exists(custom, ec)) iconPath = custom;
+    else if (!custom.empty()) return;
+    if (iconPath.empty()) if (const char* base = SDL_GetBasePath()) {
         const fs::path local = fs::path(base) / "Icons" / "sage_icon_256.png";
         if (fs::exists(local, ec)) iconPath = local;
     }
@@ -128,7 +131,7 @@ bool Application::Init() {
         return false;
     }
 
-    ApplyWindowIcon(m_window);
+    ApplyWindowIcon(m_window, m_config.windowIconFile);
 
     m_input = std::make_unique<InputManager>();
     if (m_config.captureMouse) m_input->AttachWindow(m_window);
