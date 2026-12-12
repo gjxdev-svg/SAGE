@@ -16,9 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS,   os: macos-latest,   slang_asset: macos-aarch64.tar.gz }
-          - { name: Linux,   os: ubuntu-latest,  slang_asset: linux-x86_64.tar.gz }
-          - { name: Windows, os: windows-2022, slang_asset: windows-x86_64.zip }
+          - { name: macOS,   os: macos-latest,   slang_asset: macos-aarch64.tar.gz, archive: SAGE-macOS.zip }
+          - { name: Linux,   os: ubuntu-22.04,  slang_asset: linux-x86_64.tar.gz, archive: SAGE-Linux.zip }
+          - { name: Windows, os: windows-2022, slang_asset: windows-x86_64.zip, archive: SAGE-Windows.zip }
 
     steps:
       - uses: actions/checkout@v4
@@ -73,18 +73,19 @@ jobs:
           Library/Tools/slang/bin/slangc.exe -version
 
       # ---- configure + build -------------------------------------------------
-      # SAGE_BUNDLE_DOTNET_SDK=OFF: the downloadable build gets the .NET runtime only (smaller);
-      # the SDK in Library/Tools/dotnet is still used to compile the C# scripts.
+      # SAGE_BUNDLE_DOTNET_SDK=ON on every platform: the editor compiles a project's C# scripts with the SDK that sits
+      # next to it, so a download without it could not open Emberfall. Linux is built on Ubuntu 22.04 (glibc 2.35) so the
+      # result also runs on Debian 12, Fedora, Arch and newer Ubuntu.
       - name: Configure (macOS)
         if: runner.os == 'macOS'
-        run: cmake -S Editor -B build -DCMAKE_BUILD_TYPE=Debug -DSAGE_BUNDLE_DOTNET_SDK=OFF
+        run: cmake -S Editor -B build -DCMAKE_BUILD_TYPE=Release -DSAGE_BUNDLE_DOTNET_SDK=ON
 
       - name: Configure (Linux, Clang)
         if: runner.os == 'Linux'
         run: >
-          cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-          -DSAGE_BUNDLE_DOTNET_SDK=OFF
+          -DSAGE_BUNDLE_DOTNET_SDK=ON
 
       # Windows: the whole .NET SDK goes into the download (about 200 MB more), because the editor compiles a project's
       # C# scripts with the SDK that sits next to it. Without it the downloaded editor cannot open Emberfall.
@@ -105,6 +106,21 @@ jobs:
         shell: bash
         run: ls -l build/Shaders
 
+      # The Hub is its own CMake project (Hub/). It builds with the same compiler as the editor.
+      - name: Build the Hub
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cmake -S Hub -B hub-build -DCMAKE_BUILD_TYPE=Release
+            cmake --build hub-build --parallel --target SageHubApp
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            cmake -S Hub -B hub-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+            cmake --build hub-build --parallel
+          else
+            cmake -S Hub -B hub-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+            cmake --build hub-build --parallel
+          fi
+
       # Downloadable build for testing on real machines (Actions tab -> run -> Artifacts)
       - name: Package
         shell: bash
@@ -122,12 +138,48 @@ jobs:
             rm -rf dist/Samples/*/Library dist/Samples/*/Scripts/obj dist/Samples/*/Scripts/bin dist/Samples/*/Scripts/Sage.user.props dist/Samples/*/global.json
           fi
           if [ -f build/MyEngine.exe ]; then cp build/MyEngine.exe dist/; else cp build/MyEngine dist/; fi
+          # the Hub next to the editor: it finds MyEngine in its own folder, and its logo/fonts go into Assets
+          if [ -f hub-build/SAGEHub.exe ]; then cp hub-build/SAGEHub.exe dist/; elif [ -f hub-build/SAGEHub ]; then cp hub-build/SAGEHub dist/; fi
+          if [ -d hub-build/Assets ]; then cp -R hub-build/Assets/. dist/Assets/; fi
+
+      # One archive per platform, made here because the artifact upload drops file permissions (an unzipped
+      # MyEngine would not be executable). macOS gets a real SAGE.app with everything inside Contents/Resources,
+      # which is where the editor looks for its files when it runs from a bundle.
+      - name: Make the download
+        shell: bash
+        run: |
+          rm -rf pkg && mkdir pkg
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # two apps side by side: the Hub finds SAGE.app next to itself, and also in /Applications
+            cmake --build build --target SageMacApp
+            mkdir -p pkg/SAGE-macOS
+            cp -R build/SAGE.app pkg/SAGE-macOS/SAGE.app
+            cp -R "hub-build/SAGE Hub.app" "pkg/SAGE-macOS/SAGE Hub.app"
+            R=pkg/SAGE-macOS/SAGE.app/Contents/Resources
+            for d in Shaders Assets Icons dotnet Scripts PlayerKit; do
+              if [ -d "dist/$d" ]; then rm -rf "$R/$d"; cp -R "dist/$d" "$R/$d"; fi
+            done
+            cp -R dist/Samples pkg/SAGE-macOS/Samples
+            codesign --force --deep --sign - "pkg/SAGE-macOS/SAGE.app" || echo "ad-hoc signing of SAGE.app failed"
+            codesign --force --deep --sign - "pkg/SAGE-macOS/SAGE Hub.app" || echo "ad-hoc signing of the Hub failed"
+            ditto -c -k --keepParent pkg/SAGE-macOS "${{ matrix.archive }}"
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            cp -R dist pkg/SAGE-Linux
+            printf '#!/bin/sh\ncd "$(dirname "$0")" && exec ./SAGEHub "$@"\n' > "pkg/SAGE-Linux/Start SAGE Hub.sh"
+            printf '#!/bin/sh\ncd "$(dirname "$0")" && exec ./MyEngine "$@"\n' > "pkg/SAGE-Linux/Start SAGE Editor.sh"
+            chmod +x pkg/SAGE-Linux/*.sh pkg/SAGE-Linux/SAGEHub pkg/SAGE-Linux/MyEngine
+            (cd pkg && zip -qr -y "$GITHUB_WORKSPACE/${{ matrix.archive }}" SAGE-Linux)
+          else
+            cp -R dist pkg/SAGE-Windows
+            (cd pkg && 7z a -tzip "$GITHUB_WORKSPACE/${{ matrix.archive }}" SAGE-Windows > /dev/null)
+          fi
+          ls -lh "${{ matrix.archive }}"
 
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
           name: SAGE-${{ matrix.name }}
-          path: dist
+          path: ${{ matrix.archive }}
           retention-days: 14
   # Publishes the three builds on the repo's Releases page. Runs only when a version tag (v*) is pushed,
   # after all three build jobs pass:  git tag v0.1.0 && git push origin v0.1.0
@@ -143,13 +195,10 @@ jobs:
         with:
           path: artifacts
 
-      - name: Zip each build
+      - name: Collect the files
         run: |
           mkdir -p release
-          for d in artifacts/SAGE-*; do
-            n="$(basename "$d")-${GITHUB_REF_NAME}"
-            (cd "$d" && zip -qr -y "$GITHUB_WORKSPACE/release/$n.zip" .)
-          done
+          cp artifacts/SAGE-*/* release/
           ls -lh release
 
       - name: Create the release
@@ -159,4 +208,4 @@ jobs:
           # the Players workflow adds its kits to the same release, so either one may create it first
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "SAGE $GITHUB_REF_NAME" --generate-notes || true
-          gh release upload "$GITHUB_REF_NAME" release/*.zip --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --clobber

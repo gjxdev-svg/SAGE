@@ -187,6 +187,8 @@ jobs:
       - name: Zip each kit
         run: |
           mkdir -p release
+          # the artifact upload drops the executable bit; put it back on the programs before zipping
+          find artifacts -type f \( -name SagePlayer -o -name SagePlayerDev -o -name dotnet -o -name Emberfall -o -name MyEngine \) -exec chmod +x {} +
           for d in artifacts/*; do
             n="$(basename "$d")-${GITHUB_REF_NAME}"
             (cd "$d" && zip -qr -y "$GITHUB_WORKSPACE/release/$n.zip" .)
