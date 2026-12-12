@@ -301,6 +301,7 @@ public sealed class Game : Script
     {
         if (State != Mode.Playing) return;
         State = Mode.Complete;
+        Clock.Scale = 1f;   // a hit-stop may still be running; it only restores time while the state is Playing
         StartRoutine(WinSequence());
     }
 
@@ -365,7 +366,7 @@ public sealed class Game : Script
     IEnumerator Banner(StageInfo stage)
     {
         Canvas banner = Canvas.Create("Banner", 8);
-        banner.Opacity = 0f;
+        banner.Root.Opacity = 0f;   // Canvas.FadeTo fades the root; a canvas Opacity of 0 would never come back
         var box = banner.Add(new Panel { Anchor = Anchor.Top, Offset = new Vector2(0, 90), Layout = Layout.Vertical, ChildAlign = Align.Center, Spacing = 4, Fill = new Vector4(0, 0, 0, 0), BlocksPointer = false });
         box.Add(new Label(stage.Title) { FontSize = 46, TextColor = new Vector4(1f, 0.75f, 0.35f, 1f) });
         int stars = SaveData.GetInt("stars." + StageKey(stage));

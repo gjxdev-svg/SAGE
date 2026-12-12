@@ -136,6 +136,8 @@ public:
         if (ps.confineCursor) SDL_SetWindowMouseGrab(window, true);
         // Text input stays off until a text field has focus: with it on, macOS shows the accent picker when a key is held.
 
+        LoadSplash();
+
 #ifdef SAGE_PLAYER_DEV
         m_dev = std::make_unique<Sage::DevOverlay>();
         m_dev->Attach();
@@ -155,11 +157,16 @@ public:
         m_textures.reset();
         m_renderer.reset();
         m_atlas.reset();
+        m_splash.reset();
     }
 
     bool OnEvent(const SDL_Event& event) override {
         if (event.type == SDL_EVENT_TEXT_INPUT && event.text.text) m_ctx.typedText += event.text.text;
         else if (event.type == SDL_EVENT_MOUSE_WHEEL) m_ctx.mouseWheel += event.wheel.y;
+        if (m_splashOn && (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) && m_splashTime > 0.8f) {
+            m_splashTime = std::max(m_splashTime, m_splashTotal - kSplashFade);   // a key or click moves on to the fade out
+            return true;
+        }
 #ifdef SAGE_PLAYER_DEV
         if (m_dev && m_dev->OnEvent(event, m_paused, m_stepRequested, m_ctx)) return true;
 #endif
@@ -184,6 +191,14 @@ public:
         m_ctx.mouseX = mx * density;
         m_ctx.mouseY = m_ctx.screenHeight - my * density;
         m_ctx.mouseInside = (SDL_GetWindowFlags(window) & SDL_WINDOW_MOUSE_FOCUS) != 0;
+
+        if (m_splashOn) {   // the game has not started: no scripts, no physics, nothing of the game is heard or seen yet
+            m_splashTime += dt;
+            if (m_splashTime >= m_splashTotal) m_splashOn = false;
+            m_ctx.typedText.clear();
+            m_ctx.mouseWheel = 0.0f;
+            return;
+        }
 
         UpdateAudio(dt, focused, background);
 
@@ -225,7 +240,7 @@ public:
 
     // Physics at a fixed rate, then the scripts react to the fresh contacts.
     void OnFixedUpdate(float dt) override {
-        if (!m_physics || m_paused) return;
+        if (!m_physics || m_paused || m_splashOn) return;
         const bool focused = (SDL_GetWindowFlags(GetApp().GetWindow()) & SDL_WINDOW_INPUT_FOCUS) != 0;
         if (!focused && !m_project.player.runInBackground) return;
         m_physics->Update(dt * Sage::ScriptEngine::TimeScale(), m_project.player.subSteps);
@@ -239,6 +254,8 @@ public:
 
         const float fw = m_ctx.screenWidth, fh = m_ctx.screenHeight;
         const Sage::PlayerSettings& ps = m_project.player;
+
+        if (m_splashOn) { RenderSplash(*cmd, device, fw, fh); return; }
 
         m_renderer->BeginFrame();
         RHI::RenderPassDesc pass;
@@ -269,6 +286,45 @@ public:
 #endif
 
 private:
+    static constexpr float kSplashFade = 0.5f;
+
+    // The engine splash: shown first, before any of the game runs. Off in Player Settings; skipped when its image is missing.
+    void LoadSplash() {
+        const Sage::PlayerSettings& ps = m_project.player;
+        if (!ps.showSplash) return;
+        std::error_code ec;
+        std::filesystem::path file = m_paths.runtimeDir / "Splash.png";
+        if (!std::filesystem::exists(file, ec)) {
+            file = std::filesystem::path(SDL_GetBasePath() ? SDL_GetBasePath() : "") / "Splash.png";
+            if (!std::filesystem::exists(file, ec)) return;
+        }
+        auto tex = std::make_shared<TextureAsset>(&GetApp().GetDevice());
+        if (!tex->Load(file)) return;
+        tex->SetPixelated(false);
+        m_splash = std::move(tex);
+        m_splashTotal = std::max(ps.splashSeconds, 2.0f * kSplashFade);
+        m_splashOn = true;
+    }
+
+    void RenderSplash(RHI::CommandList& cmd, RHI::Device& device, float fw, float fh) {
+        m_renderer->BeginFrame();
+        RHI::RenderPassDesc pass;
+        pass.colorCount = 1;
+        pass.colors[0].texture = device.GetBackbuffer();
+        pass.colors[0].clearColor[0] = 0.004f; pass.colors[0].clearColor[1] = 0.004f;
+        pass.colors[0].clearColor[2] = 0.006f; pass.colors[0].clearColor[3] = 1.0f;
+        cmd.BeginRenderPass(pass);
+
+        const float alpha = std::clamp(std::min(m_splashTime / kSplashFade, (m_splashTotal - m_splashTime) / kSplashFade), 0.0f, 1.0f);
+        const float aspect = static_cast<float>(m_splash->Width()) / static_cast<float>(std::max(m_splash->Height(), 1u));
+        const float width = std::min(std::clamp(fw * 0.5f, 280.0f, 1100.0f), fh * 0.4f * aspect);
+        m_renderer->Begin(cmd, Sage::Camera2D::Screen(fw, fh), fw, fh);
+        m_renderer->DrawSprite(m_splash.get(), Sage::Vec2(fw * 0.5f, fh * 0.5f), Sage::Vec2(width, width / aspect), 0.0f,
+                               Sage::Vec4(0, 0, 1, 1), Sage::Vec4(1, 1, 1, alpha), 0);
+        m_renderer->End();
+        cmd.EndRenderPass();
+    }
+
     static Sage::Guid AtlasGuid() { return Sage::Guid{ 0x5341474500000001ull, 0x41544c4153000001ull }; }
 
     void ApplyControls() {
@@ -354,6 +410,9 @@ private:
     std::shared_ptr<TextureAsset>    m_atlas;
     Font                             m_font;
     bool                             m_fontLoaded = false;
+    std::shared_ptr<TextureAsset>    m_splash;
+    bool                             m_splashOn = false;
+    float                            m_splashTime = 0.0f, m_splashTotal = 0.0f;
 
     std::unique_ptr<Sage::Scene>             m_scene;
     std::unique_ptr<SpriteSystem>            m_sprites;

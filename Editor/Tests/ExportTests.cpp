@@ -2,6 +2,7 @@
 
 #include "Export/GameExporter.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -130,4 +131,108 @@ TEST(Export_PlatformsListKitsThatExist) {
     for (const auto& p : list) { available += p.available; if (p.id == "linux-x64") CHECK(p.available); }
     CHECK(available == 1);
     CHECK(list.size() == 5);
+}
+
+namespace {
+    Icon::Image SolidImage(uint32_t size, uint8_t r, uint8_t g, uint8_t b) {
+        Icon::Image img;
+        img.width = img.height = size;
+        img.rgba.resize(size_t(size) * size * 4);
+        for (size_t i = 0; i < img.rgba.size(); i += 4) { img.rgba[i] = r; img.rgba[i + 1] = g; img.rgba[i + 2] = b; img.rgba[i + 3] = 255; }
+        return img;
+    }
+    void PutPng(const fs::path& file, const Icon::Image& img) {
+        fs::create_directories(file.parent_path());
+        const std::vector<uint8_t> bytes = Icon::EncodePng(img);
+        std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+}
+
+TEST(Icon_PngEncoderRoundTrips) {
+    Icon::Image img = SolidImage(5, 10, 20, 30);
+    img.rgba[7] = 128;   // one half-transparent pixel
+    const std::vector<uint8_t> png = Icon::EncodePng(img);
+    int w = 0, h = 0, n = 0;
+    unsigned char* px = stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &w, &h, &n, 4);
+    CHECK(px != nullptr);
+    if (!px) return;
+    CHECK(w == 5 && h == 5);
+    CHECK(std::equal(img.rgba.begin(), img.rgba.end(), px));
+    stbi_image_free(px);
+}
+
+TEST(Icon_ResizeKeepsColorAndCropsToSquare) {
+    Icon::Image wide;
+    wide.width = 8; wide.height = 4; wide.rgba.resize(8 * 4 * 4);
+    for (size_t i = 0; i < wide.rgba.size(); i += 4) { wide.rgba[i] = 200; wide.rgba[i + 3] = 255; }
+    const Icon::Image small = Icon::ResizeBox(wide, 2);
+    CHECK(small.Valid() && small.width == 2 && small.height == 2);
+    CHECK(small.rgba[0] == 200 && small.rgba[3] == 255);
+}
+
+TEST(Icon_IcnsFileIsWellFormed) {
+    const std::vector<uint8_t> icns = Icon::BuildIcns(SolidImage(256, 255, 128, 0));
+    CHECK(icns.size() > 16);
+    CHECK(icns[0] == 'i' && icns[1] == 'c' && icns[2] == 'n' && icns[3] == 's');
+    const uint32_t total = (uint32_t(icns[4]) << 24) | (uint32_t(icns[5]) << 16) | (uint32_t(icns[6]) << 8) | icns[7];
+    CHECK(total == icns.size());
+    // every entry: type, length, PNG signature; the lengths add up to the file
+    size_t at = 8; int entries = 0;
+    while (at + 8 <= icns.size()) {
+        const uint32_t len = (uint32_t(icns[at + 4]) << 24) | (uint32_t(icns[at + 5]) << 16) | (uint32_t(icns[at + 6]) << 8) | icns[at + 7];
+        CHECK(len > 16 && at + len <= icns.size());
+        CHECK(icns[at + 9] == 'P' && icns[at + 10] == 'N' && icns[at + 11] == 'G');
+        at += len; ++entries;
+    }
+    CHECK(at == icns.size());
+    CHECK(entries >= 8);
+}
+
+TEST(Export_MacAppGetsTheProjectIcon) {
+    Fixture f("sage_export_icon");
+    PutPng(f.project / "icon.png", SolidImage(256, 200, 50, 50));
+    ExportResult r = GameExporter::Export(f.Options("macos-arm64", false));
+    CHECK(r.ok);
+    const fs::path app = f.out / "My Game.app" / "Contents";
+    CHECK(fs::exists(app / "Resources" / "AppIcon.icns"));
+    CHECK(fs::exists(app / "Resources" / "Game" / "icon.png"));
+    std::ifstream in(app / "Info.plist"); std::string plist((std::istreambuf_iterator<char>(in)), {});
+    CHECK(plist.find("<key>CFBundleIconFile</key>") != std::string::npos);
+}
+
+TEST(Export_IconFromSettingsBeatsIconPng_AndTheEngineIconIsTheFallback) {
+    Fixture f("sage_export_icon2");
+    PutPng(f.kit / "sage_icon_1024.png", SolidImage(128, 0, 0, 255));
+    EditorProject p; p.root = f.project;
+
+    CHECK(GameExporter::ResolveIcon(p, f.kit) == f.kit / "sage_icon_1024.png");       // nothing chosen: the engine icon
+    PutPng(f.project / "icon.png", SolidImage(128, 1, 1, 1));
+    CHECK(GameExporter::ResolveIcon(p, f.kit) == f.project / "icon.png");             // convention file
+    PutPng(f.project / "Art" / "logo.png", SolidImage(128, 2, 2, 2));
+    p.player.iconPath = "Art/logo.png";
+    CHECK(GameExporter::ResolveIcon(p, f.kit) == f.project / "Art" / "logo.png");     // Player Settings wins
+    p.player.iconPath = "Art/missing.png";
+    CHECK(GameExporter::ResolveIcon(p, f.kit) == f.project / "icon.png");             // a wrong path falls back
+
+    // the kit's own icon never ends up in the game
+    CHECK(GameExporter::Export(f.Options("linux-x64", false)).ok);
+    CHECK(!fs::exists(f.out / "My Game" / "sage_icon_1024.png"));
+    CHECK(fs::exists(f.out / "My Game" / "Game" / "icon.png"));
+}
+
+TEST(PlayerSettings_WindowTitleFormats) {
+    PlayerSettings s;
+    s.titleFormat = 0;
+    CHECK(s.WindowTitle("Proj", "macOS", "Metal") == "Proj");
+    s.titleFormat = 1;
+    CHECK(s.WindowTitle("Proj", "macOS", "Metal") == "Proj | SAGE | macOS | Metal");
+    s.titleFormat = 2;
+    CHECK(s.WindowTitle("Proj", "Windows", "Vulkan") == "Proj | SAGE | Windows - Vulkan");
+    s.productName = "Ember";   // the product name wins over the project name
+    CHECK(s.WindowTitle("Proj", "Linux", "Vulkan") == "Ember | SAGE | Linux - Vulkan");
+
+    const PlayerSettings back = PlayerSettings::FromJson(s.ToJson());
+    CHECK(back.titleFormat == 2 && back.showSplash && back.iconPath.empty());
+    PlayerSettings odd = PlayerSettings::FromJson(nlohmann::json{ { "titleFormat", 9 }, { "splashSeconds", 99 }, { "iconPath", "a/b.png" } });
+    CHECK(odd.titleFormat == 2 && odd.splashSeconds == 10.0f && odd.iconPath == "a/b.png");
 }

@@ -135,11 +135,16 @@ function(sage_link_dotnet target)
             COMMENT "Copying .NET SDK + runtime next to the executable"
             VERBATIM)
     else()
-        # Exported game: runtime only.
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E ${_sage_copy_dir} "${SAGE_DOTNET_ROOT}/host"   "$<TARGET_FILE_DIR:${target}>/dotnet/host"
-            COMMAND ${CMAKE_COMMAND} -E ${_sage_copy_dir} "${SAGE_DOTNET_ROOT}/shared" "$<TARGET_FILE_DIR:${target}>/dotnet/shared"
-            COMMENT "Copying .NET runtime next to the executable"
-            VERBATIM)
+        # Exported game: runtime only. Every player lands in the same folder, so the runtime is copied ONCE by its own
+        # target. As a POST_BUILD step of each player, SagePlayer and SagePlayerDev linked at the same time under
+        # "--parallel" and both wrote build/dotnet/shared at once ("Error copying directory ... dotnet/shared").
+        if(NOT TARGET SageDotnetRuntime)
+            add_custom_target(SageDotnetRuntime
+                COMMAND ${CMAKE_COMMAND} -E ${_sage_copy_dir} "${SAGE_DOTNET_ROOT}/host"   "$<TARGET_FILE_DIR:${target}>/dotnet/host"
+                COMMAND ${CMAKE_COMMAND} -E ${_sage_copy_dir} "${SAGE_DOTNET_ROOT}/shared" "$<TARGET_FILE_DIR:${target}>/dotnet/shared"
+                COMMENT "Copying .NET runtime next to the executables"
+                VERBATIM)
+        endif()
+        add_dependencies(${target} SageDotnetRuntime)
     endif()
 endfunction()

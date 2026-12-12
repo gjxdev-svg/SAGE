@@ -18,6 +18,12 @@ struct PlayerSettings {
     std::string version = "0.1.0";
     std::string description;
     std::string bundleId;             // empty: derived from company and product
+    std::string iconPath;             // game icon (PNG, square), relative to the project folder; empty: icon.png there, else the SAGE icon
+
+    // Startup
+    bool  showSplash = true;          // the engine splash before the game starts
+    float splashSeconds = 2.5f;       // total time, including the fades
+    int   titleFormat = 1;            // window title: 0 the product name, 1 "Name | SAGE | Platform | API", 2 "Name | SAGE | Platform - API"
 
     // Window (used by the game window; the editor keeps its own)
     int   windowMode = 0;             // 0 windowed, 1 borderless fullscreen, 2 fullscreen
@@ -68,7 +74,8 @@ struct PlayerSettings {
         using nlohmann::json;
         json j = json::object();
         j["companyName"] = companyName; j["productName"] = productName; j["version"] = version;
-        j["description"] = description; j["bundleId"] = bundleId;
+        j["description"] = description; j["bundleId"] = bundleId; j["iconPath"] = iconPath;
+        j["showSplash"] = showSplash; j["splashSeconds"] = splashSeconds; j["titleFormat"] = titleFormat;
         j["windowMode"] = windowMode; j["width"] = width; j["height"] = height; j["resizable"] = resizable;
         j["startMaximized"] = startMaximized; j["alwaysOnTop"] = alwaysOnTop; j["runInBackground"] = runInBackground;
         j["showCursor"] = showCursor; j["confineCursor"] = confineCursor;
@@ -94,7 +101,8 @@ struct PlayerSettings {
         };
         auto flag = [&](const char* k, bool& v) { if (j.contains(k) && j[k].is_boolean()) v = j[k].get<bool>(); };
         str("companyName", s.companyName); str("productName", s.productName); str("version", s.version);
-        str("description", s.description); str("bundleId", s.bundleId);
+        str("description", s.description); str("bundleId", s.bundleId); str("iconPath", s.iconPath);
+        flag("showSplash", s.showSplash); num("splashSeconds", s.splashSeconds); num("titleFormat", s.titleFormat);
         num("windowMode", s.windowMode); num("width", s.width); num("height", s.height); flag("resizable", s.resizable);
         flag("startMaximized", s.startMaximized); flag("alwaysOnTop", s.alwaysOnTop); flag("runInBackground", s.runInBackground);
         flag("showCursor", s.showCursor); flag("confineCursor", s.confineCursor);
@@ -113,6 +121,24 @@ struct PlayerSettings {
         return s;
     }
 
+    static const char* PlatformName() {
+#if defined(__APPLE__)
+        return "macOS";
+#elif defined(_WIN32)
+        return "Windows";
+#else
+        return "Linux";
+#endif
+    }
+
+    // What the game window is called. `fallbackName` is the project name when no product name is set.
+    std::string WindowTitle(const std::string& fallbackName, const char* platform, const char* graphicsApi) const {
+        const std::string name = productName.empty() ? fallbackName : productName;
+        if (titleFormat == 1) return name + " | SAGE | " + platform + " | " + graphicsApi;
+        if (titleFormat == 2) return name + " | SAGE | " + platform + " - " + graphicsApi;
+        return name;
+    }
+
     // Keeps every value inside what the engine can use.
     void Clamp() {
         width = std::clamp(width, 160, 16384);   height = std::clamp(height, 120, 16384);
@@ -124,6 +150,7 @@ struct PlayerSettings {
         masterVolume = std::clamp(masterVolume, 0.0f, 1.0f); musicVolume = std::clamp(musicVolume, 0.0f, 1.0f);
         effectsVolume = std::clamp(effectsVolume, 0.0f, 1.0f);
         autoSaveSeconds = std::clamp(autoSaveSeconds, 1, 600);
+        splashSeconds = std::clamp(splashSeconds, 1.0f, 10.0f);   titleFormat = std::clamp(titleFormat, 0, 2);
         if (msaa != 0 && msaa != 2 && msaa != 4 && msaa != 8) msaa = 0;
         for (float& c : background) c = std::clamp(c, 0.0f, 1.0f);
     }

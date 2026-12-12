@@ -59,7 +59,6 @@ int main(int argc, char* argv[]) {
 
     const Sage::PlayerSettings& ps = project.player;
     ApplicationConfig config;
-    config.title = ps.productName.empty() ? project.name : ps.productName;
     config.width = std::max(ps.width, 320);
     config.height = std::max(ps.height, 200);
     if (ps.resizable) config.windowFlags |= SDL_WINDOW_RESIZABLE; else config.windowFlags &= ~SDL_WINDOW_RESIZABLE;
@@ -82,11 +81,14 @@ int main(int argc, char* argv[]) {
     }
 #ifdef SAGE_PLAYER_DEV
     config.enableImGui = true;
-    config.title += " (development build)";
 #else
     config.enableImGui = false;
 #endif
     if (forceVulkan) config.graphicsAPI = RHI::Backend::Vulkan;
+    config.title = ps.WindowTitle(project.name, Sage::PlayerSettings::PlatformName(), RHI::BackendName(config.graphicsAPI));
+#ifdef SAGE_PLAYER_DEV
+    config.title += " (development build)";
+#endif
 
     Application app(config);
     app.PushLayer<PlayerGame>(std::move(project), std::move(paths));

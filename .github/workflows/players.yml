@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ main, Editor ]
-    paths: [ 'Editor/**', '.github/workflows/players.yml' ]
+    paths: [ 'Editor/**', 'Scripts/**', 'Samples/Emberfall/**', '.github/**' ]
 
 env:
   SLANG_VERSION: "2026.22"
@@ -77,8 +77,11 @@ jobs:
         run: |
           ./build/PlayerKit/linux-x64/SagePlayer --version
           ./build/PlayerKit/linux-x64/SagePlayerDev --version
-          # the release player must not contain Dear ImGui
-          if nm -C build/PlayerKit/linux-x64/SagePlayer | grep -qi imgui; then echo "ImGui found in the release player"; exit 1; fi
+          # the release player must not contain Dear ImGui. Look for Dear ImGui's own symbols (ImGui::, ImDrawList ...):
+          # the stub class "ImGuiRenderer" is part of the release player and, on older compilers (clang 14), leaves
+          # harmless template names such as default_delete<ImGuiRenderer> behind, so a plain "imgui" search is a false alarm.
+          if nm -C build/PlayerKit/linux-x64/SagePlayer | grep -E '(^|[^A-Za-z])(ImGui::|ImDrawList|ImGuiContext|ImGuiIO|ImGui_Impl)'; then echo "Dear ImGui found in the release player"; exit 1; fi
+          if strings build/PlayerKit/linux-x64/SagePlayer | grep -q 'Dear ImGui'; then echo "Dear ImGui text found in the release player"; exit 1; fi
 
       - name: Name the artifact
         run: echo "ARTIFACT=PlayerKit-linux-x64-$(echo '${{ matrix.image }}' | tr ':/' '--')" >> "$GITHUB_ENV"
@@ -129,3 +132,40 @@ jobs:
       - run: build/PlayerKit/windows-x64/SagePlayer.exe --version
       - uses: actions/upload-artifact@v4
         with: { name: PlayerKit-windows-x64, path: build/PlayerKit/windows-x64, retention-days: 14 }
+
+      # ---- Emberfall, ready to play --------------------------------------------------------------------------------
+      # Compiles the sample's C# scripts with the SDK the build already downloaded, then packs the game exactly like
+      # File > Build Game does. Download "Emberfall-windows-x64", unzip, run Emberfall.exe.
+      - name: Compile the Emberfall scripts
+        shell: bash
+        run: |
+          rm -rf stage && mkdir -p stage
+          cp -R Samples/Emberfall stage/Emberfall
+          # machine-specific files the editor rewrites on every open
+          rm -rf stage/Emberfall/Library stage/Emberfall/Scripts/obj stage/Emberfall/Scripts/bin stage/Emberfall/Scripts/Sage.user.props stage/Emberfall/global.json
+          export DOTNET_ROOT="$(cygpath -m "$PWD/Library/Tools/dotnet")" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+          Library/Tools/dotnet/dotnet.exe build stage/Emberfall/Scripts/GameScripts.csproj -c Release -o stage/gamedll --nologo \
+            -p:SageScriptCoreDll="$(cygpath -m "$PWD/build/Scripts/SageScriptCore.dll")" \
+            -p:SageControlsTargets="$(cygpath -m "$PWD/Scripts/Sage.Controls.targets")"
+          ls -l stage/gamedll
+
+      - name: Pack Emberfall
+        shell: bash
+        run: |
+          bash .github/scripts/package-game.sh build/PlayerKit/windows-x64 stage/Emberfall stage/gamedll/GameScripts.dll dist Emberfall .exe
+          printf 'Emberfall (made with the SAGE engine)\r\n\r\nRun Emberfall.exe.\r\nNeeds Windows 10/11 64-bit and a Vulkan-capable graphics driver (any recent NVIDIA, AMD or Intel driver).\r\nIf Windows SmartScreen warns about an unknown publisher: More info > Run anyway (the build is not code-signed yet).\r\n' > dist/Emberfall/README.txt
+          dist/Emberfall/Emberfall.exe --version
+
+      - uses: actions/upload-artifact@v4
+        with: { name: Emberfall-windows-x64, path: dist/Emberfall, retention-days: 14 }
+
+  # Runs Emberfall's real scripts on the real script runtime with a fake engine underneath (no GPU): beats all three
+  # stages and clicks every button on the "Level beat!" screen. Fails if a stage-clear screen is missing or invisible.
+  emberfall-scripts:
+    name: Emberfall scripts (headless)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - run: sh Samples/Emberfall/Tests/run_all.sh

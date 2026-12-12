@@ -9,11 +9,16 @@
 
 #include "imgui.h"
 
+#include <SDL3/SDL.h>
+
 #include <cfloat>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
+#include <filesystem>
 #include <functional>
+#include <mutex>
 #include <string>
 
 namespace Sage {
@@ -173,6 +178,20 @@ namespace Sage {
                 c |= Text("Version", s.version, "0.1.0", "game");
                 c |= Text("Description", s.description, "One line about the game", "game");
                 c |= Text("Bundle identifier", s.bundleId, "com.company.product", "game");
+
+                Heading("Icon");
+                c |= IconRow(s);
+
+                Heading("Startup");
+                c |= Check("Show the SAGE splash screen", s.showSplash, "game");
+                if (s.showSplash) c |= Float("Splash duration", s.splashSeconds, 1.0f, 10.0f, 0.1f, "%.1f s", "game");
+                static const char* titles[] = { "Product name only", "Name | SAGE | Platform | Graphics API", "Name | SAGE | Platform - Graphics API" };
+                c |= Choice("Window title", s.titleFormat, titles, 3, "game");
+                if (Match("Window title")) {
+                    Row("");
+                    const char* api = std::strcmp(PlayerSettings::PlatformName(), "macOS") == 0 ? "Metal" : "Vulkan";
+                    ImGui::TextDisabled("%s", s.WindowTitle(m_project.name, PlayerSettings::PlatformName(), api).c_str());
+                }
                 break;
             case 1: {
                 Heading("Game window");
@@ -247,7 +266,8 @@ namespace Sage {
         void ResetPage(int page, PlayerSettings& s) {
             const PlayerSettings d;
             switch (page) {
-            case 0: s.companyName = d.companyName; s.productName = d.productName; s.version = d.version; s.description = d.description; s.bundleId = d.bundleId; break;
+            case 0: s.companyName = d.companyName; s.productName = d.productName; s.version = d.version; s.description = d.description; s.bundleId = d.bundleId;
+                s.iconPath = d.iconPath; s.showSplash = d.showSplash; s.splashSeconds = d.splashSeconds; s.titleFormat = d.titleFormat; break;
             case 1: s.windowMode = d.windowMode; s.width = d.width; s.height = d.height; s.resizable = d.resizable; s.startMaximized = d.startMaximized;
                     s.alwaysOnTop = d.alwaysOnTop; s.runInBackground = d.runInBackground; s.showCursor = d.showCursor; s.confineCursor = d.confineCursor; break;
             case 2: s.vsync = d.vsync; s.targetFPS = d.targetFPS; s.idleFPS = d.idleFPS; std::memcpy(s.background, d.background, sizeof(s.background));
@@ -259,8 +279,73 @@ namespace Sage {
             }
         }
 
+        // The icon file: typed as a path (relative to the project folder) or picked with the system file dialog.
+        bool IconRow(PlayerSettings& s) {
+            bool c = false;
+            std::string picked;
+            {
+                std::lock_guard<std::mutex> lock(m_pick.mutex);
+                if (m_pick.ready) { picked = m_pick.path; m_pick.ready = false; }
+            }
+            if (!picked.empty()) {
+                std::error_code ec;
+                const std::filesystem::path abs = PathFromUtf8(picked);
+                const std::filesystem::path rel = std::filesystem::relative(abs, m_project.root, ec);
+                const bool inside = !ec && !rel.empty() && *rel.begin() != "..";
+                std::string text = inside ? PathToUtf8(rel) : picked;
+                std::replace(text.begin(), text.end(), '\\', '/');
+                s.iconPath = text;
+                c = true;
+            }
+            if (Match("Game icon")) {
+                Row("Game icon");
+                char buf[512];
+                std::snprintf(buf, sizeof(buf), "%s", s.iconPath.c_str());
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+                if (ImGui::InputTextWithHint("##Game icon", "icon.png in the project folder", buf, sizeof(buf))) { s.iconPath = buf; c = true; }
+                ImGui::SameLine();
+                if (ImGui::Button("Browse...") && !m_pick.open.exchange(true)) {
+                    static const SDL_DialogFileFilter filters[] = { { "PNG image", "png" } };
+                    const std::string start = PathToUtf8(m_project.root);
+                    SDL_Window* window = static_cast<SDL_Window*>(ImGui::GetMainViewport()->PlatformHandle);
+                    SDL_ShowOpenFileDialog(&IconPick::Callback, &m_pick, window, filters, 1, start.c_str(), false);
+                }
+                if (!s.iconPath.empty()) { ImGui::SameLine(); if (ImGui::Button("Clear")) { s.iconPath.clear(); c = true; } }
+                Tag("game");
+
+                Row("");
+                std::error_code ec;
+                std::filesystem::path chosen = s.iconPath.empty() ? m_project.root / "icon.png" : PathFromUtf8(s.iconPath);
+                if (chosen.is_relative()) chosen = m_project.root / chosen;
+                const bool found = std::filesystem::is_regular_file(chosen, ec);
+                if (found) ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.52f, 1.0f), "Using %s", PathToUtf8(chosen.filename()).c_str());
+                else if (!s.iconPath.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f), "File not found: the SAGE icon is used");
+                else ImGui::TextDisabled("None set: the SAGE icon is used");
+                Row("");
+                ImGui::TextDisabled("Square PNG, 1024 px is best.");
+            }
+            return c;
+        }
+
+        struct IconPick {
+            std::mutex mutex;
+            std::string path;
+            std::atomic<bool> ready{ false };
+            std::atomic<bool> open{ false };
+            static void Callback(void* user, const char* const* list, int) {
+                auto* self = static_cast<IconPick*>(user);
+                if (list && list[0]) {
+                    std::lock_guard<std::mutex> lock(self->mutex);
+                    self->path = list[0];
+                    self->ready = true;
+                }
+                self->open = false;
+            }
+        };
+
         EditorProject&        m_project;
         std::function<void()> m_onChanged;
+        IconPick              m_pick;
         char                  m_filter[64] = {};
         std::string           m_needle;
         int                   m_page = 0;

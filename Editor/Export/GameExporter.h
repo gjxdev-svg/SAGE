@@ -15,7 +15,10 @@
 // exists for platforms it was built on, so a platform without a kit is listed but cannot be exported to yet.
 // No ImGui and no editor code is in a release player; a development player adds the debug overlay.
 
+#include "Export/IconWriter.h"
 #include "UI/EditorProject.h"
+
+#include <stb_image.h>
 
 #include <algorithm>
 #include <cctype>
@@ -192,7 +195,7 @@ public:
         // the engine runtime: everything in the kit except the players, the manifest and the macOS frameworks
         auto skipKit = [&](const fs::path& rel) {
             const std::string top = PathToUtf8(*rel.begin());
-            return top == playerFile || top == otherFile || top == "kit.json" || (mac && top == "Frameworks");
+            return top == playerFile || top == otherFile || top == "kit.json" || top == kDefaultIconFile || (mac && top == "Frameworks");
         };
         if (!copyTree(o.kitDir, dataDir, skipKit)) return fail(r.error);
         if (mac && fs::exists(o.kitDir / "Frameworks", ec) &&
@@ -206,7 +209,17 @@ public:
                 const std::string top = PathToUtf8(*rel.begin());
                 return ext == ".tmp" || top == ".DS_Store" || PathToUtf8(rel.filename()) == ".DS_Store";
             })) return fail(r.error);
-        if (fs::exists(o.project.root / "icon.png", ec) && !copyFile(o.project.root / "icon.png", gameDir / "icon.png")) return fail(r.error);
+
+        // the game icon: the one chosen in Player Settings, else icon.png in the project, else the SAGE icon from the kit
+        const fs::path iconSource = ResolveIcon(o.project, o.kitDir);
+        Icon::Image icon;
+        if (!iconSource.empty()) {
+            if (!copyFile(iconSource, gameDir / "icon.png")) return fail(r.error);   // the window icon at run time
+            icon = LoadIcon(iconSource);
+            if (!icon.Valid()) r.log.push_back("Icon " + PathToUtf8(iconSource) + " could not be read: the app gets no icon (use a PNG)");
+            else if (icon.width != icon.height) r.log.push_back("Icon is not square (" + std::to_string(icon.width) + "x" + std::to_string(icon.height) + "): the middle is used");
+            else if (icon.width < 256) r.log.push_back("Icon is small (" + std::to_string(icon.width) + " px): 1024x1024 looks best");
+        }
         if (hasScripts && !copyFile(o.gameAssembly, gameDir / "GameScripts.dll")) return fail(r.error);
         if (fs::exists(o.controlsFile, ec) && !copyFile(o.controlsFile, gameDir / "controls.input")) return fail(r.error);
         if (fs::exists(o.attachmentsFile, ec) && !copyFile(o.attachmentsFile, gameDir / "scene_scripts.json")) return fail(r.error);
@@ -214,10 +227,18 @@ public:
 
         if (mac) {
             std::ofstream plist(package / "Contents" / "Info.plist", std::ios::binary);
-            plist << InfoPlist(o.project, name, BundleId(o.project));
+            plist << InfoPlist(o.project, name, BundleId(o.project), icon.Valid());
             plist.close();
             if (!plist) return fail("Cannot write Info.plist");
             r.log.push_back("Info.plist (" + BundleId(o.project) + ")");
+            if (icon.Valid()) {
+                const std::vector<uint8_t> icns = Icon::BuildIcns(icon);
+                std::ofstream f(package / "Contents" / "Resources" / "AppIcon.icns", std::ios::binary);
+                f.write(reinterpret_cast<const char*>(icns.data()), static_cast<std::streamsize>(icns.size()));
+                f.close();
+                if (!f) return fail("Cannot write AppIcon.icns");
+                r.log.push_back("App icon (AppIcon.icns from " + PathToUtf8(iconSource.filename()) + ")");
+            }
 #ifdef __APPLE__
             // an ad-hoc signature keeps the bundle consistent on this Mac; distributing it to other Macs needs a Developer ID
             const std::string cmd = "codesign --force --deep --sign - " + ShellQuote(PathToUtf8(package)) + " >/dev/null 2>&1";
@@ -258,7 +279,36 @@ private:
         return r;
     }
 
-    static std::string InfoPlist(const EditorProject& p, const std::string& exe, const std::string& id) {
+    static constexpr const char* kDefaultIconFile = "sage_icon_1024.png";
+
+    static Icon::Image LoadIcon(const std::filesystem::path& file) {
+        Icon::Image img;
+        int w = 0, h = 0, n = 0;
+        unsigned char* px = stbi_load(PathToUtf8(file).c_str(), &w, &h, &n, 4);
+        if (!px) return img;
+        img.width = static_cast<uint32_t>(w); img.height = static_cast<uint32_t>(h);
+        img.rgba.assign(px, px + size_t(w) * h * 4);
+        stbi_image_free(px);
+        return img;
+    }
+
+public:
+    // The icon file a project's export uses: Player Settings, then icon.png in the project folder, then the engine's own.
+    static std::filesystem::path ResolveIcon(const EditorProject& p, const std::filesystem::path& kitDir) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        if (!p.player.iconPath.empty()) {
+            fs::path chosen = PathFromUtf8(p.player.iconPath);
+            if (chosen.is_relative()) chosen = p.root / chosen;
+            if (fs::is_regular_file(chosen, ec)) return chosen;
+        }
+        if (fs::is_regular_file(p.root / "icon.png", ec)) return p.root / "icon.png";
+        if (fs::is_regular_file(kitDir / kDefaultIconFile, ec)) return kitDir / kDefaultIconFile;
+        return {};
+    }
+
+private:
+    static std::string InfoPlist(const EditorProject& p, const std::string& exe, const std::string& id, bool hasIcon) {
         const std::string display = XmlEscape(DisplayName(p));
         const std::string version = XmlEscape(p.player.version.empty() ? "1.0.0" : p.player.version);
         return std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -267,7 +317,8 @@ private:
             "    <key>CFBundleName</key>               <string>" + display + "</string>\n"
             "    <key>CFBundleDisplayName</key>        <string>" + display + "</string>\n"
             "    <key>CFBundleIdentifier</key>         <string>" + XmlEscape(id) + "</string>\n"
-            "    <key>CFBundleExecutable</key>         <string>" + XmlEscape(exe) + "</string>\n"
+            "    <key>CFBundleExecutable</key>         <string>" + XmlEscape(exe) + "</string>\n" +
+            (hasIcon ? "    <key>CFBundleIconFile</key>           <string>AppIcon</string>\n" : "") +
             "    <key>CFBundlePackageType</key>        <string>APPL</string>\n"
             "    <key>CFBundleShortVersionString</key> <string>" + version + "</string>\n"
             "    <key>CFBundleVersion</key>            <string>" + version + "</string>\n"

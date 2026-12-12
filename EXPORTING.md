@@ -35,6 +35,21 @@ A platform is selectable once its player exists on disk under `PlayerKit/<platfo
 Kits for the other systems come from the `Players` GitHub Action: run it, download `PlayerKit-windows-x64` (or the
 Linux one), and copy its contents to `build/PlayerKit/windows-x64/`. Then Windows shows up in the Platform list on your Mac.
 
+## Icon, splash screen and window title
+
+All three are in `Window > Player Settings > General` and saved in `project.sage` under `player`.
+
+* **Game icon** (`iconPath`): a square PNG, 1024 px is best. Pick it with Browse... or type a path relative to the project
+  folder. Without one the exporter uses `icon.png` in the project folder, and without that the SAGE icon, so an exported
+  app never shows the blank system icon. On macOS the exporter builds `AppIcon.icns` (16 to 1024 px) and names it in
+  `Info.plist`; the same PNG becomes the window icon on every platform. The Windows `.exe` file icon needs a resource
+  edit that only a Windows build can do, so on Windows the icon appears on the window and the taskbar but not on the
+  file in Explorer. Finder, Dock and Launchpad cache icons: if an old one shows, run `killall Finder Dock`.
+* **Splash screen** (`showSplash`, `splashSeconds`): the SAGE logo fades in and out before the game starts. Nothing of
+  the game runs during it; a key or click after the first second moves on.
+* **Window title** (`titleFormat`): `0` the product name, `1` `Name | SAGE | Platform | Graphics API`, `2`
+  `Name | SAGE | Platform - Graphics API`. Example: `Emberfall | SAGE | macOS | Metal`.
+
 ## Notes
 
 * macOS: the exporter signs the app ad-hoc when it runs on a Mac. That is enough to run it on that Mac. Giving it to other

@@ -86,12 +86,14 @@ jobs:
           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
           -DSAGE_BUNDLE_DOTNET_SDK=OFF
 
+      # Windows: the whole .NET SDK goes into the download (about 200 MB more), because the editor compiles a project's
+      # C# scripts with the SDK that sits next to it. Without it the downloaded editor cannot open Emberfall.
       - name: Configure (Windows, clang-cl)
         if: runner.os == 'Windows'
         run: >
           cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
-          -DSAGE_BUNDLE_DOTNET_SDK=OFF
+          -DSAGE_BUNDLE_DOTNET_SDK=ON
 
       - name: Build
         run: cmake --build build --parallel
@@ -113,6 +115,12 @@ jobs:
           if [ -d build/Icons ];   then cp -R build/Icons   dist/Icons;   fi   # window / taskbar icon
           if [ -d build/dotnet ];  then cp -R build/dotnet  dist/dotnet;  fi   # bundled .NET runtime
           if [ -d build/Scripts ]; then cp -R build/Scripts dist/Scripts; fi   # compiled C# scripts
+          if [ -d build/PlayerKit ]; then cp -R build/PlayerKit dist/PlayerKit; fi   # File > Build Game for this platform
+          # sample games: open Samples/Emberfall from the Hub or File > Open Project
+          if [ -d Samples ]; then
+            cp -R Samples dist/Samples
+            rm -rf dist/Samples/*/Library dist/Samples/*/Scripts/obj dist/Samples/*/Scripts/bin dist/Samples/*/Scripts/Sage.user.props dist/Samples/*/global.json
+          fi
           if [ -f build/MyEngine.exe ]; then cp build/MyEngine.exe dist/; else cp build/MyEngine dist/; fi
 
       - name: Upload build

@@ -600,6 +600,10 @@ add_custom_target(SagePlayerKit
             "${CMAKE_CURRENT_BINARY_DIR}/Scripts/SageScriptCore.deps.json"
             "${SAGE_PLAYER_KIT_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${SAGE_ROOT}/Assets/Fonts" "${SAGE_PLAYER_KIT_DIR}/Assets/Fonts"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Splash/Splash.png"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icons/sage_icon_1024.png"
+            "${SAGE_PLAYER_KIT_DIR}"
     COMMAND ${SAGE_KIT_FRAMEWORK_COMMAND}
     COMMENT "Assembling the player kit (${SAGE_PLAYER_PLATFORM})"
     DEPENDS SagePlayer SagePlayerDev SageShaders
@@ -615,7 +619,7 @@ if(SAGE_BUILD_TESTS)
     enable_testing()
     file(GLOB SAGE_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Tests/*.cpp")
     add_executable(SageTests ${SAGE_TEST_SOURCES})
-    target_link_libraries(SageTests PRIVATE SageCore)
+    target_link_libraries(SageTests PRIVATE SageCore sage_stb)
     target_compile_options(SageTests PRIVATE ${SAGE_WARN_TESTS})
     add_test(NAME SageTests COMMAND SageTests)
 endif()
