@@ -1,0 +1,73 @@
+{
+  "entities": [
+    {
+      "components": {
+        "Name": {
+          "value": "Game"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Script": {
+          "className": "Game",
+          "fields": "{\"Config\": \"Config/Game\"}"
+        }
+      },
+      "guid": "acfb6e3a2ca1432b8920450a4ac0aa45"
+    },
+    {
+      "components": {
+        "Name": {
+          "value": "Embers"
+        },
+        "Transform": {
+          "position": [
+            3.5,
+            2.5,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "AudioSource": {
+          "clip": "embers",
+          "volume": 0.7,
+          "pitch": 1.0,
+          "loop": true,
+          "playOnStart": true,
+          "spatial": true,
+          "minDistance": 3.0,
+          "maxDistance": 16.0,
+          "bus": 2
+        }
+      },
+      "guid": "2def196ad7ca4aa2a3d8bf0534a956f2"
+    }
+  ],
+  "format": "sage.scene",
+  "version": 1
+}

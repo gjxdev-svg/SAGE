@@ -1,0 +1,1 @@
+{"type": "StageInfo", "fields": {"Title": "Cinder Gate", "MapFile": "Maps/world1.txt", "Music": "theme_cinder", "Gravity": -32, "ParTime": 70, "Tint": [1.0, 0.9, 0.85], "Next": "Stages/Hollow"}}

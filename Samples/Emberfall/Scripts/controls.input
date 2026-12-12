@@ -1,0 +1,44 @@
+# SAGE input actions. Edit them in the engine (Window > Input Actions) or right here.
+# In scripts: if (Actions.Jump.Pressed) ... ; float x = Actions.Move.Value;
+
+[Gameplay]
+
+# Run left and right.
+Move (Axis) = -A, +D, -Left, +Right, Pad:LeftStickX, -Pad:DpadLeft, +Pad:DpadRight
+
+# Aims the dash. With nothing held the dash goes the way you face.
+Steer (2D) = Up:W, Down:S, Left:A, Right:D, Up:Up, Down:Down, Left:Left, Right:Right, Pad:LeftStick
+
+# Jump. Press again in the air for a double jump.
+Jump = Space, Pad:South
+
+# Dash. Smashes crates and knocks enemies back.
+Dash = Shift, Pad:East
+
+# Pull the camera in or push it out.
+Zoom (Axis) = -Q, +E
+
+[Menu]
+
+# Pause and resume.
+Pause = Esc, P, Pad:Start
+
+# Start the stage again.
+Restart = R
+
+# Mute everything.
+Mute = M
+
+[Debug]
+
+# Collision outlines.
+ShowColliders = F1
+
+# Rain crates.
+CrateRain = F2
+
+# Stats overlay.
+DevOverlay = F3
+
+# Reset the whole run through the engine.
+HardReset = F6

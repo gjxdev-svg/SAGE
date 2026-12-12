@@ -1,0 +1,161 @@
+{
+  "name": "Title",
+  "sortOrder": 30,
+  "visible": true,
+  "opacity": 1,
+  "scaleMode": "ReferenceHeight",
+  "scale": 1,
+  "referenceHeight": 720,
+  "widgets": [
+    {
+      "type": "Panel",
+      "props": {
+        "Fill": [
+          0.03,
+          0.025,
+          0.06,
+          0.86
+        ],
+        "Anchor": "Stretch"
+      }
+    },
+    {
+      "type": "Panel",
+      "props": {
+        "Name": "box",
+        "Anchor": "Center",
+        "Layout": "Vertical",
+        "Spacing": 10,
+        "Padding": 28,
+        "ChildAlign": "Center",
+        "MinSize": [
+          380,
+          0
+        ],
+        "BorderColor": [
+          0.55,
+          0.34,
+          0.18,
+          1
+        ],
+        "Fill": [
+          0.09,
+          0.07,
+          0.11,
+          0.96
+        ]
+      },
+      "children": [
+        {
+          "type": "Label",
+          "props": {
+            "Text": "EMBERFALL",
+            "FontSize": 54,
+            "TextColor": [
+              1,
+              0.62,
+              0.22,
+              1
+            ]
+          }
+        },
+        {
+          "type": "Label",
+          "props": {
+            "Text": "a small light in a large dark",
+            "FontSize": 18,
+            "TextColor": [
+              0.62,
+              0.65,
+              0.7,
+              1
+            ]
+          }
+        },
+        {
+          "type": "Separator"
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Play",
+            "Name": "play",
+            "MinSize": [
+              260,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Continue",
+            "Name": "continue",
+            "MinSize": [
+              260,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Stage select",
+            "Name": "stages",
+            "MinSize": [
+              260,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Settings",
+            "Name": "settings",
+            "MinSize": [
+              260,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Leaderboard",
+            "Name": "board",
+            "MinSize": [
+              260,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "About",
+            "Name": "about",
+            "MinSize": [
+              260,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Label",
+          "props": {
+            "Text": "",
+            "Name": "best",
+            "FontSize": 15,
+            "TextColor": [
+              0.62,
+              0.65,
+              0.7,
+              1
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

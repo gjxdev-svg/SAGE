@@ -1,0 +1,114 @@
+{
+  "name": "Pause",
+  "sortOrder": 40,
+  "visible": true,
+  "opacity": 1,
+  "scaleMode": "ReferenceHeight",
+  "scale": 1,
+  "referenceHeight": 720,
+  "widgets": [
+    {
+      "type": "Panel",
+      "props": {
+        "Fill": [
+          0,
+          0,
+          0,
+          0.55
+        ],
+        "Anchor": "Stretch"
+      }
+    },
+    {
+      "type": "Panel",
+      "props": {
+        "Name": "box",
+        "Anchor": "Center",
+        "Layout": "Vertical",
+        "Spacing": 10,
+        "Padding": 24,
+        "ChildAlign": "Center",
+        "MinSize": [
+          340,
+          0
+        ],
+        "BorderColor": [
+          0.3,
+          0.32,
+          0.38,
+          1
+        ]
+      },
+      "children": [
+        {
+          "type": "Label",
+          "props": {
+            "Text": "Paused",
+            "FontSize": 32
+          }
+        },
+        {
+          "type": "Label",
+          "props": {
+            "Text": "",
+            "Name": "stats",
+            "FontSize": 16,
+            "TextColor": [
+              0.62,
+              0.65,
+              0.7,
+              1
+            ]
+          }
+        },
+        {
+          "type": "Separator"
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Resume",
+            "Name": "resume",
+            "MinSize": [
+              240,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Restart stage",
+            "Name": "restart",
+            "MinSize": [
+              240,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Settings",
+            "Name": "settings",
+            "MinSize": [
+              240,
+              0
+            ]
+          }
+        },
+        {
+          "type": "Button",
+          "props": {
+            "Text": "Back to title",
+            "Name": "title",
+            "MinSize": [
+              240,
+              0
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

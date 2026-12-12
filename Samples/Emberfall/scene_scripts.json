@@ -1,0 +1,13 @@
+{
+  "format": "sage.attachments",
+  "objects": [
+    {
+      "fields": {
+        "Config": "Config/Game"
+      },
+      "name": "Game",
+      "script": "Game"
+    }
+  ],
+  "spawned": []
+}
