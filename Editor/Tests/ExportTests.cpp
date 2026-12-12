@@ -233,6 +233,10 @@ TEST(PlayerSettings_WindowTitleFormats) {
 
     const PlayerSettings back = PlayerSettings::FromJson(s.ToJson());
     CHECK(back.titleFormat == 2 && back.showSplash && back.iconPath.empty());
+    s.splashTitle = "Ember"; s.splashSubtitle = ""; s.splashShowIcon = false;
+    const PlayerSettings sp = PlayerSettings::FromJson(s.ToJson());
+    CHECK(sp.splashTitle == "Ember" && sp.splashSubtitle.empty() && !sp.splashShowIcon);
+    CHECK(PlayerSettings{}.splashSubtitle == "Made with the SAGE engine" && PlayerSettings{}.splashShowIcon);
     PlayerSettings odd = PlayerSettings::FromJson(nlohmann::json{ { "titleFormat", 9 }, { "splashSeconds", 99 }, { "iconPath", "a/b.png" } });
     CHECK(odd.titleFormat == 2 && odd.splashSeconds == 10.0f && odd.iconPath == "a/b.png");
 }

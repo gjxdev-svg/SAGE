@@ -288,20 +288,30 @@ public:
 private:
     static constexpr float kSplashFade = 0.5f;
 
-    // The engine splash: shown first, before any of the game runs. Off in Player Settings; skipped when its image is missing.
+    // The splash: the game's icon and two lines of text (Player Settings), shown first, before any of the game runs.
+    // The icon is the game's own; an export that fell back to the engine icon shows text only.
     void LoadSplash() {
         const Sage::PlayerSettings& ps = m_project.player;
-        if (!ps.showSplash) return;
-        std::error_code ec;
-        std::filesystem::path file = m_paths.runtimeDir / "Splash.png";
-        if (!std::filesystem::exists(file, ec)) {
-            file = std::filesystem::path(SDL_GetBasePath() ? SDL_GetBasePath() : "") / "Splash.png";
-            if (!std::filesystem::exists(file, ec)) return;
+        if (!ps.showSplash || !m_fontLoaded) return;
+        m_splashTitle = !ps.splashTitle.empty() ? ps.splashTitle : (!ps.productName.empty() ? ps.productName : m_project.name);
+        m_splashSub = ps.splashSubtitle;
+        if (ps.splashShowIcon) {
+            namespace fs = std::filesystem;
+            std::error_code ec;
+            fs::path icon;
+            if (!fs::exists(m_paths.gameRoot / "icon_is_default", ec)) {
+                if (!ps.iconPath.empty()) {
+                    fs::path chosen = Sage::PathFromUtf8(ps.iconPath);
+                    if (chosen.is_relative()) chosen = m_paths.gameRoot / chosen;
+                    if (fs::is_regular_file(chosen, ec)) icon = chosen;
+                }
+                if (icon.empty() && fs::is_regular_file(m_paths.gameRoot / "icon.png", ec)) icon = m_paths.gameRoot / "icon.png";
+            }
+            if (!icon.empty()) {
+                auto tex = std::make_shared<TextureAsset>(&GetApp().GetDevice());
+                if (tex->Load(icon)) { tex->SetPixelated(false); m_splash = std::move(tex); }
+            }
         }
-        auto tex = std::make_shared<TextureAsset>(&GetApp().GetDevice());
-        if (!tex->Load(file)) return;
-        tex->SetPixelated(false);
-        m_splash = std::move(tex);
         m_splashTotal = std::max(ps.splashSeconds, 2.0f * kSplashFade);
         m_splashOn = true;
     }
@@ -316,11 +326,35 @@ private:
         cmd.BeginRenderPass(pass);
 
         const float alpha = std::clamp(std::min(m_splashTime / kSplashFade, (m_splashTotal - m_splashTime) / kSplashFade), 0.0f, 1.0f);
-        const float aspect = static_cast<float>(m_splash->Width()) / static_cast<float>(std::max(m_splash->Height(), 1u));
-        const float width = std::min(std::clamp(fw * 0.5f, 280.0f, 1100.0f), fh * 0.4f * aspect);
+        const bool hasSub = !m_splashSub.empty();
+        const float unit = std::clamp(std::min(fw * 0.07f, fh * 0.16f), 28.0f, 150.0f);   // icon size; text scales from it
+        const float titleH = unit * 0.62f, subH = unit * 0.24f, gap = unit * 0.22f;
+        Sage::Vec2 titleSize = m_font.Measure(m_splashTitle, titleH);
+        Sage::Vec2 subSize   = hasSub ? m_font.Measure(m_splashSub, subH) : Sage::Vec2(0, 0);
+        float textW = std::max(titleSize.x, subSize.x);
+        const float maxW = fw * 0.9f;                       // long text shrinks to fit the window
+        const float iconW = m_splash ? unit : 0.0f;
+        const float fit = std::min(1.0f, maxW / std::max(iconW + (m_splash ? gap : 0.0f) + textW, 1.0f));
+        const float k = fit;
+        const float tH = titleH * k, sH = subH * k, g = gap * k, iw = iconW * k;
+        titleSize = m_font.Measure(m_splashTitle, tH);
+        subSize   = hasSub ? m_font.Measure(m_splashSub, sH) : Sage::Vec2(0, 0);
+        textW = std::max(titleSize.x, subSize.x);
+        const float textBlockH = titleSize.y + (hasSub ? g * 0.5f + subSize.y : 0.0f);
+        const float blockW = iw + (m_splash ? g : 0.0f) + textW;
+        const float blockH = std::max(iw, textBlockH);
+        const float x0 = (fw - blockW) * 0.5f, y0 = (fh - blockH) * 0.5f;
+
         m_renderer->Begin(cmd, Sage::Camera2D::Screen(fw, fh), fw, fh);
-        m_renderer->DrawSprite(m_splash.get(), Sage::Vec2(fw * 0.5f, fh * 0.5f), Sage::Vec2(width, width / aspect), 0.0f,
-                               Sage::Vec4(0, 0, 1, 1), Sage::Vec4(1, 1, 1, alpha), 0);
+        if (m_splash)
+            m_renderer->DrawSprite(m_splash.get(), Sage::Vec2(x0 + iw * 0.5f, fh - (y0 + blockH * 0.5f)), Sage::Vec2(iw, iw), 0.0f,
+                                   Sage::Vec4(0, 0, 1, 1), Sage::Vec4(1, 1, 1, alpha), 0);
+        // layout is top-down in pixels; the screen camera is y-up, so positions are flipped when drawn
+        const float tx = x0 + (m_splash ? iw + g : 0.0f);
+        const float ty = y0 + (blockH - textBlockH) * 0.5f;
+        m_renderer->DrawText(m_font, m_splashTitle, Sage::Vec2(tx, fh - ty), tH, Sage::Vec4(0.93f, 0.93f, 0.96f, alpha), 0);
+        if (hasSub)
+            m_renderer->DrawText(m_font, m_splashSub, Sage::Vec2(tx, fh - (ty + titleSize.y + g * 0.5f)), sH, Sage::Vec4(0.62f, 0.64f, 0.72f, alpha), 0);
         m_renderer->End();
         cmd.EndRenderPass();
     }
@@ -412,6 +446,7 @@ private:
     bool                             m_fontLoaded = false;
     std::shared_ptr<TextureAsset>    m_splash;
     bool                             m_splashOn = false;
+    std::string                      m_splashTitle, m_splashSub;
     float                            m_splashTime = 0.0f, m_splashTotal = 0.0f;
 
     std::unique_ptr<Sage::Scene>             m_scene;

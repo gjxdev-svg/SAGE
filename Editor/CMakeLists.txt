@@ -601,7 +601,6 @@ add_custom_target(SagePlayerKit
             "${SAGE_PLAYER_KIT_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${SAGE_ROOT}/Assets/Fonts" "${SAGE_PLAYER_KIT_DIR}/Assets/Fonts"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Splash/Splash.png"
             "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icons/sage_icon_1024.png"
             "${SAGE_PLAYER_KIT_DIR}"
     COMMAND ${SAGE_KIT_FRAMEWORK_COMMAND}

@@ -215,6 +215,8 @@ public:
         Icon::Image icon;
         if (!iconSource.empty()) {
             if (!copyFile(iconSource, gameDir / "icon.png")) return fail(r.error);   // the window icon at run time
+            // the splash shows the game's own icon only: a marker says the icon above is the engine's fallback
+            if (iconSource.filename() == kDefaultIconFile) { std::ofstream(gameDir / "icon_is_default", std::ios::binary).put('\n'); }
             icon = LoadIcon(iconSource);
             if (!icon.Valid()) r.log.push_back("Icon " + PathToUtf8(iconSource) + " could not be read: the app gets no icon (use a PNG)");
             else if (icon.width != icon.height) r.log.push_back("Icon is not square (" + std::to_string(icon.width) + "x" + std::to_string(icon.height) + "): the middle is used");

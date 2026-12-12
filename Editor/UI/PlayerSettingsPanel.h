@@ -183,8 +183,15 @@ namespace Sage {
                 c |= IconRow(s);
 
                 Heading("Startup");
-                c |= Check("Show the SAGE splash screen", s.showSplash, "game");
-                if (s.showSplash) c |= Float("Splash duration", s.splashSeconds, 1.0f, 10.0f, 0.1f, "%.1f s", "game");
+                c |= Check("Show a splash screen", s.showSplash, "game");
+                if (s.showSplash) {
+                    c |= Float("Splash duration", s.splashSeconds, 1.0f, 10.0f, 0.1f, "%.1f s", "game");
+                    c |= Check("Show the game icon on the splash", s.splashShowIcon, "game");
+                    c |= Text("Splash title", s.splashTitle, s.productName.empty() ? m_project.name.c_str() : s.productName.c_str(), "game");
+                    c |= Text("Splash subtitle", s.splashSubtitle, "Leave empty for no second line", "game");
+                    Row("");
+                    ImGui::TextDisabled("Splash text uses plain ASCII letters, digits and punctuation.");
+                }
                 static const char* titles[] = { "Product name only", "Name | SAGE | Platform | Graphics API", "Name | SAGE | Platform - Graphics API" };
                 c |= Choice("Window title", s.titleFormat, titles, 3, "game");
                 if (Match("Window title")) {
@@ -267,7 +274,7 @@ namespace Sage {
             const PlayerSettings d;
             switch (page) {
             case 0: s.companyName = d.companyName; s.productName = d.productName; s.version = d.version; s.description = d.description; s.bundleId = d.bundleId;
-                s.iconPath = d.iconPath; s.showSplash = d.showSplash; s.splashSeconds = d.splashSeconds; s.titleFormat = d.titleFormat; break;
+                s.iconPath = d.iconPath; s.showSplash = d.showSplash; s.splashSeconds = d.splashSeconds; s.splashShowIcon = d.splashShowIcon; s.splashTitle = d.splashTitle; s.splashSubtitle = d.splashSubtitle; s.titleFormat = d.titleFormat; break;
             case 1: s.windowMode = d.windowMode; s.width = d.width; s.height = d.height; s.resizable = d.resizable; s.startMaximized = d.startMaximized;
                     s.alwaysOnTop = d.alwaysOnTop; s.runInBackground = d.runInBackground; s.showCursor = d.showCursor; s.confineCursor = d.confineCursor; break;
             case 2: s.vsync = d.vsync; s.targetFPS = d.targetFPS; s.idleFPS = d.idleFPS; std::memcpy(s.background, d.background, sizeof(s.background));

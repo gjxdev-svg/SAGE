@@ -45,7 +45,10 @@ All three are in `Window > Player Settings > General` and saved in `project.sage
   `Info.plist`; the same PNG becomes the window icon on every platform. The Windows `.exe` file icon needs a resource
   edit that only a Windows build can do, so on Windows the icon appears on the window and the taskbar but not on the
   file in Explorer. Finder, Dock and Launchpad cache icons: if an old one shows, run `killall Finder Dock`.
-* **Splash screen** (`showSplash`, `splashSeconds`): the SAGE logo fades in and out before the game starts. Nothing of
+* **Splash screen** (`showSplash`, `splashSeconds`, `splashShowIcon`, `splashTitle`, `splashSubtitle`): the game's icon
+  and two lines of text fade in and out before the game starts. The title defaults to the product name; the subtitle
+  defaults to "Made with the SAGE engine" and can be changed or emptied. The icon is the game's own (Player Settings
+  icon, else `icon.png` in the project); a game with no icon of its own shows text only. Text is plain ASCII. Nothing of
   the game runs during it; a key or click after the first second moves on.
 * **Window title** (`titleFormat`): `0` the product name, `1` `Name | SAGE | Platform | Graphics API`, `2`
   `Name | SAGE | Platform - Graphics API`. Example: `Emberfall | SAGE | macOS | Metal`.
