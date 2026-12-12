@@ -44,6 +44,7 @@ namespace Sage {
         float       mouseX = 0.0f, mouseY = 0.0f, mouseWheel = 0.0f;
         bool        mouseInside = false;          // the pointer is over the game screen
         std::string typedText;                    // UTF-8 characters typed this frame
+        bool        textWanted = false;           // set by the scripts while a text field has focus; the host turns OS text input on only then
         std::function<TextureAsset*(const std::string&)> findTexture;   // asset path -> texture; "" = the sprite atlas
         bool        rendering = false;    // true only while ScriptEngine::Render runs (DrawText is valid then)
 

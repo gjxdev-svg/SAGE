@@ -26,20 +26,27 @@ public static class EntityExtensions
         Script? s = ScriptRuntime.ScriptOf(e.Id);
         if (s is null) return false;
         const BindingFlags f = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        for (Type? t = s.GetType(); t is not null && t != typeof(Script); t = t.BaseType)
-            foreach (MethodInfo m in t.GetMethods(f | BindingFlags.DeclaredOnly))
-            {
-                if (m.Name != methodName) continue;
-                var ps = m.GetParameters();
-                try
+        // The method runs as the receiver: Position(), Destroy() and the other shortcuts must act on its object, not on the sender's.
+        Entity sender = Api.Current;
+        Api.Current = e;
+        try
+        {
+            for (Type? t = s.GetType(); t is not null && t != typeof(Script); t = t.BaseType)
+                foreach (MethodInfo m in t.GetMethods(f | BindingFlags.DeclaredOnly))
                 {
-                    if (ps.Length == 0) m.Invoke(s, null);
-                    else if (ps.Length == 1 && (value is null ? !ps[0].ParameterType.IsValueType : ps[0].ParameterType.IsInstanceOfType(value))) m.Invoke(s, [value]);
-                    else continue;
-                    return true;
+                    if (m.Name != methodName) continue;
+                    var ps = m.GetParameters();
+                    try
+                    {
+                        if (ps.Length == 0) m.Invoke(s, null);
+                        else if (ps.Length == 1 && (value is null ? !ps[0].ParameterType.IsValueType : ps[0].ParameterType.IsInstanceOfType(value))) m.Invoke(s, [value]);
+                        else continue;
+                        return true;
+                    }
+                    catch (TargetInvocationException ex) { Api.PrintError($"SendMessage {methodName}: {ex.InnerException?.Message}"); return true; }
                 }
-                catch (TargetInvocationException ex) { Api.PrintError($"SendMessage {methodName}: {ex.InnerException?.Message}"); return true; }
-            }
+        }
+        finally { Api.Current = sender; }
         return false;
     }
 

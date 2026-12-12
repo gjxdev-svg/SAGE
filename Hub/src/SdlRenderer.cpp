@@ -126,7 +126,7 @@ SDL_Texture* LoadTexture(SDL_Renderer* renderer, const char* path, int* w, int* 
     if (t) {
         SDL_UpdateTexture(t, nullptr, pixels, iw * 4);
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
         if (w) *w = iw;
         if (h) *h = ih;
     }

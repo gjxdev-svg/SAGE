@@ -263,3 +263,30 @@ TEST(Console_SessionLogWritesAndRotates) {
     CHECK(std::filesystem::exists(small.Path().string() + ".old"));
     CHECK(std::filesystem::file_size(small.Path()) < 400);
 }
+TEST(Console_EngineMessagesCanBeHidden) {
+    auto row = [](LogLevel level, const char* source, const char* text) {
+        ConsoleRow r; r.entry.level = level; r.entry.source = source; r.entry.text = text; return r;
+    };
+    ConsoleFilter f;   // the model's default shows everything
+    CHECK(ConsoleModel::Matches(row(LogLevel::Info, "rhi", "Metal device"), f));
+    f.engineMessages = false;
+    CHECK(!ConsoleModel::Matches(row(LogLevel::Info, "rhi", "Metal device"), f));
+    CHECK(!ConsoleModel::Matches(row(LogLevel::Info, "scripting", ".NET runtime started"), f));
+    CHECK(!ConsoleModel::Matches(row(LogLevel::Info, "script", "Scripts loaded: 11 script class(es)"), f));
+    CHECK(ConsoleModel::Matches(row(LogLevel::Info, "script", "Player collected a coin"), f));   // the game's own Print stays
+    CHECK(ConsoleModel::Matches(row(LogLevel::Warn, "rhi", "device lost"), f));                  // warnings and errors always show
+    CHECK(ConsoleModel::Matches(row(LogLevel::Error, "scripting", "build failed"), f));
+}
+
+TEST(Console_StatusCountsSkipEngineMessagesWhenHidden) {
+    ConsoleModel m;
+    LogEntry a; a.source = "rhi"; a.text = "Metal device"; a.clock = "10:00:00.000"; m.Add(a);
+    LogEntry b; b.source = "script"; b.text = "coin collected"; b.clock = "10:00:01.000"; m.Add(b);
+    LogEntry c; c.source = "scripting"; c.text = ".NET runtime started"; c.clock = "10:00:02.000"; m.Add(c);
+    m.Flush(1.0);
+    CHECK(m.Counts().messages == 3);
+    m.hideEngineMessages = true;
+    CHECK(m.Counts().messages == 1);
+    LogLevel level; std::string text;
+    CHECK(m.Latest(level, text) && text == "coin collected");
+}

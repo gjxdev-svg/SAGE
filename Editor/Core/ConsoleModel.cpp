@@ -254,7 +254,13 @@ namespace Sage {
         m_counts = ConsoleCounts{};
     }
 
-    ConsoleCounts ConsoleModel::Counts() const { std::lock_guard<std::mutex> lock(m_mutex); return m_counts; }
+    ConsoleCounts ConsoleModel::Counts() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        ConsoleCounts c = m_counts;
+        if (hideEngineMessages)
+            for (const ConsoleRow& r : m_rows) if (IsEngineMessage(r.entry)) c.messages -= r.count;
+        return c;
+    }
     size_t ConsoleModel::Size() const { std::lock_guard<std::mutex> lock(m_mutex); return m_rows.size(); }
     uint64_t ConsoleModel::ErrorSerial() const { std::lock_guard<std::mutex> lock(m_mutex); return m_errorSerial; }
 
@@ -266,10 +272,13 @@ namespace Sage {
 
     bool ConsoleModel::Latest(LogLevel& level, std::string& text) const {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_rows.empty()) return false;
-        level = m_rows.back().entry.level;
-        text = m_rows.back().entry.text;
-        return true;
+        for (auto it = m_rows.rbegin(); it != m_rows.rend(); ++it) {
+            if (hideEngineMessages && IsEngineMessage(it->entry)) continue;   // the status bar shows the latest thing about the game
+            level = it->entry.level;
+            text = it->entry.text;
+            return true;
+        }
+        return false;
     }
 
     void ConsoleModel::Visit(const std::function<void(const ConsoleRow&)>& each) const {
@@ -283,8 +292,17 @@ namespace Sage {
         return false;
     }
 
+    bool ConsoleModel::IsEngineMessage(const LogEntry& e) {
+        if (e.level != LogLevel::Info) return false;
+        static const char* const sources[] = { "engine", "rhi", "font", "audio", "scripting", "build", "editor", "console", "asset", "assets", "window", "input", "physics" };
+        for (const char* s : sources) if (e.source == s) return true;
+        // the script host reports through Print, so the game's own "script" source is told apart by the message
+        return e.source == "script" && e.text.rfind("Scripts loaded:", 0) == 0;
+    }
+
     bool ConsoleModel::Matches(const ConsoleRow& row, const ConsoleFilter& f) {
         const LogLevel l = row.entry.level;
+        if (!f.engineMessages && IsEngineMessage(row.entry)) return false;
         if ((l == LogLevel::Info && !f.info) || (l == LogLevel::Warn && !f.warn) || (l == LogLevel::Error && !f.error)) return false;
         if (f.hiddenSources.count(row.entry.source)) return false;
         if (!f.search.empty()) {

@@ -293,7 +293,18 @@ namespace Sage {
 
         int BTeleport(uint64_t id, float x, float y) {
             flecs::entity e = Find(id);
-            if (!g.physics || !e.id() || !g.physics->HasBody(e)) return 0;
+            if (!g.physics || !e.id()) return 0;
+            if (!g.physics->HasBody(e)) {
+                // No body right now (the object is switched off, or the body is not created yet): move the transform, so the body
+                // appears at the new spot when it is created instead of at the old one.
+                const Transform* current = e.try_get<Transform>();
+                if (!current) return 0;
+                Transform next = *current;
+                next.position.x = x;
+                next.position.y = y;
+                e.set<Transform>(next);
+                return 1;
+            }
             g.physics->Teleport(e, Vec2(x, y));
             return 1;
         }
@@ -664,6 +675,7 @@ namespace Sage {
         }
         int BGetTypedText(char* buffer, int capacity) {
             if (!g.game || !buffer || capacity < 1) return 0;
+            g.game->textWanted = true;   // only asked for while a text field is focused
             const std::string& t = g.game->typedText;
             const int n = std::min(static_cast<int>(t.size()), capacity - 1);
             std::memcpy(buffer, t.data(), static_cast<size_t>(n));

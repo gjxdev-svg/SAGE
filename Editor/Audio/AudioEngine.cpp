@@ -30,6 +30,7 @@ namespace Sage {
             std::string clip;
             bool        paused = false;
             bool        loop = false;
+            bool        heldByPauseAll = false;   // stopped by PauseAll, so only PauseAll(false) may start it again
         };
 
         ma_engine engine{};
@@ -44,6 +45,7 @@ namespace Sage {
         std::unordered_map<uint32_t, std::unique_ptr<Voice>> voices;
         uint32_t nextId = 1;
         bool warnedOgg = false;
+        bool allPaused = false;
 
         void Scan() {
             byName.clear();
@@ -158,7 +160,8 @@ namespace Sage {
         ma_sound_set_looping(&voice->sound, loop ? MA_TRUE : MA_FALSE);
         voice->clip = clip;
         voice->loop = loop;
-        ma_sound_start(&voice->sound);
+        if (m_impl->allPaused) voice->heldByPauseAll = true;   // started during a global pause: wait for the resume
+        else ma_sound_start(&voice->sound);
 
         const uint32_t id = m_impl->nextId++;
         m_impl->voices.emplace(id, std::move(voice));
@@ -218,10 +221,15 @@ namespace Sage {
     }
 
     void AudioEngine::PauseAll(bool paused) {
-        if (!m_impl->ready) return;
+        if (!m_impl->ready || paused == m_impl->allPaused) return;   // the editor calls this every frame: act on changes only
+        m_impl->allPaused = paused;
         for (auto& [id, v] : m_impl->voices) {
-            if (paused && ma_sound_is_playing(&v->sound)) ma_sound_stop(&v->sound);
-            else if (!paused && !v->paused) ma_sound_start(&v->sound);
+            if (paused) {
+                if (!v->paused && ma_sound_is_playing(&v->sound)) { ma_sound_stop(&v->sound); v->heldByPauseAll = true; }
+            } else if (v->heldByPauseAll) {
+                v->heldByPauseAll = false;
+                if (!v->paused) ma_sound_start(&v->sound);   // never touch a voice that had already finished
+            }
         }
     }
 

@@ -109,9 +109,9 @@ public:
             std::error_code ec;
             const auto core = Sage::ProjectHost::ScriptCoreDll();
             const auto targets = Sage::ProjectHost::ControlsTargets();
-            SAGE_LOG_INFO("Scripts: engine library %s%s", core.string().c_str(), std::filesystem::exists(core, ec) ? "" : "  (MISSING: build the SageScripts target)");
+            SAGE_LOG_INFO("[scripting] engine library %s%s", core.string().c_str(), std::filesystem::exists(core, ec) ? "" : "  (MISSING: build the SageScripts target)");
             if (targets.empty()) SAGE_LOG_WARN("Scripts: Sage.Controls.targets was not found, so the Actions class will not exist and scripts that use it will not compile");
-            else SAGE_LOG_INFO("Scripts: controls targets %s", targets.string().c_str());
+            else SAGE_LOG_INFO("[scripting] controls targets %s", targets.string().c_str());
         }
 
         std::filesystem::path fontPath = assets.Root() / "Fonts" / "Roboto-Medium.ttf";
@@ -445,6 +445,17 @@ public:
         }
         m_stepRequested = false;
         m_ctx.typedText.clear();   // consumed by the scripts this frame
+        {
+            // OS text input only while a text field in the game has focus: left on, holding a key shows the macOS accent picker.
+            SDL_Window* window = GetApp().GetWindow();
+            const bool want = m_ctx.textWanted && m_gameFocused;
+            if (want && !SDL_TextInputActive(window)) { SDL_StartTextInput(window); m_textInputStarted = true; }
+            else if (!want && m_textInputStarted) {
+                m_textInputStarted = false;
+                if (!ImGui::GetIO().WantTextInput) SDL_StopTextInput(window);
+            }
+            m_ctx.textWanted = false;
+        }
         m_ctx.mouseWheel = 0.0f;
         m_scene->UpdateTransforms();
     }
@@ -872,7 +883,7 @@ private:
 #endif
         std::string error;
         if (m_build.Start(dotnetRoot, m_project.ScriptsProject(), m_project.ScriptsOutputDir(), config, &error)) {
-            SAGE_LOG_INFO("Scripts: building %s ...", m_project.ScriptsProject().filename().string().c_str());
+            SAGE_LOG_INFO("[scripting] building %s ...", m_project.ScriptsProject().filename().string().c_str());
         }
         else {
             SAGE_LOG_ERROR("Scripts: cannot build: %s", error.c_str());
@@ -960,7 +971,7 @@ private:
         if (r.ok) {
             m_builtStamp = m_buildingStamp;
             m_failedStamp.clear();
-            SAGE_LOG_INFO("Scripts: build succeeded in %.1f s", r.seconds);
+            SAGE_LOG_INFO("[scripting] build succeeded in %.1f s", r.seconds);
             if (m_scripts) m_scripts->ReloadIfChanged();   // loads the new scripts (and restarts the run if the game is playing)
         }
         else {
@@ -1538,11 +1549,6 @@ private:
             m_ctx.mouseInside = m_ctx.mouseInside && mp.x >= p0.x && mp.y >= p0.y && mp.x < p0.x + size.x && mp.y < p0.y + size.y;
             if (m_ctx.mouseInside) m_ctx.mouseWheel += io.MouseWheel;
             // SDL only reports typed characters while text input is on; the in-game text fields need them.
-            if (m_gameFocused && !SDL_TextInputActive(GetApp().GetWindow())) { SDL_StartTextInput(GetApp().GetWindow()); m_textInputStarted = true; }
-            else if (!m_gameFocused && m_textInputStarted) {
-                m_textInputStarted = false;
-                if (!io.WantTextInput) SDL_StopTextInput(GetApp().GetWindow());
-            }
             if (m_gameFocused)
                 for (int i = 0; i < io.InputQueueCharacters.Size; ++i) {
                     const ImWchar c = io.InputQueueCharacters[i];

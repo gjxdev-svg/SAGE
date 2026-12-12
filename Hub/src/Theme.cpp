@@ -37,8 +37,11 @@ bool LoadFonts(std::string* problem) {
     ImGuiIO& io = ImGui::GetIO();
     const std::string body = FindFont("DroidSans.ttf");
     const std::string bold = FindFont("Roboto-Medium.ttf");
-    if (!body.empty()) g_body = io.Fonts->AddFontFromFileTTF(body.c_str());
-    if (!bold.empty()) g_bold = io.Fonts->AddFontFromFileTTF(bold.c_str());
+    // Glyph coverage is boosted a little: unhinted grayscale text looks thin and soft next to macOS's own text rendering.
+    ImFontConfig cfg;
+    cfg.RasterizerMultiply = 1.3f;
+    if (!body.empty()) g_body = io.Fonts->AddFontFromFileTTF(body.c_str(), 0.0f, &cfg);
+    if (!bold.empty()) g_bold = io.Fonts->AddFontFromFileTTF(bold.c_str(), 0.0f, &cfg);
     if (!g_body) {
         if (problem) *problem = "Fonts not found (Assets/Fonts/DroidSans.ttf); using the built-in font.";
         g_body = io.Fonts->AddFontDefault();

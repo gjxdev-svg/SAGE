@@ -385,7 +385,7 @@ void HubApp::DrawBanner(float y, float width) {
     if (m_logo) {
         const ImVec2 t0(S(14), y + (h - S(30)) * 0.5f);
         dl->AddRectFilled(t0, ImVec2(t0.x + S(30), t0.y + S(30)), IM_COL32(38, 38, 38, 255), S(7));
-        DrawLogo(ImVec2(S(16), y + (h - icon) * 0.5f), icon);
+        DrawLogo(ImVec2(S(16), y + (h - icon) * 0.5f), icon, true);   // the banner is about the editor build
     }
     else DrawIcon(dl, Icon::Info, ImVec2(S(29), y + h * 0.5f), S(18), Col::Text2);
 
@@ -652,6 +652,7 @@ void HubApp::PageProjects(ImVec2 o, ImVec2 size) {
         ImGui::PushID(order[n]);
         const ImVec2 rmin(base.x, base.y + rowH * float(n)), rmax(rmin.x + rowW, rmin.y + rowH);
         bool rowHover = false;
+        ImGui::SetNextItemAllowOverlap();   // the star, drop-downs and menu button sit on top of the row and must get their own clicks
         const bool rowClick = Hit("##row", rmin, ImVec2(rowW, rowH), &rowHover);
         if (rowHover) cdl->AddRectFilled(rmin, rmax, IM_COL32(30, 30, 30, 255), S(7));
         cdl->AddLine(ImVec2(rmin.x + S(4), rmax.y - 0.5f), ImVec2(rmax.x - S(4), rmax.y - 0.5f), Col::Line);
@@ -749,7 +750,11 @@ void HubApp::PageProjects(ImVec2 o, ImVec2 size) {
         }
         if (rowClick) {
             if (r.exists) openPath = r.path;
-            else ShowMessage("Project not found", "The folder for \"" + r.name + "\" was moved or deleted:\n" + r.path + "\n\nRemove it from the list, or move it back and try again.");
+            else {
+                const std::string gone = r.path;
+                Confirm("Project not found", "The folder for \"" + r.name + "\" was moved or deleted:\n" + gone + "\n\nRemove it from the list? Nothing on disk is touched. If you only moved it, use Add > Add project from disk instead.", "Remove from list",
+                        [this, gone] { m_store.RemoveProject(gone); Notify("Removed from the list."); });
+            }
         }
         ImGui::PopID();
     }

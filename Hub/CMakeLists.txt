@@ -154,7 +154,7 @@ add_custom_command(TARGET SAGEHub POST_BUILD
 # ============================================================================
 #  macOS app bundle
 #    cmake --build Hub/build --target SageHubApp       -> Hub/build/SAGE Hub.app
-#    cmake --build Hub/build --target SageHubInstall   -> also copies it to ~/Applications
+#    cmake --build Hub/build --target SageHubInstall   -> also copies it to /Applications
 #
 #  Inside a bundle SDL_GetBasePath() is Contents/Resources/, and the Hub looks for "Assets/Fonts", "Assets/Hub" (hub_256.png,
 #  logo.png, sage_icon_256.png) and "Samples" relative to it. So everything the Hub needs goes there, and the app does not
@@ -188,14 +188,17 @@ if(APPLE)
         DEPENDS SAGEHub
         VERBATIM)
 
-    # Copies the app to ~/Applications (override with -DSAGE_HUB_INSTALL_DIR=/Applications). Only the old "SAGE Hub.app" at
+    # Copies the app to /Applications (the Applications folder in Finder; override with -DSAGE_HUB_APPS_DIR=...). Only the old "SAGE Hub.app" at
     # that exact path is replaced; nothing else in the folder is touched.
-    set(SAGE_HUB_INSTALL_DIR "$ENV{HOME}/Applications" CACHE PATH "Where SageHubInstall puts SAGE Hub.app")
+    set(SAGE_HUB_APPS_DIR "/Applications" CACHE PATH "Where SageHubInstall puts SAGE Hub.app")
+    # Earlier versions installed to ~/Applications; that copy would show up twice in Spotlight and Launchpad, so it is removed.
     add_custom_target(SageHubInstall
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${SAGE_HUB_INSTALL_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E remove_directory "${SAGE_HUB_INSTALL_DIR}/SAGE Hub.app"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${SAGE_HUB_APP}" "${SAGE_HUB_INSTALL_DIR}/SAGE Hub.app"
-        COMMAND ${CMAKE_COMMAND} -E echo "Installed: ${SAGE_HUB_INSTALL_DIR}/SAGE Hub.app"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "$ENV{HOME}/Applications/SAGE Hub.app"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SAGE_HUB_APPS_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${SAGE_HUB_APPS_DIR}/SAGE Hub.app"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${SAGE_HUB_APP}" "${SAGE_HUB_APPS_DIR}/SAGE Hub.app"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${SAGE_HUB_APP}"
+        COMMAND ${CMAKE_COMMAND} -E echo "Installed: ${SAGE_HUB_APPS_DIR}/SAGE Hub.app"
         COMMENT "Installing SAGE Hub.app"
         DEPENDS SageHubApp
         VERBATIM)

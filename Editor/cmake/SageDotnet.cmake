@@ -108,6 +108,7 @@ function(sage_link_dotnet target)
     target_compile_definitions(${target} PRIVATE
         SAGE_SCRIPT_DIR="${CMAKE_CURRENT_BINARY_DIR}/Scripts"
         SAGE_SCRIPTCORE_SRC="${SAGE_ROOT}/Scripts/SageScriptCore"
+        SAGE_CONTROLS_TARGETS="${SAGE_ROOT}/Scripts/Sage.Controls.targets"   # found even when the app runs from /Applications
         SAGE_DOTNET_ROOT="${SAGE_DOTNET_ROOT}")   # dev fallback; the shipped layout is <exeDir>/dotnet
 
     # Builds SageScriptCore + GameScripts into <build>/Scripts with the BUNDLED SDK (never the system one).

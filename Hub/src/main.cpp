@@ -27,12 +27,14 @@ int main(int argc, char* argv[]) {
     // screenshot after a few frames and quits), --size <w>x<h>.
     std::string startPage, capture, openProject;
     int winW = 1280, winH = 800;
+    float fakeDensity = 1.0f;            // --density 2: draw the way a Retina display does (a 2x pixel window, ImGui at half size)
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--version") { std::printf("%s\n", SAGE_HUB_VERSION); return 0; }
         if (a == "--page" && i + 1 < argc) startPage = argv[++i];
         else if (a == "--open" && i + 1 < argc) openProject = argv[++i];
         else if (a == "--capture" && i + 1 < argc) capture = argv[++i];
+        else if (a == "--density" && i + 1 < argc) fakeDensity = float(std::atof(argv[++i]));
         else if (a == "--size" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &winW, &winH);
     }
 
@@ -43,7 +45,7 @@ int main(int argc, char* argv[]) {
     const float scale = std::max(1.0f, SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()));
     Hub::UI::g_scale = capture.empty() ? scale : 1.0f;
 
-    SDL_Window* window = SDL_CreateWindow("SAGE Hub", int(float(winW) * Hub::UI::g_scale), int(float(winH) * Hub::UI::g_scale),
+    SDL_Window* window = SDL_CreateWindow("SAGE Hub", int(float(winW) * Hub::UI::g_scale * fakeDensity), int(float(winH) * Hub::UI::g_scale * fakeDensity),
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) { std::fprintf(stderr, "Cannot create the window: %s\n", SDL_GetError()); return 1; }
     // Window and Dock icon: the Hub's own logo, from Assets/Hub next to the executable or from the source tree.
@@ -100,6 +102,12 @@ int main(int argc, char* argv[]) {
         }
 
         ImGui_ImplSDL3_NewFrame();
+        if (fakeDensity > 1.0f) {
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(window, &pw, &ph);
+            ImGui::GetIO().DisplaySize = ImVec2(float(pw) / fakeDensity, float(ph) / fakeDensity);
+            ImGui::GetIO().DisplayFramebufferScale = ImVec2(fakeDensity, fakeDensity);
+        }
         ImGui::NewFrame();
         app.Frame();
         ImGui::Render();

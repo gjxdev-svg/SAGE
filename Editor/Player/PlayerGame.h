@@ -134,7 +134,7 @@ public:
         SDL_Window* window = app.GetWindow();
         if (!ps.showCursor) SDL_HideCursor();
         if (ps.confineCursor) SDL_SetWindowMouseGrab(window, true);
-        SDL_StartTextInput(window);   // the in-game text fields need typed characters
+        // Text input stays off until a text field has focus: with it on, macOS shows the accent picker when a key is held.
 
 #ifdef SAGE_PLAYER_DEV
         m_dev = std::make_unique<Sage::DevOverlay>();
@@ -208,6 +208,13 @@ public:
         }
         m_stepRequested = false;
         m_ctx.typedText.clear();   // consumed by the scripts this frame
+        {
+            SDL_Window* window = GetApp().GetWindow();
+            if (m_ctx.textWanted != SDL_TextInputActive(window)) {
+                if (m_ctx.textWanted) SDL_StartTextInput(window); else SDL_StopTextInput(window);
+            }
+            m_ctx.textWanted = false;
+        }
         m_ctx.mouseWheel = 0.0f;
         m_scene->UpdateTransforms();
 

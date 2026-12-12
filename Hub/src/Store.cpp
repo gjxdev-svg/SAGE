@@ -399,7 +399,8 @@ void Store::RemoveInstall(const std::string& path) {
 }
 
 void Store::DetectInstalls() {
-    std::vector<fs::path> candidates;
+    std::vector<fs::path> candidates;     // development builds (next to the Hub, or the build the Hub was configured with)
+    std::vector<fs::path> installed;      // real installs: the app in /Applications and so on
     const fs::path base = BasePath();
     std::error_code ec;
 
@@ -422,16 +423,46 @@ void Store::DetectInstalls() {
         candidates.push_back(PathFromUtf8(hint).parent_path());
     }
 #if defined(__APPLE__)
-    candidates.push_back("/Applications/SAGE.app");
-    if (const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME)) candidates.push_back(fs::path(PathFromUtf8(home)) / "Applications" / "SAGE.app");
+    installed.push_back("/Applications/SAGE.app");
+    if (const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME)) installed.push_back(fs::path(PathFromUtf8(home)) / "Applications" / "SAGE.app");
 #elif defined(_WIN32)
-    candidates.push_back("C:/Program Files/SAGE");
-    if (const char* pf = SDL_getenv("LOCALAPPDATA")) candidates.push_back(fs::path(pf) / "Programs" / "SAGE");
+    installed.push_back("C:/Program Files/SAGE");
+    if (const char* pf = SDL_getenv("LOCALAPPDATA")) installed.push_back(fs::path(pf) / "Programs" / "SAGE");
 #else
-    candidates.push_back("/usr/local/bin");
-    candidates.push_back("/usr/bin");
-    if (const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME)) candidates.push_back(fs::path(PathFromUtf8(home)) / ".local" / "bin");
+    installed.push_back("/usr/local/bin");
+    installed.push_back("/usr/bin");
+    if (const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME)) installed.push_back(fs::path(PathFromUtf8(home)) / ".local" / "bin");
 #endif
+
+    // An installed editor is the one to use. The build folder it was copied from is only listed when nothing is installed,
+    // otherwise the same editor shows up twice.
+    bool anyInstalled = false;
+    for (const fs::path& c : installed) if (!ResolveEditorExe(c).empty()) { anyInstalled = true; break; }
+    bool pruned = false;
+    if (anyInstalled) {
+        // Development-build entries remembered from earlier runs would list the same editor a second time.
+        std::vector<std::string> devKeys;
+        for (const fs::path& c : candidates) {
+            const fs::path exe = ResolveEditorExe(c);
+            if (!exe.empty()) devKeys.push_back(CanonKey(exe));
+        }
+        const std::string keep = [&] {
+            for (const fs::path& c : installed) { const fs::path exe = ResolveEditorExe(c); if (!exe.empty()) return CanonKey(exe); }
+            return std::string();
+        }();
+        for (size_t i = installs.size(); i-- > 0;) {
+            const std::string& k = installs[i].path;
+            if (k != keep && std::find(devKeys.begin(), devKeys.end(), k) != devKeys.end()) {
+                if (settings.defaultEditor == k) settings.defaultEditor.clear();
+                for (auto& [pp, m] : m_meta) if (m.editor == k) m.editor.clear();
+                installs.erase(installs.begin() + long(i));
+                pruned = true;
+            }
+        }
+        if (pruned && settings.defaultEditor.empty() && !installs.empty()) settings.defaultEditor = installs.front().path;
+    }
+    if (anyInstalled) candidates = installed;
+    else candidates.insert(candidates.end(), installed.begin(), installed.end());
 
     bool changed = false;
     for (const fs::path& c : candidates) {
@@ -445,7 +476,7 @@ void Store::DetectInstalls() {
         installs.push_back(e);
         changed = true;
     }
-    if (changed) {
+    if (changed || pruned) {
         if (settings.defaultEditor.empty() && !installs.empty()) settings.defaultEditor = installs.front().path;
         Save();
     }

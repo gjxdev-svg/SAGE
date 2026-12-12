@@ -1,3 +1,5 @@
+#include <chrono>
+#include <thread>
 #include "Tests/TestFramework.h"
 
 #include "Audio/AudioEngine.h"
@@ -82,6 +84,37 @@ TEST(Audio_NonLoopingVoiceFinishes) {
         float playing = 1.0f;
         CHECK(!audio.VoiceOp(voice, VoiceOpKind::IsPlaying, 0, 0, &playing) || playing < 0.5f);
     }
+    audio.StopAll();
+    std::filesystem::remove_all(dir);
+}
+
+TEST(Audio_FinishedVoicesAreNotRestartedByPauseAll) {
+    // The editor calls PauseAll(false) every frame. A sound that has played to its end must be freed, not rewound.
+    AudioEngine& audio = AudioEngine::Get();
+    audio.Init();
+    const auto dir = std::filesystem::temp_directory_path() / "sage_audio_test4";
+    WriteTestWav(dir, "short.wav", 0.15f);
+    audio.SetAssetRoot(dir);
+    audio.StopAll();
+
+    CHECK(audio.Play("short", 0.5f, 1.0f, 0.0f, false, AudioBus::Effects) != 0);
+    for (int i = 0; i < 20; ++i) {
+        audio.PauseAll(false);
+        audio.Update(0.05f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));   // a real device advances with the clock
+    }
+    CHECK(audio.ActiveVoices() == 0);
+
+    // A real pause still holds a voice and lets it go on afterwards.
+    const uint32_t v = audio.Play("short", 0.5f, 1.0f, 0.0f, true, AudioBus::Effects);
+    audio.PauseAll(true);
+    float playing = 1.0f;
+    audio.VoiceOp(v, VoiceOpKind::IsPlaying, 0, 0, &playing);
+    CHECK(playing < 0.5f);
+    audio.PauseAll(false);
+    audio.VoiceOp(v, VoiceOpKind::IsPlaying, 0, 0, &playing);
+    CHECK(playing > 0.5f);
+
     audio.StopAll();
     std::filesystem::remove_all(dir);
 }

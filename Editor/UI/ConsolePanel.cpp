@@ -73,6 +73,8 @@ namespace Sage {
     }
 
     ConsoleLog::ConsoleLog() {
+        m_model.hideEngineMessages = true;
+        m_filter.engineMessages = false;   // the Console is about the game; the engine's startup chatter is one checkbox away
         CaptureEngineMessages();
         Capture& capture = TheCapture();
         std::lock_guard<std::mutex> lock(capture.mutex);
@@ -143,6 +145,7 @@ namespace Sage {
         doc["showInfo"] = m_filter.info;
         doc["showWarn"] = m_filter.warn;
         doc["showError"] = m_filter.error;
+        doc["showEngine"] = m_filter.engineMessages;
         doc["hiddenSources"] = std::vector<std::string>(m_filter.hiddenSources.begin(), m_filter.hiddenSources.end());
         const std::filesystem::path file = m_storage / "console_settings.json";
         const std::filesystem::path temp = m_storage / "console_settings.json.tmp";
@@ -171,6 +174,8 @@ namespace Sage {
         m_filter.info = doc.value("showInfo", true);
         m_filter.warn = doc.value("showWarn", true);
         m_filter.error = doc.value("showError", true);
+        m_filter.engineMessages = doc.value("showEngine", false);
+        m_model.hideEngineMessages = !m_filter.engineMessages;
         m_filter.hiddenSources.clear();
         if (doc.contains("hiddenSources") && doc["hiddenSources"].is_array())
             for (const auto& s : doc["hiddenSources"]) if (s.is_string()) m_filter.hiddenSources.insert(s.get<std::string>());
@@ -234,6 +239,8 @@ namespace Sage {
         if (ImGui::BeginPopup("console_options")) {
             changed |= ImGui::Checkbox("Collapse repeated messages", &m_model.collapse);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Identical messages in a row share one line with a counter.\nApplies to messages that arrive after you change it.");
+            changed |= ImGui::Checkbox("Show engine messages", &m_filter.engineMessages);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Startup and housekeeping lines (renderer, audio, script host, build progress).\nWarnings and errors are always shown.");
             changed |= ImGui::Checkbox("Timestamps", &m_timestamps);
             changed |= ImGui::Checkbox("Auto-scroll", &m_autoScroll);
             changed |= ImGui::Checkbox("Clear on Play", &m_clearOnPlay);
@@ -269,6 +276,7 @@ namespace Sage {
         m_filter.search = m_search;
         ImGui::Separator();
 
+        m_model.hideEngineMessages = !m_filter.engineMessages;
         if (changed) m_settingsDirty = true;
 
         // the detail pane: the full text, the stack trace and the place of the one selected row
@@ -286,10 +294,14 @@ namespace Sage {
             ImDrawList* draw = ImGui::GetWindowDrawList();
             const float lineHeight = ImGui::GetTextLineHeight();
             const float unit = ImGui::CalcTextSize("0").x;
-            const float timeAt = unit * 1.6f;
-            const float sourceAt = timeAt + (m_timestamps ? unit * 9.0f : 0.0f);
-            const float textAt = sourceAt + unit * 9.0f;
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 1.0f));
+            // columns: [bar] time  source  message. The source column fits the longest source name, so nothing runs into the text.
+            float sourceWidth = unit * 6.0f;
+            for (const std::string& source : m_model.Sources()) sourceWidth = std::max(sourceWidth, ImGui::CalcTextSize(source.c_str()).x);
+            const float rowPad = std::max(3.0f, lineHeight * 0.22f);
+            const float timeAt = unit * 2.4f;
+            const float sourceAt = timeAt + (m_timestamps ? ImGui::CalcTextSize("00:00:00").x + unit * 2.0f : 0.0f);
+            const float textAt = sourceAt + sourceWidth + unit * 2.0f;
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 2.0f));
             const ImGuiIO& io = ImGui::GetIO();
 
             m_model.Visit([&](const ConsoleRow& row) {
@@ -305,7 +317,7 @@ namespace Sage {
                 const float width = std::max(ImGui::GetContentRegionAvail().x, textAt + unit * 30.0f);
                 const float wrap = width - textAt - countWidth - placeWidth - unit;
                 // long messages wrap, so the whole text of an error can be read without scrolling sideways
-                const float height = ImGui::CalcTextSize(e.text.c_str(), nullptr, false, wrap).y + 4.0f;
+                const float height = ImGui::CalcTextSize(e.text.c_str(), nullptr, false, wrap).y + rowPad * 2.0f;
 
                 const ImVec2 p = ImGui::GetCursorScreenPos();
                 ImGui::PushID(static_cast<int>(row.id & 0x7fffffff));
@@ -333,7 +345,7 @@ namespace Sage {
                     if (m_selected.count(row.id))   draw->AddRectFilled(p, q, IM_COL32(70, 120, 220, 70));
                     else if (hovered)               draw->AddRectFilled(p, q, IM_COL32(255, 255, 255, 14));
                     draw->AddRectFilled(p, ImVec2(p.x + 3.0f, q.y), LevelColor(e.level));
-                    const float y = p.y + 2.0f;
+                    const float y = p.y + rowPad;
                     if (m_timestamps) draw->AddText(ImVec2(p.x + timeAt, y), IM_COL32(112, 116, 126, 255), e.clock.substr(0, 8).c_str());
                     draw->AddText(ImVec2(p.x + sourceAt, y), IM_COL32(130, 136, 150, 255), e.source.c_str());
                     draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + textAt, y), LevelColor(e.level),
@@ -346,8 +358,8 @@ namespace Sage {
                     }
                     if (count[0]) {
                         const ImVec2 size = ImGui::CalcTextSize(count);
-                        const ImVec2 a(q.x - size.x - unit * 1.4f, p.y + 1.0f);
-                        draw->AddRectFilled(a, ImVec2(q.x - unit * 0.3f, p.y + lineHeight + 3.0f), IM_COL32(62, 66, 78, 255), 6.0f);
+                        const ImVec2 a(q.x - size.x - unit * 1.4f, p.y + rowPad - 1.0f);
+                        draw->AddRectFilled(a, ImVec2(q.x - unit * 0.3f, p.y + rowPad + lineHeight + 1.0f), IM_COL32(62, 66, 78, 255), 6.0f);
                         draw->AddText(ImVec2(a.x + unit * 0.55f, y), IM_COL32(235, 235, 240, 255), count);
                     }
                 }

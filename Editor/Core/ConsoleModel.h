@@ -15,6 +15,7 @@
 
 #include "Core/Log.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -50,6 +51,9 @@ struct ConsoleRow {
 
 struct ConsoleFilter {
     bool                  info = true, warn = true, error = true;
+    // The engine's own startup and housekeeping messages (renderer, audio, script host, build progress). Warnings and errors
+    // are always shown; the Console panel turns this off by default so the log is about the game.
+    bool                  engineMessages = true;
     std::set<std::string> hiddenSources;
     std::string           search;       // case-insensitive, matches source + text + detail
 };
@@ -85,6 +89,8 @@ public:
     void Clear();
 
     ConsoleCounts            Counts() const;
+    // Counts() and Latest() leave out the engine's own information messages while this is set (the Console panel mirrors its checkbox here).
+    std::atomic<bool>        hideEngineMessages{ false };
     std::vector<std::string> Sources() const;
     size_t                   Size() const;
     // Newest row's level / text (the status bar shows it).
@@ -97,6 +103,8 @@ public:
     bool Find(uint64_t id, ConsoleRow& out) const;
 
     static bool        Matches(const ConsoleRow& row, const ConsoleFilter& filter);
+    // An information message the engine wrote about itself (not a game script's Print).
+    static bool        IsEngineMessage(const LogEntry& entry);
     static std::string FormatRow(const ConsoleRow& row, bool withTime, bool withDetail);
     // The last errors and warnings plus the counts: what the user pastes into a bug report.
     std::string        BugReport(const std::string& note, size_t maxEntries = 20) const;

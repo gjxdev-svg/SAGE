@@ -8,7 +8,7 @@ straight in the editor. C++20, SDL3 + Dear ImGui + nlohmann/json + stb from `Lib
     cmake -S Hub -B Hub/build
     cmake --build Hub/build
     # macOS app bundle:  cmake --build Hub/build --target SageHubApp       -> Hub/build/SAGE Hub.app
-    # and install it:    cmake --build Hub/build --target SageHubInstall   -> ~/Applications/SAGE Hub.app
+    # and install it:    cmake --build Hub/build --target SageHubInstall   -> /Applications/SAGE Hub.app
 
 The app is self-contained: fonts, icons, logo and samples are copied into `Contents/Resources/`, so it keeps working when
 moved or installed. It still finds the editor through the path saved in `hub.json`, then `Editor/build` (`SAGE.app` or

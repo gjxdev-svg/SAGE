@@ -489,13 +489,17 @@ if(APPLE)
         DEPENDS MyEngine
         VERBATIM)
 
-    # `cmake --build build --target SageEditorInstall` copies the app to ~/Applications so it opens with a double click
-    set(SAGE_EDITOR_INSTALL_DIR "$ENV{HOME}/Applications" CACHE PATH "Where SageEditorInstall puts SAGE.app")
+    # `cmake --build build --target SageEditorInstall` copies the app to /Applications (the Applications folder in Finder) so it opens with a double click
+    set(SAGE_EDITOR_APPS_DIR "/Applications" CACHE PATH "Where SageEditorInstall puts SAGE.app")
+    # Earlier versions installed to ~/Applications; that copy would show up twice in Spotlight and Launchpad, so it is removed.
     add_custom_target(SageEditorInstall
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${SAGE_EDITOR_INSTALL_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E remove_directory "${SAGE_EDITOR_INSTALL_DIR}/SAGE.app"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app" "${SAGE_EDITOR_INSTALL_DIR}/SAGE.app"
-        COMMAND ${CMAKE_COMMAND} -E echo "Installed: ${SAGE_EDITOR_INSTALL_DIR}/SAGE.app"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "$ENV{HOME}/Applications/SAGE.app"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SAGE_EDITOR_APPS_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${SAGE_EDITOR_APPS_DIR}/SAGE.app"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app" "${SAGE_EDITOR_APPS_DIR}/SAGE.app"
+        # one editor on the Mac: the copy in the build folder is only the source of the install, so it is removed again
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/SAGE.app"
+        COMMAND ${CMAKE_COMMAND} -E echo "Installed: ${SAGE_EDITOR_APPS_DIR}/SAGE.app"
         COMMENT "Installing SAGE.app"
         DEPENDS SageMacApp
         VERBATIM)
