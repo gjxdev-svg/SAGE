@@ -1,0 +1,172 @@
+name: Players
+
+# Builds the game player (SagePlayerKit) in Release on every platform and Linux distribution we claim to support,
+# runs the unit tests, and uploads the kits as CI artifacts. It does NOT touch Releases: the release (SAGE-Windows.zip,
+# SAGE-macOS.zip, SAGE-Linux.zip) is made only by build.yml. Download a "PlayerKit-<platform>" artifact and copy it to
+# <editor build>/PlayerKit/<platform>/ to export games for that platform from any machine.
+#
+# A distribution is only listed as supported in README.md once its job here is green.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, Editor ]
+    paths: [ 'Editor/**', 'Scripts/**', 'Samples/Emberfall/**', '.github/**' ]
+
+env:
+  SLANG_VERSION: "2026.22"
+
+jobs:
+  linux:
+    name: Linux (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "ubuntu:22.04",     family: apt }
+          - { image: "ubuntu:24.04",     family: apt }
+          - { image: "debian:12",        family: apt }
+          - { image: "fedora:41",        family: dnf }
+          - { image: "archlinux:latest", family: pacman }
+    steps:
+      - name: Packages (apt)
+        if: matrix.family == 'apt'
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential cmake ninja-build clang pkg-config git curl unzip xz-utils ca-certificates libicu-dev \
+            libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+            libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev libwayland-dev libdecor-0-dev
+
+      - name: Packages (dnf)
+        if: matrix.family == 'dnf'
+        run: |
+          dnf install -y gcc-c++ cmake ninja-build clang pkgconf-pkg-config git curl unzip tar gzip xz which libicu \
+            alsa-lib-devel pulseaudio-libs-devel libX11-devel libXext-devel libXrandr-devel libXcursor-devel \
+            libXfixes-devel libXi-devel libXScrnSaver-devel libXtst-devel libxkbcommon-devel libdrm-devel \
+            mesa-libgbm-devel mesa-libGL-devel mesa-libEGL-devel dbus-devel systemd-devel wayland-devel libdecor-devel
+
+      - name: Packages (pacman)
+        if: matrix.family == 'pacman'
+        run: |
+          pacman -Syu --noconfirm base-devel cmake ninja clang git curl unzip icu alsa-lib libpulse libx11 libxext libxrandr \
+            libxcursor libxfixes libxi libxss libxtst libxkbcommon libdrm mesa libdecor wayland dbus
+
+      - uses: actions/checkout@v4
+
+      - name: Slang
+        run: |
+          mkdir -p Library/Tools/slang
+          curl -L --fail -o slang.tar.gz "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-linux-x86_64.tar.gz"
+          tar -xzf slang.tar.gz -C Library/Tools/slang
+          chmod +x Library/Tools/slang/bin/slangc
+
+      - name: Configure
+        run: >
+          cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DSAGE_BUNDLE_DOTNET_SDK=OFF
+
+      - name: Build the player kit
+        run: cmake --build build --target SagePlayerKit --parallel
+
+      - name: Unit tests
+        run: cmake --build build --target SageTests --parallel && ctest --test-dir build --output-on-failure
+
+      - name: Players start
+        run: |
+          ./build/PlayerKit/linux-x64/SagePlayer --version
+          ./build/PlayerKit/linux-x64/SagePlayerDev --version
+          # the release player must not contain Dear ImGui. Look for Dear ImGui's own symbols (ImGui::, ImDrawList ...):
+          # the stub class "ImGuiRenderer" is part of the release player and, on older compilers (clang 14), leaves
+          # harmless template names such as default_delete<ImGuiRenderer> behind, so a plain "imgui" search is a false alarm.
+          if nm -C build/PlayerKit/linux-x64/SagePlayer | grep -E '(^|[^A-Za-z])(ImGui::|ImDrawList|ImGuiContext|ImGuiIO|ImGui_Impl)'; then echo "Dear ImGui found in the release player"; exit 1; fi
+          if strings build/PlayerKit/linux-x64/SagePlayer | grep -q 'Dear ImGui'; then echo "Dear ImGui text found in the release player"; exit 1; fi
+
+      - name: Name the artifact
+        run: echo "ARTIFACT=PlayerKit-linux-x64-$(echo '${{ matrix.image }}' | tr ':/' '--')" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: build/PlayerKit/linux-x64
+          retention-days: 14
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain || true
+      - name: Slang
+        run: |
+          mkdir -p Library/Tools/slang
+          curl -L --fail -o slang.tar.gz "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-macos-aarch64.tar.gz"
+          tar -xzf slang.tar.gz -C Library/Tools/slang
+          chmod +x Library/Tools/slang/bin/slangc
+      - run: cmake -S Editor -B build -DCMAKE_BUILD_TYPE=Release -DSAGE_BUNDLE_DOTNET_SDK=OFF
+      - run: cmake --build build --target SagePlayerKit SageTests --parallel
+      - run: ctest --test-dir build --output-on-failure
+      - run: ./build/PlayerKit/macos-arm64/SagePlayer --version
+      - uses: actions/upload-artifact@v4
+        with: { name: PlayerKit-macos-arm64, path: build/PlayerKit/macos-arm64, retention-days: 14 }
+
+  windows:
+    name: Windows
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Slang
+        shell: bash
+        run: |
+          mkdir -p Library/Tools/slang
+          curl -L --fail -o slang.zip "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-windows-x86_64.zip"
+          7z x slang.zip -oLibrary/Tools/slang -y
+      - run: >
+          cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSAGE_BUNDLE_DOTNET_SDK=OFF
+      - run: cmake --build build --target SagePlayerKit SageTests --parallel
+      - run: ctest --test-dir build --output-on-failure
+      - run: build/PlayerKit/windows-x64/SagePlayer.exe --version
+      - uses: actions/upload-artifact@v4
+        with: { name: PlayerKit-windows-x64, path: build/PlayerKit/windows-x64, retention-days: 14 }
+
+      # ---- Emberfall, ready to play --------------------------------------------------------------------------------
+      # Compiles the sample's C# scripts with the SDK the build already downloaded, then packs the game exactly like
+      # File > Build Game does. Download "Emberfall-windows-x64", unzip, run Emberfall.exe.
+      - name: Compile the Emberfall scripts
+        shell: bash
+        run: |
+          rm -rf stage && mkdir -p stage
+          cp -R Samples/Emberfall stage/Emberfall
+          # machine-specific files the editor rewrites on every open
+          rm -rf stage/Emberfall/Library stage/Emberfall/Scripts/obj stage/Emberfall/Scripts/bin stage/Emberfall/Scripts/Sage.user.props stage/Emberfall/global.json
+          export DOTNET_ROOT="$(cygpath -m "$PWD/Library/Tools/dotnet")" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+          Library/Tools/dotnet/dotnet.exe build stage/Emberfall/Scripts/GameScripts.csproj -c Release -o stage/gamedll --nologo \
+            -p:SageScriptCoreDll="$(cygpath -m "$PWD/build/Scripts/SageScriptCore.dll")" \
+            -p:SageControlsTargets="$(cygpath -m "$PWD/Scripts/Sage.Controls.targets")"
+          ls -l stage/gamedll
+
+      - name: Pack Emberfall
+        shell: bash
+        run: |
+          bash .github/scripts/package-game.sh build/PlayerKit/windows-x64 stage/Emberfall stage/gamedll/GameScripts.dll dist Emberfall .exe
+          printf 'Emberfall (made with the SAGE engine)\r\n\r\nRun Emberfall.exe.\r\nNeeds Windows 10/11 64-bit and a Vulkan-capable graphics driver (any recent NVIDIA, AMD or Intel driver).\r\nIf Windows SmartScreen warns about an unknown publisher: More info > Run anyway (the build is not code-signed yet).\r\n' > dist/Emberfall/README.txt
+          dist/Emberfall/Emberfall.exe --version
+
+      - uses: actions/upload-artifact@v4
+        with: { name: Emberfall-windows-x64, path: dist/Emberfall, retention-days: 14 }
+
+  # Runs Emberfall's real scripts on the real script runtime with a fake engine underneath (no GPU): beats all three
+  # stages and clicks every button on the "Level beat!" screen. Fails if a stage-clear screen is missing or invisible.
+  emberfall-scripts:
+    name: Emberfall scripts (headless)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - run: sh Samples/Emberfall/Tests/run_all.sh

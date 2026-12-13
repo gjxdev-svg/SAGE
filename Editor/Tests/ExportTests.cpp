@@ -47,6 +47,82 @@ namespace {
     };
 }
 
+TEST(Export_WindowsPackage) {
+    Fixture f("sage_export_windows");
+    const fs::path kit = f.root / "kit" / "windows-x64";
+    Put(kit / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer.exe\", \"playerDev\": \"SagePlayerDev.exe\" }");
+    Put(kit / "SagePlayer.exe", "release-win"); Put(kit / "SagePlayerDev.exe", "dev-win"); Put(kit / "Shaders" / "Sprite.spv");
+    ExportOptions o = f.Options("windows-x64", false);
+    o.kitDir = kit;
+    ExportResult r = GameExporter::Export(o);
+    CHECK(r.ok);
+    const fs::path pkg = f.out / "My Game";
+    CHECK(fs::exists(pkg / "My Game.exe"));
+    CHECK(!fs::exists(pkg / "SagePlayer.exe") && !fs::exists(pkg / "SagePlayerDev.exe") && !fs::exists(pkg / "kit.json"));
+    CHECK(fs::exists(pkg / "Shaders" / "Sprite.spv") && fs::exists(pkg / "Game" / "project.sage"));
+    CHECK(!fs::exists(pkg / "Info.plist") && !fs::exists(pkg / "Contents"));
+    std::ifstream in(pkg / "My Game.exe"); std::string s; in >> s;
+    CHECK(s == "release-win");
+    o.development = true;
+    CHECK(GameExporter::Export(o).ok);
+    std::ifstream in2(pkg / "My Game.exe"); std::string s2; in2 >> s2;
+    CHECK(s2 == "dev-win");
+    // a Linux kit must not be passed off as a Windows one
+    o.kitDir = f.kit; o.development = false;
+    ExportResult bad = GameExporter::Export(o);
+    CHECK(!bad.ok && bad.error.find("not a Windows player kit") != std::string::npos);
+}
+
+TEST(Export_WindowsReservedNames) {
+    CHECK(GameExporter::SafeName("Con") == "Con_");
+    CHECK(GameExporter::SafeName("nul") == "nul_");
+    CHECK(GameExporter::SafeName("COM3") == "COM3_");
+    CHECK(GameExporter::SafeName("Lpt9.demo") == "Lpt9.demo_");
+    CHECK(GameExporter::SafeName("Console") == "Console");
+    CHECK(GameExporter::SafeName("COM10") == "COM10");
+}
+
+TEST(Export_InstallKitAddsAPlatform) {
+    Fixture f("sage_export_installkit");
+    const fs::path download = f.root / "download" / "PlayerKit-windows-x64";
+    Put(download / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer.exe\", \"playerDev\": \"SagePlayerDev.exe\" }");
+    Put(download / "SagePlayer.exe"); Put(download / "SagePlayerDev.exe"); Put(download / "Shaders" / "Sprite.spv");
+    const fs::path root = f.root / "userkits";
+    std::string error;
+    // the kit folder itself, and the folder that holds it
+    CHECK(GameExporter::InstallKit(download, root, error) == "windows-x64");
+    CHECK(fs::exists(root / "windows-x64" / "Shaders" / "Sprite.spv"));
+    fs::remove_all(root);
+    CHECK(GameExporter::InstallKit(f.root / "download", root, error) == "windows-x64");
+    auto list = GameExporter::Platforms({ root });
+    for (const auto& p : list) CHECK(p.available == (p.id == "windows-x64"));
+    // installing again replaces the old copy
+    Put(root / "windows-x64" / "stale.txt");
+    CHECK(GameExporter::InstallKit(download, root, error) == "windows-x64");
+    CHECK(!fs::exists(root / "windows-x64" / "stale.txt"));
+    CHECK(!fs::exists(root / "windows-x64.installing"));
+}
+
+TEST(Export_InstallKitRejectsBadKits) {
+    Fixture f("sage_export_badkit");
+    const fs::path root = f.root / "userkits";
+    std::string error;
+    CHECK(GameExporter::InstallKit(f.root / "out", root, error).empty() && !error.empty());           // no kit.json
+    const fs::path odd = f.root / "odd";
+    Put(odd / "kit.json", "{ \"platform\": \"../evil\", \"player\": \"P\", \"playerDev\": \"D\" }");
+    Put(odd / "P"); Put(odd / "D");
+    CHECK(GameExporter::InstallKit(odd, root, error).empty() && error.find("unknown platform") != std::string::npos);
+    const fs::path half = f.root / "half";
+    Put(half / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer.exe\", \"playerDev\": \"SagePlayerDev.exe\" }");
+    Put(half / "SagePlayer.exe");
+    CHECK(GameExporter::InstallKit(half, root, error).empty() && error.find("incomplete") != std::string::npos);
+    const fs::path notExe = f.root / "notexe";
+    Put(notExe / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer\", \"playerDev\": \"SagePlayerDev\" }");
+    Put(notExe / "SagePlayer"); Put(notExe / "SagePlayerDev");
+    CHECK(GameExporter::InstallKit(notExe, root, error).empty() && error.find(".exe") != std::string::npos);
+    CHECK(!fs::exists(root / "windows-x64"));
+}
+
 TEST(Export_NamesAreSafe) {
     CHECK(GameExporter::SafeName("My: Game?") == "My Game");
     CHECK(GameExporter::SafeName("  ..  ") == "Game");
