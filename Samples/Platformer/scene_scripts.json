@@ -1,0 +1,17 @@
+{
+  "format": "sage.attachments",
+  "objects": [
+    {
+      "name": "Empty",
+      "script": "MoveAD"
+    },
+    {
+      "fields": {
+        "Config": "Config/Game"
+      },
+      "name": "Game",
+      "script": "Game"
+    }
+  ],
+  "spawned": []
+}

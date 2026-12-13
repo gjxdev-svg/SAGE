@@ -1,0 +1,33 @@
+# SAGE input actions. Edit them in the engine (Window > Input Actions) or right here.
+# In scripts: if (Actions.Jump.Pressed) ... ; float x = Actions.Move.Value;
+#
+#   Name = input, input                  Button: any one of the inputs
+#   Name = Ctrl+S                        Keys held together
+#   Name (Axis) = -A, +D                 A value from -1 to 1
+#   Name (2D) = Up:W, Down:S, Left:A     A Vector2
+#   Name (3D) = Forward:W, Backward:S    A Vector3
+#
+# Comment lines directly above an action become its hover description.
+
+[Gameplay]
+
+# Move left and right.
+Move (Axis) = -A, +D, -Left, +Right, Pad:LeftStickX, -Pad:DpadLeft, +Pad:DpadRight
+
+# Jump.
+Jump = Space, W, Up, Pad:South
+
+# Restart the level.
+Restart = R, Pad:Start
+
+# Show or hide collision outlines.
+ShowColliders = F1
+
+# Drop a shower of crates.
+CrateRain = F2
+
+# Hide or show the little pet.
+TogglePet = F4
+
+# Low gravity on / off.
+LowGravity = F5

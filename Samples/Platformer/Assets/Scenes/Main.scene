@@ -1,0 +1,66 @@
+{
+  "entities": [
+    {
+      "components": {
+        "Name": {
+          "value": "Empty"
+        },
+        "Script": {
+          "className": "MoveAD",
+          "fields": ""
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "guid": "39673a0657800be48cad913c2cbb3f22"
+    },
+    {
+      "components": {
+        "Name": {
+          "value": "Game"
+        },
+        "Script": {
+          "className": "Game",
+          "fields": "{\"Config\":\"Config/Game\"}"
+        },
+        "Transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "guid": "f0469d835162492356117170d7c4c0a9"
+    }
+  ],
+  "format": "sage.scene",
+  "version": 1
+}
