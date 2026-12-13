@@ -9,7 +9,100 @@ env:
   SLANG_VERSION: "2026.22"
 
 jobs:
+  # ---- step 1: the game player for every system --------------------------------------------------------------------
+  # A player is a native program, so each one is built on its own system. Each job here builds only the player kit
+  # (SagePlayerKit: players + shaders + .NET runtime + script core) and uploads it as kit-<platform>. The "build" job below
+  # then puts all three kits into every editor download, so File > Build Game can export to Windows, macOS and Linux
+  # from whichever system the editor runs on, with nothing to add by hand.
+  kits:
+    name: Player kit (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS,   os: macos-latest,  slang_asset: macos-aarch64.tar.gz, kit: macos-arm64 }
+          - { name: Linux,   os: ubuntu-22.04,  slang_asset: linux-x86_64.tar.gz,  kit: linux-x64 }
+          - { name: Windows, os: windows-2022,  slang_asset: windows-x86_64.zip,   kit: windows-x64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang pkg-config \
+            libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+            libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev libwayland-dev libdecor-0-dev
+
+      - name: Metal toolchain (macOS)
+        if: runner.os == 'macOS'
+        run: xcodebuild -downloadComponent MetalToolchain || true
+
+      - name: Developer prompt (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Download Slang (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p Library/Tools/slang
+          curl -L --fail -o slang.tar.gz \
+            "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-${{ matrix.slang_asset }}"
+          tar -xzf slang.tar.gz -C Library/Tools/slang
+          chmod +x Library/Tools/slang/bin/slangc
+
+      - name: Download Slang (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p Library/Tools/slang
+          curl -L --fail -o slang.zip \
+            "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-${{ matrix.slang_asset }}"
+          7z x slang.zip -oLibrary/Tools/slang -y
+
+      # same compilers and flags as the "Players" workflow; the kit holds the .NET runtime only (no SDK)
+      - name: Configure (macOS)
+        if: runner.os == 'macOS'
+        run: cmake -S Editor -B build -DCMAKE_BUILD_TYPE=Release -DSAGE_BUNDLE_DOTNET_SDK=OFF
+
+      - name: Configure (Linux, Clang)
+        if: runner.os == 'Linux'
+        run: >
+          cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DSAGE_BUNDLE_DOTNET_SDK=OFF
+
+      - name: Configure (Windows, clang-cl)
+        if: runner.os == 'Windows'
+        run: >
+          cmake -S Editor -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSAGE_BUNDLE_DOTNET_SDK=OFF
+
+      - name: Build the player kit
+        run: cmake --build build --target SagePlayerKit --parallel
+
+      - name: Check the kit
+        shell: bash
+        run: |
+          ls -l build/PlayerKit/${{ matrix.kit }}
+          test -f build/PlayerKit/${{ matrix.kit }}/kit.json
+
+      # a tar keeps the executable bits and symlinks that a plain artifact upload would drop
+      - name: Pack the kit
+        shell: bash
+        run: tar -cf kit.tar -C build/PlayerKit/${{ matrix.kit }} .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kit-${{ matrix.kit }}
+          path: kit.tar
+          retention-days: 14
+
+  # ---- step 2: the editor downloads (each one carries all the kits) ------------------------------------------------
   build:
+    needs: kits
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -121,6 +214,29 @@ jobs:
             cmake --build hub-build --parallel
           fi
 
+      # ---- the other systems' player kits (built by the "kits" job) -------------------------------------------------
+      - name: Get the player kits of all systems
+        uses: actions/download-artifact@v4
+        with:
+          pattern: kit-*
+          path: kits-download
+
+      - name: Unpack the player kits
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf all-kits && mkdir -p all-kits
+          for d in kits-download/kit-*; do
+            id="${d##*/kit-}"
+            mkdir -p "all-kits/$id"
+            tar -xf "$d/kit.tar" -C "all-kits/$id"
+            test -f "all-kits/$id/kit.json" || { echo "kit $id has no kit.json"; exit 1; }
+          done
+          # a download must hold macOS, Windows and Linux players
+          for id in macos-arm64 windows-x64 linux-x64; do test -d "all-kits/$id" || { echo "missing kit $id"; exit 1; }; done
+          find all-kits -type f \( -name SagePlayer -o -name SagePlayerDev -o -name dotnet \) -exec chmod +x {} +
+          ls all-kits
+
       # ---- the download ------------------------------------------------------------------------------------------
       # SAGE-<Platform>.zip holds exactly three things and nothing else:
       #   SAGE Hub      the Hub (compiled)
@@ -151,7 +267,14 @@ jobs:
           if [ -d stage/editor/Scripts ]; then cp Scripts/Sage.Controls.targets stage/editor/Scripts/; fi
           mkdir -p stage/editor/ScriptCoreSource && cp -R Scripts/SageScriptCore/. stage/editor/ScriptCoreSource/
           rm -rf stage/editor/ScriptCoreSource/obj stage/editor/ScriptCoreSource/bin
-          if [ -d build/PlayerKit ]; then cp -R build/PlayerKit stage/editor/PlayerKit;    fi   # File > Build Game
+          if [ -d build/PlayerKit ]; then cp -R build/PlayerKit stage/editor/PlayerKit;    fi   # File > Build Game: this system's kit
+          # ... plus the kits of the other systems, so Build Game offers Windows, macOS and Linux with nothing to add
+          mkdir -p stage/editor/PlayerKit
+          for k in all-kits/*; do
+            id="$(basename "$k")"
+            if [ ! -d "stage/editor/PlayerKit/$id" ]; then cp -R "$k" "stage/editor/PlayerKit/$id"; fi
+          done
+          ls stage/editor/PlayerKit
           if [ -f build/MyEngine.exe ]; then cp build/MyEngine.exe stage/editor/; else cp build/MyEngine stage/editor/; fi
 
           # ---- the Hub's files ----

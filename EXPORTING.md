@@ -30,10 +30,15 @@ Name, version, company and bundle id come from `Window > Player Settings`.
 
 ## Which platforms can I export to?
 
-A platform is selectable once its player exists on disk under `PlayerKit/<platform>/` in the editor's build folder.
-`cmake --build build` makes the kit for the machine you are on (`SagePlayerKit` target), so a Mac builds the macOS kit.
-Kits for the other systems come from the `Players` GitHub Action: run it, download `PlayerKit-windows-x64` (or the
-Linux one), and copy its contents to `build/PlayerKit/windows-x64/`. Then Windows shows up in the Platform list on your Mac.
+A platform is selectable once its player kit exists on disk under `PlayerKit/<platform>/` next to the editor.
+The downloads from the `Build` workflow (`SAGE-Windows.zip`, `SAGE-macOS.zip`, `SAGE-Linux.zip`) already carry the kits for
+macOS (Apple silicon), Windows (64-bit) and Linux (x86-64), so File > Build Game offers all three from whichever system
+you run the editor on, with nothing to add. The `kits` job of `build.yml` builds each player on its own system.
+
+Only when you build the editor yourself: `cmake --build build` makes the kit for the machine you are on (`SagePlayerKit`
+target). For the other systems run the `Players` GitHub Action, download and unzip `PlayerKit-windows-x64` (or the Linux
+one) and press **Add player kit...** in `File > Build Game...`; the editor keeps a copy in its per-user folder.
+Copying the folder to `build/PlayerKit/windows-x64/` by hand also works.
 
 ## Icon, splash screen and window title
 

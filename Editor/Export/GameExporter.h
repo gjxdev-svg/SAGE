@@ -86,6 +86,56 @@ public:
         return out;
     }
 
+    // Adds a player kit built elsewhere (for example the PlayerKit-windows-x64 download of the Players workflow) to
+    // 'kitRoot'/<platform>/, which is where Platforms() looks. 'source' is the kit folder (the one holding kit.json), or a
+    // folder that contains exactly one such folder, which is what an unzipped download usually is.
+    // Returns the platform id on success, an empty string and 'error' otherwise.
+    static std::string InstallKit(const std::filesystem::path& source, const std::filesystem::path& kitRoot, std::string& error) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::path dir = source;
+        if (!fs::exists(dir / "kit.json", ec)) {
+            fs::path found;
+            int count = 0;
+            for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+                if (it->is_directory(ec) && fs::exists(it->path() / "kit.json", ec)) { found = it->path(); ++count; }
+            if (count != 1) { error = PathToUtf8(source) + " is not a player kit (no kit.json in it). Pick the unzipped PlayerKit-<platform> folder."; return {}; }
+            dir = found;
+        }
+        std::string text;
+        {
+            std::ifstream in(dir / "kit.json", std::ios::binary);
+            text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        const std::string platform = JsonField(text, "platform");
+        const std::string player   = JsonField(text, "player");
+        const std::string playerDev = JsonField(text, "playerDev");
+        // only the platforms the exporter knows: the id becomes a folder name, so nothing else is accepted
+        static const char* known[] = { "macos-arm64", "macos-x64", "windows-x64", "linux-x64", "linux-arm64" };
+        if (std::none_of(std::begin(known), std::end(known), [&](const char* k) { return platform == k; })) {
+            error = "kit.json names an unknown platform (\"" + platform + "\")."; return {};
+        }
+        for (const std::string& f : { player, playerDev }) {
+            if (f.empty() || f.find_first_of("/\\") != std::string::npos || !fs::exists(dir / f, ec)) {
+                error = "The player kit is incomplete: " + (f.empty() ? std::string("a player") : f) + " is missing."; return {};
+            }
+        }
+        if (platform.rfind("windows", 0) == 0 && PathToUtf8(fs::path(player).extension()) != ".exe") {
+            error = "kit.json says Windows but " + player + " is not an .exe."; return {};
+        }
+
+        const fs::path dest = kitRoot / platform;
+        const fs::path temp = kitRoot / (platform + ".installing");
+        fs::remove_all(temp, ec);
+        fs::create_directories(temp, ec);
+        fs::copy(dir, temp, fs::copy_options::recursive | fs::copy_options::overwrite_existing | fs::copy_options::skip_symlinks, ec);
+        if (ec) { error = "Cannot copy the kit: " + ec.message(); fs::remove_all(temp, ec); return {}; }
+        fs::remove_all(dest, ec);
+        fs::rename(temp, dest, ec);
+        if (ec) { error = "Cannot install the kit into " + PathToUtf8(dest) + ": " + ec.message(); fs::remove_all(temp, ec); return {}; }
+        return platform;
+    }
+
     // "My Game: Part 2" -> "My Game Part 2": safe as a file name on every platform
     static std::string SafeName(const std::string& name) {
         std::string s;
@@ -95,7 +145,16 @@ public:
         }
         while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
         while (!s.empty() && s.front() == ' ') s.erase(s.begin());
-        return s.empty() ? "Game" : s;
+        if (s.empty()) return "Game";
+        // Windows cannot create a file called CON, NUL, COM1 ... (with or without an extension): "Con" becomes "Con_"
+        std::string stem = s.substr(0, s.find('.'));
+        while (!stem.empty() && stem.back() == ' ') stem.pop_back();
+        std::string up;
+        for (unsigned char c : stem) up += char(std::toupper(c));
+        static const char* reserved[] = { "CON", "PRN", "AUX", "NUL" };
+        bool bad = std::any_of(std::begin(reserved), std::end(reserved), [&](const char* r) { return up == r; });
+        if (!bad && up.size() == 4 && (up.rfind("COM", 0) == 0 || up.rfind("LPT", 0) == 0) && up[3] >= '1' && up[3] <= '9') bad = true;
+        return bad ? s + "_" : s;
     }
 
     static std::string DisplayName(const EditorProject& p) {
@@ -132,6 +191,8 @@ public:
         const std::string playerFile = JsonField(kitText, o.development ? "playerDev" : "player");
         const std::string otherFile  = JsonField(kitText, o.development ? "player" : "playerDev");
         if (playerFile.empty() || !fs::exists(o.kitDir / playerFile, ec)) return fail("The player kit is incomplete: " + playerFile + " is missing.");
+        if (win && PathToUtf8(fs::path(playerFile).extension()) != ".exe")
+            return fail("This is not a Windows player kit (" + playerFile + " is not an .exe). Use the PlayerKit-windows-x64 kit.");
 
         // --- the game
         const fs::path assets = o.project.AssetsDir();

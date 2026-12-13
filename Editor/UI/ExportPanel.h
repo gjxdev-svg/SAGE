@@ -47,6 +47,7 @@ public:
         Poll();
         std::string picked;
         if (m_folderPick.Take(picked)) std::snprintf(m_output, sizeof(m_output), "%s", picked.c_str());
+        if (m_kitPick.Take(picked)) InstallKit(PathFromUtf8(picked));
 
         ImGui::SetWindowSize(ImVec2(560, 400), ImGuiCond_FirstUseEver);
         ImGui::TextDisabled("Packs your game with the engine's player. The editor is not included.");
@@ -57,13 +58,17 @@ public:
         if (ImGui::BeginCombo("Platform", current)) {
             for (int i = 0; i < int(m_platforms.size()); ++i) {
                 const ExportPlatform& p = m_platforms[i];
-                std::string label = p.label + (p.available ? "" : "   (player not built)");
+                std::string label = p.label + (p.available ? "" : "   (add its player kit)");
                 if (ImGui::Selectable(label.c_str(), i == m_selected, p.available ? 0 : ImGuiSelectableFlags_Disabled)) m_selected = i;
             }
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("A platform is listed once its player has been built on that platform (see PlayerKit in the build folder).");
+            ImGui::SetTooltip("A platform can be built once its player kit is here. This machine's kit is made by the build;\nfor another system (Windows from a Mac) use \"Add player kit...\" with the unzipped PlayerKit-windows-x64 download.");
+        ImGui::SameLine();
+        if (ImGui::Button("Add player kit...")) m_kitPick.Show(m_window, std::filesystem::path());
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Pick the unzipped PlayerKit-<platform> folder (from the Players GitHub Action) to build for that system.\nExample: PlayerKit-windows-x64 lets you build a Windows game from this machine.");
 
         ImGui::Checkbox("Development build", &m_development);
         if (ImGui::IsItemHovered())
@@ -74,6 +79,11 @@ public:
         ImGui::InputText("##out", m_output, sizeof(m_output));
         ImGui::SameLine();
         if (ImGui::Button("Browse...")) m_folderPick.Show(m_window, PathFromUtf8(m_output));
+
+        if (!m_kitMessage.empty()) {
+            if (m_kitFailed) ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.38f, 1), "%s", m_kitMessage.c_str());
+            else             ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.5f, 1), "%s", m_kitMessage.c_str());
+        }
 
         ImGui::TextDisabled("Start scene: %s", m_project.startScene.c_str());
         ImGui::TextDisabled("Name: %s", GameExporter::SafeName(GameExporter::DisplayName(m_project)).c_str());
@@ -117,9 +127,34 @@ private:
 #ifdef SAGE_PLAYER_KIT_DIR
         roots.push_back(SAGE_PLAYER_KIT_DIR);
 #endif
+        roots.push_back(UserKitRoot());   // kits added with "Add player kit..." (Windows from a Mac, ...)
         m_platforms = GameExporter::Platforms(roots);
         m_selected = 0;
         for (size_t i = 0; i < m_platforms.size(); ++i) if (m_platforms[i].available) { m_selected = int(i); break; }
+    }
+
+    // Per-user folder that survives editor updates; kits added by hand live here.
+    static std::filesystem::path UserKitRoot() {
+        std::filesystem::path root;
+        if (char* pref = SDL_GetPrefPath("Rogueflame", "SAGE")) { root = PathFromUtf8(pref) / "PlayerKit"; SDL_free(pref); }
+        return root;
+    }
+
+    void InstallKit(const std::filesystem::path& source) {
+        const std::filesystem::path root = UserKitRoot();
+        if (root.empty()) { m_kitFailed = true; m_kitMessage = "No per-user folder to keep the kit in."; return; }
+        std::string error;
+        const std::string platform = GameExporter::InstallKit(source, root, error);
+        if (platform.empty()) {
+            m_kitFailed = true; m_kitMessage = error;
+            SAGE_LOG_ERROR("Build Game: %s", error.c_str());
+            return;
+        }
+        RefreshPlatforms();
+        for (size_t i = 0; i < m_platforms.size(); ++i) if (m_platforms[i].id == platform) m_selected = int(i);
+        m_kitFailed = false;
+        m_kitMessage = "Added the player kit for " + m_platforms[m_selected].label + ".";
+        SAGE_LOG_INFO("Build Game: installed player kit %s", platform.c_str());
     }
 
     void ResetOutput() {
@@ -203,6 +238,9 @@ private:
     bool                     m_development = false;
     char                     m_output[1024] = {};
     ProjectHost::FolderPick  m_folderPick;
+    ProjectHost::FolderPick  m_kitPick;
+    std::string              m_kitMessage;
+    bool                     m_kitFailed = false;
     ScriptBuild              m_build;
     ExportOptions            m_options;
     std::filesystem::path    m_stage;

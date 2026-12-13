@@ -1,1 +1,0 @@
-{ "type": "EnemyStats", "fields": { "Title": "Goblin", "Health": 12, "Speed": 2.5, "SpawnOffset": [1, 2], "Upgrade": "Enemies/Orc" } }
