@@ -121,62 +121,72 @@ jobs:
             cmake --build hub-build --parallel
           fi
 
-      # Downloadable build for testing on real machines (Actions tab -> run -> Artifacts)
-      - name: Package
+      # ---- the download ------------------------------------------------------------------------------------------
+      # SAGE-<Platform>.zip holds exactly three things and nothing else:
+      #   SAGE Hub      the Hub (compiled)
+      #   SAGE Editor   the editor (compiled) with every library and tool it needs already inside
+      #   Sample        one finished game made in the editor: Emberfall
+      # macOS: "SAGE Hub.app" and "SAGE Editor.app" (everything inside the apps) + "Sample".
+      # Windows / Linux: the two folders each hold a program you double-click + the files that program needs, + "Sample".
+      - name: Assemble the download
         shell: bash
         run: |
-          mkdir -p dist
-          cp -R build/Shaders dist/Shaders
-          if [ -d Assets ]; then cp -R Assets dist/Assets; fi   # fonts, levels, sample assets
-          if [ -d build/Icons ];   then cp -R build/Icons   dist/Icons;   fi   # window / taskbar icon
-          if [ -d build/dotnet ];  then cp -R build/dotnet  dist/dotnet;  fi   # bundled .NET runtime
-          if [ -d build/Scripts ]; then cp -R build/Scripts dist/Scripts; fi   # compiled C# scripts
-          # the editor looks next to itself for these (compile-time paths only exist on the CI machine):
-          if [ -d dist/Scripts ]; then cp Scripts/Sage.Controls.targets dist/Scripts/; fi   # controls.input -> Actions class
-          mkdir -p dist/ScriptCoreSource && cp -R Scripts/SageScriptCore/. dist/ScriptCoreSource/ && rm -rf dist/ScriptCoreSource/obj dist/ScriptCoreSource/bin   # Scripting panel + Blueprint palette
-          if [ -d build/PlayerKit ]; then cp -R build/PlayerKit dist/PlayerKit; fi   # File > Build Game for this platform
-          # sample games: open Samples/Emberfall from the Hub or File > Open Project
-          if [ -d Samples ]; then
-            cp -R Samples dist/Samples
-            rm -rf dist/Samples/*/Library dist/Samples/*/Scripts/obj dist/Samples/*/Scripts/bin dist/Samples/*/Scripts/Sage.user.props dist/Samples/*/global.json
-          fi
-          if [ -f build/MyEngine.exe ]; then cp build/MyEngine.exe dist/; else cp build/MyEngine dist/; fi
-          # the Hub next to the editor: it finds MyEngine in its own folder, and its logo/fonts go into Assets
-          if [ -f hub-build/SAGEHub.exe ]; then cp hub-build/SAGEHub.exe dist/; elif [ -f hub-build/SAGEHub ]; then cp hub-build/SAGEHub dist/; fi
-          if [ -d hub-build/Assets ]; then cp -R hub-build/Assets/. dist/Assets/; fi
+          set -euo pipefail
+          rm -rf pkg stage && mkdir -p pkg stage/editor stage/hub stage/Sample
+          ZIP="$GITHUB_WORKSPACE/${{ matrix.archive }}"
 
-      # One archive per platform, made here because the artifact upload drops file permissions (an unzipped
-      # MyEngine would not be executable). macOS gets a real SAGE.app with everything inside Contents/Resources,
-      # which is where the editor looks for its files when it runs from a bundle.
-      - name: Make the download
-        shell: bash
-        run: |
-          rm -rf pkg && mkdir pkg
+          # ---- the sample game: Emberfall only, without anything a machine wrote or a developer needs ----
+          cp -R Samples/Emberfall stage/Sample/Emberfall
+          rm -rf stage/Sample/Emberfall/Library stage/Sample/Emberfall/Tests stage/Sample/Emberfall/Tools \
+                 stage/Sample/Emberfall/Scripts/obj stage/Sample/Emberfall/Scripts/bin \
+                 stage/Sample/Emberfall/Scripts/Sage.user.props stage/Sample/Emberfall/global.json
+          find stage/Sample -name '.DS_Store' -delete
+
+          # ---- the editor's files ----
+          cp -R build/Shaders stage/editor/Shaders
+          if [ -d Assets ];         then cp -R Assets         stage/editor/Assets;         fi   # fonts, levels
+          if [ -d build/Icons ];    then cp -R build/Icons    stage/editor/Icons;          fi   # window / taskbar icon
+          if [ -d build/dotnet ];   then cp -R build/dotnet   stage/editor/dotnet;         fi   # bundled .NET SDK + runtime
+          if [ -d build/Scripts ];  then cp -R build/Scripts  stage/editor/Scripts;        fi   # compiled C# script runtime
+          if [ -d stage/editor/Scripts ]; then cp Scripts/Sage.Controls.targets stage/editor/Scripts/; fi
+          mkdir -p stage/editor/ScriptCoreSource && cp -R Scripts/SageScriptCore/. stage/editor/ScriptCoreSource/
+          rm -rf stage/editor/ScriptCoreSource/obj stage/editor/ScriptCoreSource/bin
+          if [ -d build/PlayerKit ]; then cp -R build/PlayerKit stage/editor/PlayerKit;    fi   # File > Build Game
+          if [ -f build/MyEngine.exe ]; then cp build/MyEngine.exe stage/editor/; else cp build/MyEngine stage/editor/; fi
+
+          # ---- the Hub's files ----
+          if [ -f hub-build/SAGEHub.exe ]; then cp hub-build/SAGEHub.exe stage/hub/; else cp hub-build/SAGEHub stage/hub/; fi
+          cp -R hub-build/Assets stage/hub/Assets
+
           if [ "$RUNNER_OS" = "macOS" ]; then
-            # two apps side by side: the Hub finds SAGE.app next to itself, and also in /Applications
             cmake --build build --target SageMacApp
-            mkdir -p pkg/SAGE-macOS
-            cp -R build/SAGE.app pkg/SAGE-macOS/SAGE.app
-            cp -R "hub-build/SAGE Hub.app" "pkg/SAGE-macOS/SAGE Hub.app"
-            R=pkg/SAGE-macOS/SAGE.app/Contents/Resources
+            cp -R build/SAGE.app "pkg/SAGE Editor.app"
+            R="pkg/SAGE Editor.app/Contents/Resources"
             for d in Shaders Assets Icons dotnet Scripts ScriptCoreSource PlayerKit; do
-              if [ -d "dist/$d" ]; then rm -rf "$R/$d"; cp -R "dist/$d" "$R/$d"; fi
+              if [ -d "stage/editor/$d" ]; then rm -rf "$R/$d"; cp -R "stage/editor/$d" "$R/$d"; fi
             done
-            cp -R dist/Samples pkg/SAGE-macOS/Samples
-            codesign --force --deep --sign - "pkg/SAGE-macOS/SAGE.app" || echo "ad-hoc signing of SAGE.app failed"
-            codesign --force --deep --sign - "pkg/SAGE-macOS/SAGE Hub.app" || echo "ad-hoc signing of the Hub failed"
-            ditto -c -k --keepParent pkg/SAGE-macOS "${{ matrix.archive }}"
-          elif [ "$RUNNER_OS" = "Linux" ]; then
-            cp -R dist pkg/SAGE-Linux
-            printf '#!/bin/sh\ncd "$(dirname "$0")" && exec ./SAGEHub "$@"\n' > "pkg/SAGE-Linux/Start SAGE Hub.sh"
-            printf '#!/bin/sh\ncd "$(dirname "$0")" && exec ./MyEngine "$@"\n' > "pkg/SAGE-Linux/Start SAGE Editor.sh"
-            chmod +x pkg/SAGE-Linux/*.sh pkg/SAGE-Linux/SAGEHub pkg/SAGE-Linux/MyEngine
-            (cd pkg && zip -qr -y "$GITHUB_WORKSPACE/${{ matrix.archive }}" SAGE-Linux)
+            cmake --build hub-build --target SageHubApp
+            cp -R "hub-build/SAGE Hub.app" "pkg/SAGE Hub.app"
+            rm -rf "pkg/SAGE Hub.app/Contents/Resources/Samples"   # the Hub app would otherwise carry every sample in the repo
+            cp -R stage/Sample pkg/Sample
+            codesign --force --deep --sign - "pkg/SAGE Editor.app" || echo "ad-hoc signing of the editor failed"
+            codesign --force --deep --sign - "pkg/SAGE Hub.app"    || echo "ad-hoc signing of the Hub failed"
+            (cd pkg && ditto -c -k . "$ZIP")
           else
-            cp -R dist pkg/SAGE-Windows
-            (cd pkg && 7z a -tzip "$GITHUB_WORKSPACE/${{ matrix.archive }}" SAGE-Windows > /dev/null)
+            cp -R stage/hub    "pkg/SAGE Hub"
+            cp -R stage/editor "pkg/SAGE Editor"
+            cp -R stage/Sample pkg/Sample
+            if [ "$RUNNER_OS" = "Linux" ]; then
+              # the artifact upload drops permissions, so everything that must be executable is set here, inside the zip
+              find pkg -type f \( -name SAGEHub -o -name MyEngine -o -name dotnet -o -name SagePlayer -o -name SagePlayerDev -o -name slangc \) -exec chmod +x {} +
+              (cd pkg && zip -qr -y "$ZIP" "SAGE Hub" "SAGE Editor" Sample)
+            else
+              (cd pkg && 7z a -tzip "$ZIP" "SAGE Hub" "SAGE Editor" Sample > /dev/null)
+            fi
           fi
-          ls -lh "${{ matrix.archive }}"
+          ls -lh "$ZIP"
+          echo "---- top level of the zip (must be exactly: SAGE Hub, SAGE Editor, Sample) ----"
+          (cd pkg && ls -1)
 
       - name: Upload build
         uses: actions/upload-artifact@v4
@@ -208,10 +218,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # the Players workflow adds its kits to the same release, so either one may create it first
+          # the release holds the three SAGE-<Platform>.zip files and nothing else
+          ls release
+          [ "$(ls release | wc -l)" = "3" ] || { echo "expected exactly 3 zips"; exit 1; }
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "SAGE $GITHUB_REF_NAME" --generate-notes || echo "release already exists or could not be created; continuing"
-          gh release upload "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "SAGE $GITHUB_REF_NAME" --prerelease --generate-notes
+          gh release upload "$GITHUB_REF_NAME" release/SAGE-Windows.zip release/SAGE-macOS.zip release/SAGE-Linux.zip --repo "$GITHUB_REPOSITORY" --clobber
+          # remove anything else an earlier run attached to this release (PlayerKit zips, Emberfall zips ...)
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | while read -r a; do
+            case "$a" in SAGE-Windows.zip|SAGE-macOS.zip|SAGE-Linux.zip) ;; *) gh release delete-asset "$GITHUB_REF_NAME" "$a" --repo "$GITHUB_REPOSITORY" --yes ;; esac
+          done
           # a release made by the API can stay a draft, and drafts do not show on the repo page: publish it explicitly
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets --jq '{url, isDraft, files: [.assets[].name]}'

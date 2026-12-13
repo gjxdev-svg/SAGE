@@ -31,7 +31,7 @@ public sealed class Player : Script
     {
         _invuln = 1.2f;
         _airJumps = Game.Current?.Settings.AirJumps ?? 1;
-        Self.SetColor(Color.white);   // called from Game, so ThisObject would be the wrong object
+        ThisObject.SetColor(Color.white);
     }
 
     void Update()
@@ -171,9 +171,8 @@ public sealed class Player : Script
     // pad and stomp bounces: the variable-height cut is skipped while the launch lasts
     public void Launch(float speed)
     {
-        // Self, not Velocity(): pads and the game call this from their own scripts
-        Vector2 v = Self.Velocity();
-        Self.SetVelocity(v.X, speed);
+        Vector2 v = Velocity();
+        SetVelocity(v.X, speed);
         _launchTime = speed / 32f;
         _squash = -0.25f;
     }
@@ -183,13 +182,12 @@ public sealed class Player : Script
         Game? game = Game.Current;
         if (game is null || game.State != Game.Mode.Playing || _invuln > 0f || Dashing) return false;
         _invuln = game.InvulnerableTime;
-        // bolts call this from their own script, so everything here goes through Self
-        float dir = Self.Position().X >= from.X ? 1f : -1f;
-        Self.SetVelocity(0f, 0f);
-        Self.AddImpulse(new Vector2(dir * 5f, 9f) * Self.Mass());
+        float dir = Position().X >= from.X ? 1f : -1f;
+        SetVelocity(0f, 0f);
+        ThisObject.AddImpulse(new Vector2(dir * 5f, 9f) * ThisObject.Mass());
         Sound.Play("hurt", 0.7f);
         Rumble(0.6f, 0.2f);
-        Effects.Burst(Self.Position(), new Color(1f, 0.4f, 0.3f), 8);
+        Effects.Burst(Position(), new Color(1f, 0.4f, 0.3f), 8);
         game.LoseHearts(amount);
         return true;
     }

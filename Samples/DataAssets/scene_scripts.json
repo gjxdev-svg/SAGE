@@ -1,5 +1,0 @@
-{
-  "format": "sage.attachments",
-  "objects": [ { "name": "Tester", "script": "EnemyTest", "fields": { "Stats": "Enemies/Goblin" } } ],
-  "spawned": []
-}

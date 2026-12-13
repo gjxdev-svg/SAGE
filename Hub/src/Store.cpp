@@ -75,6 +75,7 @@ fs::path ResolveEditorExe(const fs::path& picked, int depth = 0) {
         return {};
     }
     if (fs::is_regular_file(picked / kEditorExe, ec)) return picked / kEditorExe;
+    if (fs::is_directory(picked / "SAGE Editor.app", ec)) return ResolveEditorExe(picked / "SAGE Editor.app", depth + 1);
     if (fs::is_directory(picked / "SAGE.app", ec)) return ResolveEditorExe(picked / "SAGE.app", depth + 1);
     if (fs::is_directory(picked / "build", ec))    return ResolveEditorExe(picked / "build", depth + 1);
     return {};
@@ -415,6 +416,7 @@ void Store::DetectInstalls() {
         for (int i = 0; i < 5 && !dir.empty(); ++i, dir = dir.parent_path()) {
             addFolder(dir);
             addFolder(dir / "Editor");
+            addFolder(dir / "SAGE Editor");     // the download: "SAGE Hub", "SAGE Editor" and "Sample" side by side
             if (dir == dir.parent_path()) break;
         }
     }
@@ -423,6 +425,7 @@ void Store::DetectInstalls() {
         candidates.push_back(PathFromUtf8(hint).parent_path());
     }
 #if defined(__APPLE__)
+    installed.push_back("/Applications/SAGE Editor.app");
     installed.push_back("/Applications/SAGE.app");
     if (const char* home = SDL_GetUserFolder(SDL_FOLDER_HOME)) installed.push_back(fs::path(PathFromUtf8(home)) / "Applications" / "SAGE.app");
 #elif defined(_WIN32)
@@ -616,7 +619,16 @@ std::vector<Template> Store::Templates() const {
 
     std::error_code ec;
     std::vector<fs::path> roots = { PathFromUtf8(SAGE_SAMPLES_DIR) };
-    if (const fs::path base = BasePath(); !base.empty()) { roots.push_back(base / "Samples"); roots.push_back(base.parent_path() / "Samples"); }
+    if (const fs::path base = BasePath(); !base.empty()) {
+        roots.push_back(base / "Samples"); roots.push_back(base.parent_path() / "Samples");
+        // the download keeps its sample game in a folder called "Sample" next to the Hub (or next to SAGE Hub.app)
+        fs::path dir = base;
+        for (int i = 0; i < 5 && !dir.empty(); ++i, dir = dir.parent_path()) {
+            roots.push_back(dir / "Sample");
+            roots.push_back(dir / "Samples");
+            if (dir == dir.parent_path()) break;
+        }
+    }
     std::set<std::string> seen;
     for (const fs::path& root : roots) {
         if (root.empty() || !fs::is_directory(root, ec)) continue;

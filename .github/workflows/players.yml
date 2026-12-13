@@ -1,7 +1,8 @@
 name: Players
 
 # Builds the game player (SagePlayerKit) in Release on every platform and Linux distribution we claim to support,
-# runs the unit tests, and uploads the kits. Download a "PlayerKit-<platform>" artifact and copy it to
+# runs the unit tests, and uploads the kits as CI artifacts. It does NOT touch Releases: the release (SAGE-Windows.zip,
+# SAGE-macOS.zip, SAGE-Linux.zip) is made only by build.yml. Download a "PlayerKit-<platform>" artifact and copy it to
 # <editor build>/PlayerKit/<platform>/ to export games for that platform from any machine.
 #
 # A distribution is only listed as supported in README.md once its job here is green.
@@ -11,7 +12,6 @@ on:
   push:
     branches: [ main, Editor ]
     paths: [ 'Editor/**', 'Scripts/**', 'Samples/Emberfall/**', '.github/**' ]
-    tags: [ 'v*' ]    # a version tag also attaches the player kits and Emberfall to that release
 
 env:
   SLANG_VERSION: "2026.22"
@@ -170,39 +170,3 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: "10.0.x" }
       - run: sh Samples/Emberfall/Tests/run_all.sh
-
-  # Adds the player kits and the Emberfall build to the same release the Build workflow creates for the tag.
-  release:
-    name: Add to release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [ linux, macos, windows, emberfall-scripts ]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Zip each kit
-        run: |
-          mkdir -p release
-          # the artifact upload drops the executable bit; put it back on the programs before zipping
-          find artifacts -type f \( -name SagePlayer -o -name SagePlayerDev -o -name dotnet -o -name Emberfall -o -name MyEngine \) -exec chmod +x {} +
-          for d in artifacts/*; do
-            n="$(basename "$d")-${GITHUB_REF_NAME}"
-            (cd "$d" && zip -qr -y "$GITHUB_WORKSPACE/release/$n.zip" .)
-          done
-          ls -lh release
-
-      - name: Upload to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # whichever workflow gets here first creates the release; the other adds to it
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "SAGE $GITHUB_REF_NAME" --generate-notes || echo "release already exists or could not be created; continuing"
-          gh release upload "$GITHUB_REF_NAME" release/*.zip --repo "$GITHUB_REPOSITORY" --clobber
-          # a release made by the API can stay a draft, and drafts do not show on the repo page: publish it explicitly
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets --jq '{url, isDraft, files: [.assets[].name]}'

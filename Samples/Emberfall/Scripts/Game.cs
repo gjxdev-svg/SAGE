@@ -280,21 +280,18 @@ public sealed class Game : Script
         Clock.Scale = 0.25f;
         yield return new WaitRealtime(0.45f);
         Clock.Scale = 1f;
+        yield return new WaitSeconds(0.3f);
 
-        // one smooth cut: fade to black, move everything while it is black, fade back in
-        Hud.Fade(1f, 0.3f);
-        yield return new WaitRealtime(0.4f);
+        Hud.Flash(new Vector4(0f, 0f, 0f, 1f), 0.35f);
+        yield return new WaitSeconds(0.25f);
 
         Player.SetActive(true);
         Player.Teleport(Checkpoint.X, Checkpoint.Y);
         _firstCamFrame = true;
-        yield return new WaitStep();   // the body is created on the first step after SetActive
-        Player.Teleport(Checkpoint.X, Checkpoint.Y);   // again, now that it exists: also clears the fall speed
+        yield return new WaitStep();   // let physics settle the body before the script wakes up
         Hearts = MaxHearts;
         Player.GetScript<Player>()?.Respawned();
         State = Mode.Playing;
-        yield return new WaitRealtime(0.15f);   // the camera snaps to the player while the screen is still black
-        Hud.Fade(0f, 0.35f);
     }
 
     public void Win()
@@ -466,7 +463,11 @@ public sealed class Game : Script
         }
         if (Level is null) return;
 
-        if (State == Mode.Dying) return;   // the camera holds still while the screen fades out
+        if (State == Mode.Dying)
+        {
+            FollowCamera(Checkpoint.X, Checkpoint.Y + 1f, 3f);   // glide toward where we will come back
+            return;
+        }
         if (!Player.Exists || Clock.Scale <= 0f) return;
 
         _zoomBias = Maths.Clamp(_zoomBias + Actions.Zoom.Value * 0.6f * dt, -0.4f, 0.6f);

@@ -14,7 +14,6 @@ public static class Hud
     static ProgressBar? s_dashBar;
     static Joystick? s_stick;
     static float s_flashLeft, s_flashTotal;
-    static float s_fade, s_fadeTarget, s_fadeSpeed;   // black cover for deaths and stage changes: 0 clear, 1 black
     static Vector4 s_flashColor;
     static int s_heartCount = -1;
 
@@ -48,9 +47,6 @@ public static class Hud
 
         s_flash = c.Add(new Panel { Anchor = Anchor.Stretch, Fill = new Vector4(0f, 0f, 0f, 0f), BlocksPointer = false, Order = 100 });
 
-        s_fade = s_fadeTarget = 0f;   // a new stage never starts under the old cover
-        s_flashLeft = 0f;
-
         if (Prefs.Touch) BuildTouch(c);
         s_heartCount = -1;
         s_canvas.Visible = true;
@@ -73,14 +69,6 @@ public static class Hud
         s_stick = null;
         TouchMove = 0f;
         TouchJumpHeld = false;
-    }
-
-    // Moves the black cover to `target` (0 or 1) over `seconds`; Fade(1, 0) cuts to black at once.
-    public static void Fade(float target, float seconds)
-    {
-        s_fadeTarget = target;
-        if (seconds <= 0f) { s_fade = target; s_fadeSpeed = 1f; }
-        else s_fadeSpeed = MathF.Abs(target - s_fade) / seconds;
     }
 
     public static void Flash(Vector4 color, float seconds)
@@ -116,12 +104,9 @@ public static class Hud
 
         if (s_flash is not null)
         {
-            s_fade = Maths.MoveTowards(s_fade, s_fadeTarget, s_fadeSpeed * Clock.UnscaledDeltaTime);
             s_flashLeft = MathF.Max(0f, s_flashLeft - Clock.UnscaledDeltaTime);
-            float a = s_flashTotal > 0f ? s_flashLeft / s_flashTotal * s_flashColor.W : 0f;
-            s_flash.Fill = s_fade >= a
-                ? new Vector4(0f, 0f, 0f, s_fade)
-                : new Vector4(s_flashColor.X, s_flashColor.Y, s_flashColor.Z, a);
+            float a = s_flashTotal > 0f ? s_flashLeft / s_flashTotal : 0f;
+            s_flash.Fill = new Vector4(s_flashColor.X, s_flashColor.Y, s_flashColor.Z, a * s_flashColor.W);
         }
     }
 }

@@ -1,4 +1,0 @@
-// Windows resource script: embeds the SAGE icon into MyEngine.exe
-// (Explorer, taskbar, Alt-Tab, pinned shortcuts).
-// ID 1 is the lowest ID, which Windows uses as the exe's main icon.
-1 ICON "Icons/sage.ico"
