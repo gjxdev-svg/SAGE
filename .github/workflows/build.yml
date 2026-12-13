@@ -131,6 +131,9 @@ jobs:
           if [ -d build/Icons ];   then cp -R build/Icons   dist/Icons;   fi   # window / taskbar icon
           if [ -d build/dotnet ];  then cp -R build/dotnet  dist/dotnet;  fi   # bundled .NET runtime
           if [ -d build/Scripts ]; then cp -R build/Scripts dist/Scripts; fi   # compiled C# scripts
+          # the editor looks next to itself for these (compile-time paths only exist on the CI machine):
+          if [ -d dist/Scripts ]; then cp Scripts/Sage.Controls.targets dist/Scripts/; fi   # controls.input -> Actions class
+          mkdir -p dist/ScriptCoreSource && cp -R Scripts/SageScriptCore/. dist/ScriptCoreSource/ && rm -rf dist/ScriptCoreSource/obj dist/ScriptCoreSource/bin   # Scripting panel + Blueprint palette
           if [ -d build/PlayerKit ]; then cp -R build/PlayerKit dist/PlayerKit; fi   # File > Build Game for this platform
           # sample games: open Samples/Emberfall from the Hub or File > Open Project
           if [ -d Samples ]; then
@@ -156,7 +159,7 @@ jobs:
             cp -R build/SAGE.app pkg/SAGE-macOS/SAGE.app
             cp -R "hub-build/SAGE Hub.app" "pkg/SAGE-macOS/SAGE Hub.app"
             R=pkg/SAGE-macOS/SAGE.app/Contents/Resources
-            for d in Shaders Assets Icons dotnet Scripts PlayerKit; do
+            for d in Shaders Assets Icons dotnet Scripts ScriptCoreSource PlayerKit; do
               if [ -d "dist/$d" ]; then rm -rf "$R/$d"; cp -R "dist/$d" "$R/$d"; fi
             done
             cp -R dist/Samples pkg/SAGE-macOS/Samples
