@@ -61,12 +61,16 @@ TEST(Export_WindowsPackage) {
     CHECK(!fs::exists(pkg / "SagePlayer.exe") && !fs::exists(pkg / "SagePlayerDev.exe") && !fs::exists(pkg / "kit.json"));
     CHECK(fs::exists(pkg / "Shaders" / "Sprite.spv") && fs::exists(pkg / "Game" / "project.sage"));
     CHECK(!fs::exists(pkg / "Info.plist") && !fs::exists(pkg / "Contents"));
-    std::ifstream in(pkg / "My Game.exe"); std::string s; in >> s;
-    CHECK(s == "release-win");
+    {   // scoped: Windows cannot delete a file that is still open, and the next Export replaces this folder
+        std::ifstream in(pkg / "My Game.exe"); std::string s; in >> s;
+        CHECK(s == "release-win");
+    }
     o.development = true;
     CHECK(GameExporter::Export(o).ok);
-    std::ifstream in2(pkg / "My Game.exe"); std::string s2; in2 >> s2;
-    CHECK(s2 == "dev-win");
+    {
+        std::ifstream in2(pkg / "My Game.exe"); std::string s2; in2 >> s2;
+        CHECK(s2 == "dev-win");
+    }
     // a Linux kit must not be passed off as a Windows one
     o.kitDir = f.kit; o.development = false;
     ExportResult bad = GameExporter::Export(o);
