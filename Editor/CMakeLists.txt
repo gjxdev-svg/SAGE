@@ -107,7 +107,10 @@ endif()
 file(GLOB _slangc_candidates
     "${SAGE_LIBRARY_DIR}/Tools/slang*/bin/slangc"
     "${SAGE_LIBRARY_DIR}/Tools/slang*/bin/slangc.exe")
-list(GET _slangc_candidates 0 SAGE_SLANGC)
+set(SAGE_SLANGC "")
+if(_slangc_candidates)   # list(GET) on an empty list is a hard CMake error, which hid the warning below
+    list(GET _slangc_candidates 0 SAGE_SLANGC)
+endif()
 if(SAGE_SLANGC AND EXISTS "${SAGE_SLANGC}")
     message(STATUS "slangc: ${SAGE_SLANGC}")
 else()

@@ -17,3 +17,7 @@ imgui.ini
 build/
 Library/Tools/
 /Logs/
+# local clean-rebuild output (Tools/rebuild-mac.sh)
+/hub-build/
+/Hub/build/
+/dist/
