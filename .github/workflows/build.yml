@@ -210,5 +210,8 @@ jobs:
         run: |
           # the Players workflow adds its kits to the same release, so either one may create it first
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "SAGE $GITHUB_REF_NAME" --generate-notes || true
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "SAGE $GITHUB_REF_NAME" --generate-notes || echo "release already exists or could not be created; continuing"
           gh release upload "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --clobber
+          # a release made by the API can stay a draft, and drafts do not show on the repo page: publish it explicitly
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets --jq '{url, isDraft, files: [.assets[].name]}'
