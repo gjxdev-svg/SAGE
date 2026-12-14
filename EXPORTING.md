@@ -5,8 +5,8 @@
 | Platform | Result |
 |---|---|
 | macOS | `<Name>.app` (double-click it) |
-| Windows | folder `<Name>/` with `<Name>.exe` |
-| Linux | folder `<Name>/` with the `<Name>` executable |
+| Windows | folder `<Name>/` holding `<Name>.exe` and one `SAGE_Data/` folder (shaders, .NET runtime, assets, game data) |
+| Linux | folder `<Name>/` holding the `<Name>` executable and one `SAGE_Data/` folder |
 
 The package holds the engine's player and the game, nothing else: no editor code, no Dear ImGui, no C# sources, no SDK.
 

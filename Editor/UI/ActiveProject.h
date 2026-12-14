@@ -9,6 +9,7 @@
 #include "UI/EditorProject.h"
 
 #include <SDL3/SDL.h>
+#include "Core/BasePath.h"
 
 #include <atomic>
 #include <cstdio>
@@ -48,14 +49,14 @@ inline std::string   g_exePath;      // argv[0], used to relaunch the editor on 
 inline fs::path EngineAssetsDir() {
     std::error_code ec;
     if (const std::string dev = SAGE_ASSET_DIR; !dev.empty() && fs::is_directory(dev, ec)) return dev;
-    if (const char* base = SDL_GetBasePath()) return fs::path(base) / "Assets";
+    if (const char* base = Sage::BasePath()) return fs::path(base) / "Assets";
     return "Assets";
 }
 // SageScriptCore.dll lives here: <exeDir>/Scripts in a download or an app bundle, else the folder this build was configured with.
 // (SAGE_SCRIPT_DIR is a path on the machine that compiled the editor, so it only exists on that machine.)
 inline fs::path EngineScriptDir() {
     std::error_code ec;
-    if (const char* base = SDL_GetBasePath()) {
+    if (const char* base = Sage::BasePath()) {
         const fs::path shipped = fs::path(base) / "Scripts";
         if (fs::exists(shipped / "SageScriptCore.dll", ec)) return shipped;
     }
@@ -64,7 +65,7 @@ inline fs::path EngineScriptDir() {
 // The C# source of the engine API (Api/*.cs): the Scripting panel lists it and the Blueprint palette is built from it.
 inline fs::path ScriptCoreSourceDir() {
     std::error_code ec;
-    if (const char* base = SDL_GetBasePath()) {
+    if (const char* base = Sage::BasePath()) {
         const fs::path shipped = fs::path(base) / "ScriptCoreSource";
         if (fs::is_directory(shipped, ec)) return shipped;
     }
@@ -77,7 +78,7 @@ inline fs::path ScriptCoreDll()      { return EngineScriptDir() / "SageScriptCor
 inline fs::path ControlsTargets() {
     std::error_code ec;
     std::vector<fs::path> candidates = { EngineScriptDir() / "Sage.Controls.targets", fs::path(SAGE_CONTROLS_TARGETS) };
-    if (const char* base = SDL_GetBasePath()) {
+    if (const char* base = Sage::BasePath()) {
         fs::path dir = fs::path(base);
         for (int i = 0; i < 8 && !dir.empty(); ++i, dir = dir.parent_path()) {
             candidates.push_back(dir / "Sage.Controls.targets");
@@ -97,7 +98,7 @@ inline fs::path DotnetRoot() {
 #else
         "dotnet";
 #endif
-    if (const char* base = SDL_GetBasePath()) {
+    if (const char* base = Sage::BasePath()) {
         const fs::path shipped = fs::path(base) / "dotnet";
         if (fs::exists(shipped / exe, ec)) return shipped;
     }

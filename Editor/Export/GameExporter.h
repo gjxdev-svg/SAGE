@@ -190,6 +190,8 @@ public:
         }
         const std::string playerFile = JsonField(kitText, o.development ? "playerDev" : "player");
         const std::string otherFile  = JsonField(kitText, o.development ? "player" : "playerDev");
+        // kits built since the tidy layout know to look in SAGE_Data; an older kit's player only finds its files beside itself
+        const bool tidy = !mac && JsonField(kitText, "layout") == "data-folder";
         if (playerFile.empty() || !fs::exists(o.kitDir / playerFile, ec)) return fail("The player kit is incomplete: " + playerFile + " is missing.");
         if (win && PathToUtf8(fs::path(playerFile).extension()) != ".exe")
             return fail("This is not a Windows player kit (" + playerFile + " is not an .exe). Use the PlayerKit-windows-x64 kit.");
@@ -215,7 +217,8 @@ public:
         }
 
         const fs::path exeDir  = mac ? package / "Contents" / "MacOS" : package;
-        const fs::path dataDir = mac ? package / "Contents" / "Resources" : package;
+        // Windows/Linux (new kits) keep the folder tidy: the player next to one data folder (Core/BasePath.h looks for this name)
+        const fs::path dataDir = mac ? package / "Contents" / "Resources" : (tidy ? package / "SAGE_Data" : package);
         const fs::path gameDir = dataDir / "Game";
         fs::create_directories(exeDir, ec);
         fs::create_directories(gameDir, ec);

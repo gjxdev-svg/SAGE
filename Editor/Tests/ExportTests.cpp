@@ -3,6 +3,7 @@
 #include "Export/GameExporter.h"
 
 #include <algorithm>
+#include <vector>
 #include <filesystem>
 #include <fstream>
 
@@ -21,7 +22,7 @@ namespace {
             root = fs::temp_directory_path() / name;
             fs::remove_all(root);
             kit = root / "kit" / "linux-x64";
-            Put(kit / "kit.json", "{ \"platform\": \"linux-x64\", \"player\": \"SagePlayer\", \"playerDev\": \"SagePlayerDev\" }");
+            Put(kit / "kit.json", "{ \"platform\": \"linux-x64\", \"player\": \"SagePlayer\", \"playerDev\": \"SagePlayerDev\", \"layout\": \"data-folder\" }");
             Put(kit / "SagePlayer", "release"); Put(kit / "SagePlayerDev", "dev");
             Put(kit / "Shaders" / "Sprite.spv"); Put(kit / "dotnet" / "host" / "x"); Put(kit / "SageScriptCore.dll");
             Put(kit / "Assets" / "Fonts" / "Roboto-Medium.ttf");
@@ -50,7 +51,7 @@ namespace {
 TEST(Export_WindowsPackage) {
     Fixture f("sage_export_windows");
     const fs::path kit = f.root / "kit" / "windows-x64";
-    Put(kit / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer.exe\", \"playerDev\": \"SagePlayerDev.exe\" }");
+    Put(kit / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer.exe\", \"playerDev\": \"SagePlayerDev.exe\", \"layout\": \"data-folder\" }");
     Put(kit / "SagePlayer.exe", "release-win"); Put(kit / "SagePlayerDev.exe", "dev-win"); Put(kit / "Shaders" / "Sprite.spv");
     ExportOptions o = f.Options("windows-x64", false);
     o.kitDir = kit;
@@ -59,7 +60,8 @@ TEST(Export_WindowsPackage) {
     const fs::path pkg = f.out / "My Game";
     CHECK(fs::exists(pkg / "My Game.exe"));
     CHECK(!fs::exists(pkg / "SagePlayer.exe") && !fs::exists(pkg / "SagePlayerDev.exe") && !fs::exists(pkg / "kit.json"));
-    CHECK(fs::exists(pkg / "Shaders" / "Sprite.spv") && fs::exists(pkg / "Game" / "project.sage"));
+    CHECK(fs::exists(pkg / "SAGE_Data" / "Shaders" / "Sprite.spv") && fs::exists(pkg / "SAGE_Data" / "Game" / "project.sage"));
+    CHECK(!fs::exists(pkg / "Shaders") && !fs::exists(pkg / "Game"));   // tidy: only the exe and SAGE_Data
     CHECK(!fs::exists(pkg / "Info.plist") && !fs::exists(pkg / "Contents"));
     {   // scoped: Windows cannot delete a file that is still open, and the next Export replaces this folder
         std::ifstream in(pkg / "My Game.exe"); std::string s; in >> s;
@@ -89,7 +91,7 @@ TEST(Export_WindowsReservedNames) {
 TEST(Export_InstallKitAddsAPlatform) {
     Fixture f("sage_export_installkit");
     const fs::path download = f.root / "download" / "PlayerKit-windows-x64";
-    Put(download / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer.exe\", \"playerDev\": \"SagePlayerDev.exe\" }");
+    Put(download / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer.exe\", \"playerDev\": \"SagePlayerDev.exe\", \"layout\": \"data-folder\" }");
     Put(download / "SagePlayer.exe"); Put(download / "SagePlayerDev.exe"); Put(download / "Shaders" / "Sprite.spv");
     const fs::path root = f.root / "userkits";
     std::string error;
@@ -117,7 +119,7 @@ TEST(Export_InstallKitRejectsBadKits) {
     Put(odd / "P"); Put(odd / "D");
     CHECK(GameExporter::InstallKit(odd, root, error).empty() && error.find("unknown platform") != std::string::npos);
     const fs::path half = f.root / "half";
-    Put(half / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer.exe\", \"playerDev\": \"SagePlayerDev.exe\" }");
+    Put(half / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer.exe\", \"playerDev\": \"SagePlayerDev.exe\", \"layout\": \"data-folder\" }");
     Put(half / "SagePlayer.exe");
     CHECK(GameExporter::InstallKit(half, root, error).empty() && error.find("incomplete") != std::string::npos);
     const fs::path notExe = f.root / "notexe";
@@ -134,22 +136,37 @@ TEST(Export_NamesAreSafe) {
     CHECK(GameExporter::BundleId(p) == "com.rogueflame.starrun");
 }
 
+TEST(Export_OldKitKeepsTheFlatLayout) {
+    // a kit built before the SAGE_Data layout has a player that only finds its files beside itself
+    Fixture f("sage_export_oldkit");
+    const fs::path kit = f.root / "kit" / "windows-x64";
+    Put(kit / "kit.json", "{ \"platform\": \"windows-x64\", \"player\": \"SagePlayer.exe\", \"playerDev\": \"SagePlayerDev.exe\" }");
+    Put(kit / "SagePlayer.exe", "r"); Put(kit / "SagePlayerDev.exe", "d"); Put(kit / "Shaders" / "Sprite.spv");
+    ExportOptions o = f.Options("windows-x64", false);
+    o.kitDir = kit;
+    CHECK(GameExporter::Export(o).ok);
+    const fs::path pkg = f.out / "My Game";
+    CHECK(fs::exists(pkg / "Shaders" / "Sprite.spv") && fs::exists(pkg / "Game" / "project.sage") && !fs::exists(pkg / "SAGE_Data"));
+}
+
 TEST(Export_LinuxReleaseHasOnlyRuntimeAndGame) {
     Fixture f("sage_export_linux");
     ExportResult r = GameExporter::Export(f.Options("linux-x64", false));
     CHECK(r.ok);
     const fs::path pkg = f.out / "My Game";
     CHECK(fs::exists(pkg / "My Game"));
-    CHECK(fs::exists(pkg / "Shaders" / "Sprite.spv"));
-    CHECK(fs::exists(pkg / "dotnet" / "host" / "x"));
-    CHECK(fs::exists(pkg / "Assets" / "Fonts" / "Roboto-Medium.ttf"));
-    CHECK(fs::exists(pkg / "Game" / "project.sage"));
-    CHECK(fs::exists(pkg / "Game" / "Assets" / "Scenes" / "Main.scene"));
-    CHECK(fs::exists(pkg / "Game" / "Assets" / "Art" / "a.png"));
-    CHECK(!fs::exists(pkg / "Game" / "Assets" / "Art" / "b.tmp"));
-    CHECK(fs::exists(pkg / "Game" / "GameScripts.dll"));
-    CHECK(fs::exists(pkg / "Game" / "controls.input"));
-    CHECK(fs::exists(pkg / "Game" / "scene_scripts.json"));
+    CHECK(fs::exists(pkg / "SAGE_Data" / "Shaders" / "Sprite.spv"));
+    CHECK(fs::exists(pkg / "SAGE_Data" / "dotnet" / "host" / "x"));
+    CHECK(fs::exists(pkg / "SAGE_Data" / "Assets" / "Fonts" / "Roboto-Medium.ttf"));
+    CHECK(fs::exists(pkg / "SAGE_Data" / "Game" / "project.sage"));
+    CHECK(fs::exists(pkg / "SAGE_Data" / "Game" / "Assets" / "Scenes" / "Main.scene"));
+    CHECK(fs::exists(pkg / "SAGE_Data" / "Game" / "Assets" / "Art" / "a.png"));
+    CHECK(!fs::exists(pkg / "SAGE_Data" / "Game" / "Assets" / "Art" / "b.tmp"));
+    CHECK(fs::exists(pkg / "SAGE_Data" / "Game" / "GameScripts.dll"));
+    CHECK(fs::exists(pkg / "SAGE_Data" / "Game" / "controls.input"));
+    CHECK(fs::exists(pkg / "SAGE_Data" / "Game" / "scene_scripts.json"));
+    CHECK(!fs::exists(pkg / "SAGE_Data" / "SagePlayerDev") && !fs::exists(pkg / "SAGE_Data" / "SagePlayer") && !fs::exists(pkg / "SAGE_Data" / "kit.json"));
+    { std::vector<std::string> top; for (auto& e : fs::directory_iterator(pkg)) top.push_back(e.path().filename().string()); CHECK(top.size() == 3); }   // My Game, SAGE_Data, .sage-export
     CHECK(!fs::exists(pkg / "SagePlayerDev") && !fs::exists(pkg / "SagePlayer") && !fs::exists(pkg / "kit.json"));
     CHECK(!fs::exists(pkg / "Scripts") && !fs::exists(pkg / "Library"));   // no sources, no editor files
     std::ifstream in(pkg / "My Game"); std::string s; in >> s;
@@ -296,8 +313,8 @@ TEST(Export_IconFromSettingsBeatsIconPng_AndTheEngineIconIsTheFallback) {
 
     // the kit's own icon never ends up in the game
     CHECK(GameExporter::Export(f.Options("linux-x64", false)).ok);
-    CHECK(!fs::exists(f.out / "My Game" / "sage_icon_1024.png"));
-    CHECK(fs::exists(f.out / "My Game" / "Game" / "icon.png"));
+    CHECK(!fs::exists(f.out / "My Game" / "sage_icon_1024.png") && !fs::exists(f.out / "My Game" / "SAGE_Data" / "sage_icon_1024.png"));
+    CHECK(fs::exists(f.out / "My Game" / "SAGE_Data" / "Game" / "icon.png"));
 }
 
 TEST(PlayerSettings_WindowTitleFormats) {

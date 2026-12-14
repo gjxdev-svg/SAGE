@@ -18,6 +18,7 @@
 #include "Core/Log.h"
 
 #include <SDL3/SDL.h>
+#include "Core/BasePath.h"
 #include <nethost.h>
 
 #include <filesystem>
@@ -31,7 +32,7 @@ inline std::filesystem::path BundledRoot() {
     namespace fs = std::filesystem;
     std::error_code ec;
 
-    if (const char* base = SDL_GetBasePath()) {
+    if (const char* base = Sage::BasePath()) {
         const fs::path shipped = fs::path(base) / "dotnet";
         if (fs::exists(shipped / "host" / "fxr", ec)) return shipped;
     }

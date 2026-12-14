@@ -1,3 +1,4 @@
+#include "Core/BasePath.h"
 #include "Application.h"
 #include "Config.h"
 #include "Profiler.h"
@@ -17,7 +18,7 @@ namespace {
 // <executable folder>/Shaders when it exists (packaged builds), otherwise the build-tree path baked in by CMake.
 std::string ResolveShaderDirectory(const std::string& configured) {
     if (!configured.empty()) return configured;
-    if (const char* base = SDL_GetBasePath()) {
+    if (const char* base = Sage::BasePath()) {
         const std::string local = std::string(base) + "Shaders";
         SDL_PathInfo info;
         if (SDL_GetPathInfo(local.c_str(), &info) && info.type == SDL_PATHTYPE_DIRECTORY) return local;
@@ -40,7 +41,7 @@ void ApplyWindowIcon(SDL_Window* window, const std::string& custom) {
     if (custom == "none") return;
     if (!custom.empty() && fs::exists(custom, ec)) iconPath = custom;
     else if (!custom.empty()) return;
-    if (iconPath.empty()) if (const char* base = SDL_GetBasePath()) {
+    if (iconPath.empty()) if (const char* base = Sage::BasePath()) {
         const fs::path local = fs::path(base) / "Icons" / "sage_icon_256.png";
         if (fs::exists(local, ec)) iconPath = local;
     }
@@ -71,7 +72,7 @@ std::filesystem::path ResolveAssetDirectory(const std::string& configured) {
     if (!configured.empty()) return configured;
     std::error_code ec;
     if (const std::string dev = SAGE_ASSET_DIR; !dev.empty() && fs::is_directory(dev, ec)) return dev;
-    if (const char* base = SDL_GetBasePath()) return fs::path(base) / "Assets";
+    if (const char* base = Sage::BasePath()) return fs::path(base) / "Assets";
     return "Assets";
 }
 

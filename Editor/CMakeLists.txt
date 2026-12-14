@@ -587,7 +587,7 @@ set(SAGE_PLAYER_PLATFORM "${_sage_os}-${_sage_cpu}")
 set(SAGE_PLAYER_KIT_ROOT "${CMAKE_CURRENT_BINARY_DIR}/PlayerKit")
 set(SAGE_PLAYER_KIT_DIR  "${SAGE_PLAYER_KIT_ROOT}/${SAGE_PLAYER_PLATFORM}")
 file(GENERATE OUTPUT "${SAGE_PLAYER_KIT_DIR}/kit.json" CONTENT
-"{ \"platform\": \"${SAGE_PLAYER_PLATFORM}\", \"player\": \"$<TARGET_FILE_NAME:SagePlayer>\", \"playerDev\": \"$<TARGET_FILE_NAME:SagePlayerDev>\", \"version\": \"${PROJECT_VERSION}\" }\n")
+"{ \"platform\": \"${SAGE_PLAYER_PLATFORM}\", \"player\": \"$<TARGET_FILE_NAME:SagePlayer>\", \"playerDev\": \"$<TARGET_FILE_NAME:SagePlayerDev>\", \"layout\": \"data-folder\", \"version\": \"${PROJECT_VERSION}\" }\n")
 set(SAGE_KIT_FRAMEWORK_COMMAND ${CMAKE_COMMAND} -E echo "player kit: ${SAGE_PLAYER_PLATFORM}")
 if(SAGE_USE_SDL3_FRAMEWORK)
     set(SAGE_KIT_FRAMEWORK_COMMAND ${CMAKE_COMMAND} -E copy_directory

@@ -1,3 +1,4 @@
+#include "Core/BasePath.h"
 #include "Scene/Reflection.h"
 #include <cstring>
 #include "Scene/ComponentState.h"
@@ -706,7 +707,7 @@ namespace Sage {
         // The compiled scripts live in <exeDir>/Scripts (SageScripts builds them there). Prefer that folder over the absolute
         // build-time path baked in by CMake, so a copied or packaged build finds its own scripts. Falls back to the configured path.
         fs::path BesideExe(const fs::path& configured) {
-            if (const char* base = SDL_GetBasePath()) {
+            if (const char* base = Sage::BasePath()) {
                 std::error_code ec;
                 const fs::path dir = fs::path(base) / "Scripts";
                 if (fs::is_directory(dir, ec)) return dir / configured.filename();

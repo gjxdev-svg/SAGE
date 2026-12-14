@@ -17,6 +17,7 @@
 
 #define NO_SDL_VULKAN_TYPEDEFS   // volk already provides the Vulkan types
 #include <SDL3/SDL.h>
+#include "Core/BasePath.h"
 #include <SDL3/SDL_vulkan.h>
 
 #include "RHI/RHI.h"
@@ -52,7 +53,7 @@ bool PrepareVulkan() {
         setenv("VK_DRIVER_FILES",     (sdk + "/share/vulkan/icd.d/MoltenVK_icd.json").c_str(), 0);
         setenv("VK_ADD_LAYER_PATH",   (sdk + "/share/vulkan/explicit_layer.d").c_str(), 0);
     }
-    const char* base = SDL_GetBasePath();
+    const char* base = Sage::BasePath();
     const std::string bundled = base ? (std::string(base) + "libMoltenVK.dylib") : std::string();
     const std::string loader  = sdk.empty() ? std::string() : (sdk + "/lib/libvulkan.1.dylib");
 

@@ -11,6 +11,7 @@
 #include "UI/EditorProject.h"
 
 #include <SDL3/SDL.h>
+#include "Core/BasePath.h"
 
 #include <cstdio>
 #include <cstring>
@@ -33,7 +34,7 @@ static void Fail(const std::string& message) {
 
 int main(int argc, char* argv[]) {
     fs::path base;
-    if (const char* b = SDL_GetBasePath()) base = b;
+    if (const char* b = Sage::BasePath()) base = b;
 
     fs::path gameRoot = base / "Game";
     bool forceVulkan = false;

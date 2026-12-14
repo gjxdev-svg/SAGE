@@ -7,6 +7,7 @@
 // rules with the editor's Play mode (same script engine, same systems, same renderer) but has no panels, no undo and no
 // asset editing. A development build (SAGE_PLAYER_DEV) adds the debug overlay in Player/DevOverlay.h.
 
+#include "Core/BasePath.h"
 #include "Application.h"
 #include "Audio/AudioEngine.h"
 #include "Core/Log.h"
@@ -82,7 +83,7 @@ public:
         std::filesystem::path fontPath = assets.Root() / "Fonts" / "Roboto-Medium.ttf";
         std::error_code ec;
         if (!std::filesystem::exists(fontPath, ec)) {
-            if (const char* base = SDL_GetBasePath()) fontPath = std::filesystem::path(base) / "Assets" / "Fonts" / "Roboto-Medium.ttf";
+            if (const char* base = Sage::BasePath()) fontPath = std::filesystem::path(base) / "Assets" / "Fonts" / "Roboto-Medium.ttf";
         }
         m_fontLoaded = m_font.Load(device, fontPath, 48.0f);
         if (!m_fontLoaded) SAGE_LOG_WARN("No HUD font found (%s): in-game text is off", fontPath.string().c_str());
