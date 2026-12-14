@@ -8,10 +8,7 @@ name: Players
 # A distribution is only listed as supported in README.md once its job here is green.
 
 on:
-  workflow_dispatch:
-  push:
-    branches: [ main, Editor ]
-    paths: [ 'Editor/**', 'Scripts/**', 'Samples/Emberfall/**', '.github/**' ]
+  workflow_dispatch:   # manual only (Actions > Players > Run workflow): it builds 5 Linux distros + macOS + Windows, so it must not run on every push
 
 env:
   SLANG_VERSION: "2026.22"

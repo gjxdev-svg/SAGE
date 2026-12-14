@@ -26,10 +26,6 @@ jobs:
           - { name: macOS,   os: macos-latest,  slang_asset: macos-aarch64.tar.gz, kit: macos-arm64 }
           - { name: Linux,   os: ubuntu-22.04,  slang_asset: linux-x86_64.tar.gz,  kit: linux-x64 }
           - { name: Windows, os: windows-2022,  slang_asset: windows-x86_64.zip,   kit: windows-x64 }
-          # optional: if one of these fails the release is still published, just without that kit
-          - { name: macOS Intel, os: macos-15-intel,   slang_asset: macos-x86_64.tar.gz,  kit: macos-x64,   optional: true }
-          - { name: Linux ARM64, os: ubuntu-24.04-arm, slang_asset: linux-aarch64.tar.gz, kit: linux-arm64, optional: true }
-    continue-on-error: ${{ matrix.optional == true }}
     steps:
       - uses: actions/checkout@v4
 
@@ -239,7 +235,6 @@ jobs:
             test -f "all-kits/$id/kit.json" || { echo "kit $id has no kit.json"; exit 1; }
           done
           # a download must hold macOS, Windows and Linux players
-          # these three are required (macos-x64 and linux-arm64 are optional extras)
           for id in macos-arm64 windows-x64 linux-x64; do test -d "all-kits/$id" || { echo "missing kit $id"; exit 1; }; done
           find all-kits -type f \( -name SagePlayer -o -name SagePlayerDev -o -name dotnet \) -exec chmod +x {} +
           ls all-kits
@@ -247,9 +242,9 @@ jobs:
       # ---- the download ------------------------------------------------------------------------------------------
       # SAGE-<Platform>.zip holds exactly three things and nothing else:
       #   SAGE Hub      the Hub (compiled)
-      #   SAGE          the editor (compiled) with every library and tool it needs already inside
+      #   SAGE Editor   the editor (compiled) with every library and tool it needs already inside
       #   Sample        one finished game made in the editor: Emberfall
-      # macOS: "SAGE Hub.app" and "SAGE.app" (everything inside the apps) + "Sample".
+      # macOS: "SAGE Hub.app" and "SAGE Editor.app" (everything inside the apps) + "Sample".
       # Windows / Linux: the two folders each hold a program you double-click + the files that program needs, + "Sample".
       - name: Assemble the download
         shell: bash
@@ -290,8 +285,8 @@ jobs:
 
           if [ "$RUNNER_OS" = "macOS" ]; then
             cmake --build build --target SageMacApp
-            cp -R build/SAGE.app "pkg/SAGE.app"
-            R="pkg/SAGE.app/Contents/Resources"
+            cp -R build/SAGE.app "pkg/SAGE Editor.app"
+            R="pkg/SAGE Editor.app/Contents/Resources"
             for d in Shaders Assets Icons dotnet Scripts ScriptCoreSource PlayerKit; do
               if [ -d "stage/editor/$d" ]; then rm -rf "$R/$d"; cp -R "stage/editor/$d" "$R/$d"; fi
             done
@@ -299,23 +294,23 @@ jobs:
             cp -R "hub-build/SAGE Hub.app" "pkg/SAGE Hub.app"
             rm -rf "pkg/SAGE Hub.app/Contents/Resources/Samples"   # the Hub app would otherwise carry every sample in the repo
             cp -R stage/Sample pkg/Sample
-            codesign --force --deep --sign - "pkg/SAGE.app" || echo "ad-hoc signing of the editor failed"
+            codesign --force --deep --sign - "pkg/SAGE Editor.app" || echo "ad-hoc signing of the editor failed"
             codesign --force --deep --sign - "pkg/SAGE Hub.app"    || echo "ad-hoc signing of the Hub failed"
             (cd pkg && ditto -c -k . "$ZIP")
           else
             cp -R stage/hub    "pkg/SAGE Hub"
-            cp -R stage/editor "pkg/SAGE"
+            cp -R stage/editor "pkg/SAGE Editor"
             cp -R stage/Sample pkg/Sample
             if [ "$RUNNER_OS" = "Linux" ]; then
               # the artifact upload drops permissions, so everything that must be executable is set here, inside the zip
               find pkg -type f \( -name SAGEHub -o -name MyEngine -o -name dotnet -o -name SagePlayer -o -name SagePlayerDev -o -name slangc \) -exec chmod +x {} +
-              (cd pkg && zip -qr -y "$ZIP" "SAGE Hub" "SAGE" Sample)
+              (cd pkg && zip -qr -y "$ZIP" "SAGE Hub" "SAGE Editor" Sample)
             else
-              (cd pkg && 7z a -tzip "$ZIP" "SAGE Hub" "SAGE" Sample > /dev/null)
+              (cd pkg && 7z a -tzip "$ZIP" "SAGE Hub" "SAGE Editor" Sample > /dev/null)
             fi
           fi
           ls -lh "$ZIP"
-          echo "---- top level of the zip (must be exactly: SAGE Hub, SAGE, Sample) ----"
+          echo "---- top level of the zip (must be exactly: SAGE Hub, SAGE Editor, Sample) ----"
           (cd pkg && ls -1)
 
       - name: Upload build
