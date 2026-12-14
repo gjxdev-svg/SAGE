@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deletes the old build folders and builds the SAGE Editor and the SAGE Hub from scratch on a Mac, then puts three things
-# in <project>/dist:   "SAGE Editor.app"   "SAGE Hub.app"   Sample/Emberfall
+# Deletes the old build folders and builds SAGE (the editor) and the SAGE Hub from scratch on a Mac, then puts three things
+# in <project>/dist and installs the two apps into /Applications:   "SAGE.app"   "SAGE Hub.app"   Sample/Emberfall
 # Same layout the GitHub release has, so what you test here is what users get. Run it from anywhere:  ./Tools/rebuild-mac.sh
 # It deletes only: build/  hub-build/  Hub/build/  dist/   (never your sources, and not Library/Tools, so Slang and .NET are not downloaded again)
 set -euo pipefail
@@ -61,7 +61,7 @@ cmake --build hub-build --parallel "$JOBS" --target SageHubApp
 # ---- 6. put everything in dist/ (same as the GitHub release) -----------------------------------------------------------
 say "Assembling dist/"
 mkdir -p dist/Sample
-APP="dist/SAGE Editor.app"
+APP="dist/SAGE.app"
 cp -R build/SAGE.app "$APP"
 R="$APP/Contents/Resources"
 
@@ -77,7 +77,21 @@ fi
 rm -rf "$R/ScriptCoreSource"; mkdir -p "$R/ScriptCoreSource"
 cp -R Scripts/SageScriptCore/. "$R/ScriptCoreSource/"
 rm -rf "$R/ScriptCoreSource/obj" "$R/ScriptCoreSource/bin"
-[ -d build/PlayerKit ] && { rm -rf "$R/PlayerKit"; cp -R build/PlayerKit "$R/PlayerKit"; }   # File > Build Game
+[ -d build/PlayerKit ] && { rm -rf "$R/PlayerKit"; cp -R build/PlayerKit "$R/PlayerKit"; }   # File > Build Game: this Mac's kit
+# the kits of the other systems can only be built by GitHub; Tools/harvest-kits.sh keeps them in Library/PlayerKits
+mkdir -p "$R/PlayerKit"
+if ls Library/PlayerKits/*/kit.json >/dev/null 2>&1; then
+  for k in Library/PlayerKits/*/; do
+    id="$(basename "$k")"
+    [ -d "$R/PlayerKit/$id" ] || ditto "$k" "$R/PlayerKit/$id"
+  done
+else
+  echo
+  echo "NOTE: no Windows/Linux player kits yet. Get them once from a release download:"
+  echo "      ./Tools/harvest-kits.sh ~/Downloads/SAGE-macOS      (the unzipped release folder)"
+  echo
+fi
+echo "Player kits in the editor:"; ls "$R/PlayerKit"
 codesign --force --deep --sign - "$APP" || echo "WARNING: could not sign the editor app"
 
 cp -R "hub-build/SAGE Hub.app" "dist/SAGE Hub.app"
@@ -91,11 +105,20 @@ rm -rf dist/Sample/Emberfall/Library dist/Sample/Emberfall/Tests dist/Sample/Emb
        dist/Sample/Emberfall/Scripts/Sage.user.props dist/Sample/Emberfall/global.json
 find dist/Sample -name '.DS_Store' -delete
 
+# ---- 7. install into Applications: exactly one SAGE and one SAGE Hub, any older SAGE apps are removed ----------------------------------
+say "Installing into /Applications"
+for old in "SAGE Editor.app" "SAGE.app" "SAGE Hub.app"; do
+  rm -rf "/Applications/$old" "$HOME/Applications/$old"
+done
+for name in "SAGE.app" "SAGE Hub.app"; do
+  ditto "dist/$name" "/Applications/$name"
+done
+
 say "Done"
-echo "  $ROOT/dist/SAGE Hub.app"
-echo "  $ROOT/dist/SAGE Editor.app"
-echo "  $ROOT/dist/Sample/Emberfall"
+echo "  /Applications/SAGE Hub.app"
+echo "  /Applications/SAGE.app"
+echo "  $ROOT/dist/Sample/Emberfall   (the sample game)"
 echo
-echo "Open the Hub. If it says no editor is installed: Installs > Locate > pick the dist folder (or SAGE Editor.app)."
+echo "Open the Hub. If it says no editor is installed: Installs > Locate > pick /Applications/SAGE.app."
 echo "First launch of an unsigned app: right-click > Open."
-open dist
+open /Applications

@@ -416,7 +416,8 @@ void Store::DetectInstalls() {
         for (int i = 0; i < 5 && !dir.empty(); ++i, dir = dir.parent_path()) {
             addFolder(dir);
             addFolder(dir / "Editor");
-            addFolder(dir / "SAGE Editor");     // the download: "SAGE Hub", "SAGE Editor" and "Sample" side by side
+            addFolder(dir / "SAGE");            // the download: "SAGE Hub", "SAGE" (the editor) and "Sample" side by side
+            addFolder(dir / "SAGE Editor");     // older downloads called the editor folder "SAGE Editor"
             if (dir == dir.parent_path()) break;
         }
     }
