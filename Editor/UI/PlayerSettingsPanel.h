@@ -6,6 +6,7 @@
 
 #include "UI/EditorProject.h"
 #include "UI/PlayerSettings.h"
+#include "Core/NativeDialog.h"
 
 #include "imgui.h"
 
@@ -186,7 +187,8 @@ namespace Sage {
                 c |= Check("Show a splash screen", s.showSplash, "game");
                 if (s.showSplash) {
                     c |= Float("Splash duration", s.splashSeconds, 1.0f, 10.0f, 0.1f, "%.1f s", "game");
-                    c |= Check("Show the game icon on the splash", s.splashShowIcon, "game");
+                    c |= Check("Show an icon on the splash", s.splashShowIcon, "game");
+                    if (s.splashShowIcon) c |= SplashIconRow(s);
                     c |= Text("Splash title", s.splashTitle, s.productName.empty() ? m_project.name.c_str() : s.productName.c_str(), "game");
                     c |= Text("Splash subtitle", s.splashSubtitle, "Leave empty for no second line", "game");
                     Row("");
@@ -274,7 +276,7 @@ namespace Sage {
             const PlayerSettings d;
             switch (page) {
             case 0: s.companyName = d.companyName; s.productName = d.productName; s.version = d.version; s.description = d.description; s.bundleId = d.bundleId;
-                s.iconPath = d.iconPath; s.showSplash = d.showSplash; s.splashSeconds = d.splashSeconds; s.splashShowIcon = d.splashShowIcon; s.splashTitle = d.splashTitle; s.splashSubtitle = d.splashSubtitle; s.titleFormat = d.titleFormat; break;
+                s.iconPath = d.iconPath; s.showSplash = d.showSplash; s.splashSeconds = d.splashSeconds; s.splashShowIcon = d.splashShowIcon; s.splashIconPath = d.splashIconPath; s.splashTitle = d.splashTitle; s.splashSubtitle = d.splashSubtitle; s.titleFormat = d.titleFormat; break;
             case 1: s.windowMode = d.windowMode; s.width = d.width; s.height = d.height; s.resizable = d.resizable; s.startMaximized = d.startMaximized;
                     s.alwaysOnTop = d.alwaysOnTop; s.runInBackground = d.runInBackground; s.showCursor = d.showCursor; s.confineCursor = d.confineCursor; break;
             case 2: s.vsync = d.vsync; s.targetFPS = d.targetFPS; s.idleFPS = d.idleFPS; std::memcpy(s.background, d.background, sizeof(s.background));
@@ -286,73 +288,79 @@ namespace Sage {
             }
         }
 
-        // The icon file: typed as a path (relative to the project folder) or picked with the system file dialog.
-        bool IconRow(PlayerSettings& s) {
+        // An icon file: typed as a path (relative to the project folder) or picked with the system file dialog. A picked file
+        // from outside the project is copied into the project's Assets/Icons, so the project (and the exported game) carries it.
+        bool IconField(const char* label, std::string& path, NativeDialog::Picker& pick, const char* hint, const char* noneText, bool gameIcon) {
             bool c = false;
             std::string picked;
-            {
-                std::lock_guard<std::mutex> lock(m_pick.mutex);
-                if (m_pick.ready) { picked = m_pick.path; m_pick.ready = false; }
-            }
-            if (!picked.empty()) {
+            if (pick.Take(picked)) {
                 std::error_code ec;
                 const std::filesystem::path abs = PathFromUtf8(picked);
-                const std::filesystem::path rel = std::filesystem::relative(abs, m_project.root, ec);
+                std::filesystem::path rel = std::filesystem::relative(abs, m_project.root, ec);
                 const bool inside = !ec && !rel.empty() && *rel.begin() != "..";
-                std::string text = inside ? PathToUtf8(rel) : picked;
+                if (!inside) {
+                    const std::filesystem::path dir = m_project.root / "Assets" / "Icons";
+                    std::filesystem::create_directories(dir, ec);
+                    std::filesystem::path dest = dir / abs.filename();
+                    for (int n = 2; std::filesystem::exists(dest, ec) && !std::filesystem::equivalent(dest, abs, ec) && n < 100; ++n)
+                        dest = dir / (abs.stem().string() + "_" + std::to_string(n) + abs.extension().string());
+                    std::filesystem::copy_file(abs, dest, std::filesystem::copy_options::overwrite_existing, ec);
+                    rel = ec ? std::filesystem::path() : std::filesystem::relative(dest, m_project.root, ec);
+                }
+                std::string text = rel.empty() ? picked : PathToUtf8(rel);
                 std::replace(text.begin(), text.end(), '\\', '/');
-                s.iconPath = text;
+                path = text;
                 c = true;
             }
-            if (Match("Game icon")) {
-                Row("Game icon");
+            if (Match(label)) {
+                Row(label);
                 char buf[512];
-                std::snprintf(buf, sizeof(buf), "%s", s.iconPath.c_str());
+                std::snprintf(buf, sizeof(buf), "%s", path.c_str());
                 ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
-                if (ImGui::InputTextWithHint("##Game icon", "icon.png in the project folder", buf, sizeof(buf))) { s.iconPath = buf; c = true; }
+                const std::string id = std::string("##") + label;
+                if (ImGui::InputTextWithHint(id.c_str(), hint, buf, sizeof(buf))) { path = buf; c = true; }
                 ImGui::SameLine();
-                if (ImGui::Button("Browse...") && !m_pick.open.exchange(true)) {
+                if (ImGui::Button((std::string("Browse...") + id).c_str())) {
                     static const SDL_DialogFileFilter filters[] = { { "PNG image", "png" } };
-                    const std::string start = PathToUtf8(m_project.root);
                     SDL_Window* window = static_cast<SDL_Window*>(ImGui::GetMainViewport()->PlatformHandle);
-                    SDL_ShowOpenFileDialog(&IconPick::Callback, &m_pick, window, filters, 1, start.c_str(), false);
+                    pick.ShowFile(window, PathToUtf8(m_project.root), filters, 1);
                 }
-                if (!s.iconPath.empty()) { ImGui::SameLine(); if (ImGui::Button("Clear")) { s.iconPath.clear(); c = true; } }
+                if (!path.empty()) { ImGui::SameLine(); if (ImGui::Button((std::string("Clear") + id).c_str())) { path.clear(); c = true; } }
                 Tag("game");
 
                 Row("");
                 std::error_code ec;
-                std::filesystem::path chosen = s.iconPath.empty() ? m_project.root / "icon.png" : PathFromUtf8(s.iconPath);
+                std::filesystem::path chosen = path.empty() ? m_project.root / "icon.png" : PathFromUtf8(path);
                 if (chosen.is_relative()) chosen = m_project.root / chosen;
-                const bool found = std::filesystem::is_regular_file(chosen, ec);
+                const bool found = std::filesystem::is_regular_file(chosen, ec) && (gameIcon || !path.empty());
                 if (found) ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.52f, 1.0f), "Using %s", PathToUtf8(chosen.filename()).c_str());
-                else if (!s.iconPath.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f), "File not found: the SAGE icon is used");
-                else ImGui::TextDisabled("None set: the SAGE icon is used");
-                Row("");
-                ImGui::TextDisabled("Square PNG, 1024 px is best.");
+                else if (!path.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f), "File not found: %s", noneText);
+                else ImGui::TextDisabled("None set: %s", noneText);
             }
             return c;
         }
 
-        struct IconPick {
-            std::mutex mutex;
-            std::string path;
-            std::atomic<bool> ready{ false };
-            std::atomic<bool> open{ false };
-            static void Callback(void* user, const char* const* list, int) {
-                auto* self = static_cast<IconPick*>(user);
-                if (list && list[0]) {
-                    std::lock_guard<std::mutex> lock(self->mutex);
-                    self->path = list[0];
-                    self->ready = true;
-                }
-                self->open = false;
+        bool IconRow(PlayerSettings& s) {
+            bool c = IconField("Game icon", s.iconPath, m_pick, "icon.png in the project folder", "the SAGE icon is used", true);
+            if (Match("Game icon")) {
+                Row("");
+                ImGui::TextDisabled("The taskbar, window, Explorer/Finder and shortcuts. Square PNG, 1024 px is best.");
             }
-        };
+            return c;
+        }
+
+        bool SplashIconRow(PlayerSettings& s) {
+            bool c = IconField("Splash icon", s.splashIconPath, m_splashPick, "empty: the game icon", "the game icon is used", false);
+            if (Match("Splash icon")) {
+                Row("");
+                ImGui::TextDisabled("Only the splash screen. Both icons are copied into the game when it is built.");
+            }
+            return c;
+        }
 
         EditorProject&        m_project;
         std::function<void()> m_onChanged;
-        IconPick              m_pick;
+        NativeDialog::Picker  m_pick, m_splashPick;
         char                  m_filter[64] = {};
         std::string           m_needle;
         int                   m_page = 0;

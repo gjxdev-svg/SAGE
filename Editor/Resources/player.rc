@@ -1,0 +1,4 @@
+// Windows resource script for the game player (SagePlayer.exe / SagePlayerDev.exe).
+// player.ico holds uncompressed (BMP) icon images on purpose: the exporter overwrites them in place with the game's
+// own icon (Export/PeIcon.h), which needs entries of a fixed size. Without a game icon this SAGE icon stays.
+1 ICON "Icons/player.ico"

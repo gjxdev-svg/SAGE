@@ -309,9 +309,13 @@ file(GLOB_RECURSE SAGE_UI_SOURCES CONFIGURE_DEPENDS
 # Windows: embed the icon into the .exe
 set(SAGE_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icons")
 set(SAGE_WIN_RC "")
+set(SAGE_PLAYER_WIN_RC "")
 if(WIN32)
     set(SAGE_WIN_RC "${CMAKE_CURRENT_SOURCE_DIR}/Resources/sage.rc")
     set_source_files_properties("${SAGE_WIN_RC}" PROPERTIES OBJECT_DEPENDS "${SAGE_ICON_DIR}/sage.ico")
+    # the player's icon is stored as plain bitmaps so an export can replace it with the game's own icon (Export/PeIcon.h)
+    set(SAGE_PLAYER_WIN_RC "${CMAKE_CURRENT_SOURCE_DIR}/Resources/player.rc")
+    set_source_files_properties("${SAGE_PLAYER_WIN_RC}" PROPERTIES OBJECT_DEPENDS "${SAGE_ICON_DIR}/player.ico")
 endif()
 
 add_executable(MyEngine
@@ -336,6 +340,9 @@ add_executable(MyEngine
     ${SAGE_SCRIPTING_SOURCES}
     ${SAGE_WIN_RC}
 )
+if(WIN32)
+    set_target_properties(MyEngine PROPERTIES WIN32_EXECUTABLE ON)   # the editor is a window app: no command prompt behind it
+endif()
 
 target_include_directories(MyEngine PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}"               # Config.h
@@ -392,7 +399,7 @@ function(sage_add_player name)
         ${SAGE_RHI_SOURCES}
         ${SAGE_RENDERER2D_SOURCES}
         ${SAGE_SCRIPTING_SOURCES}
-        ${SAGE_WIN_RC}
+        ${SAGE_PLAYER_WIN_RC}
     )
     target_include_directories(${name} PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}"
@@ -409,6 +416,9 @@ function(sage_add_player name)
     endif()
     target_compile_options(${name} PRIVATE ${SAGE_WARN})
     target_link_libraries(${name} PRIVATE SageCore SageSDL3 volk sage_stb)
+    if(WIN32 AND NOT dev)
+        set_target_properties(${name} PROPERTIES WIN32_EXECUTABLE ON)   # a game opens its window only, no command prompt (the development build keeps one for its log)
+    endif()
     if(dev)
         target_compile_definitions(${name} PRIVATE SAGE_PLAYER_DEV)
         target_link_libraries(${name} PRIVATE imgui)

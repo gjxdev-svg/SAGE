@@ -300,7 +300,15 @@ private:
             namespace fs = std::filesystem;
             std::error_code ec;
             fs::path icon;
-            if (!fs::exists(m_paths.gameRoot / "icon_is_default", ec)) {
+            // 1. the splash's own icon (copied into the game by the export), 2. the one named in Player Settings,
+            // 3. the game icon, unless that is only the engine's fallback
+            if (fs::is_regular_file(m_paths.gameRoot / "splash_icon.png", ec)) icon = m_paths.gameRoot / "splash_icon.png";
+            if (icon.empty() && !ps.splashIconPath.empty()) {
+                fs::path chosen = Sage::PathFromUtf8(ps.splashIconPath);
+                if (chosen.is_relative()) chosen = m_paths.gameRoot / chosen;
+                if (fs::is_regular_file(chosen, ec)) icon = chosen;
+            }
+            if (icon.empty() && !fs::exists(m_paths.gameRoot / "icon_is_default", ec)) {
                 if (!ps.iconPath.empty()) {
                     fs::path chosen = Sage::PathFromUtf8(ps.iconPath);
                     if (chosen.is_relative()) chosen = m_paths.gameRoot / chosen;

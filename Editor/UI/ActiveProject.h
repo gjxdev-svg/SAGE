@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL.h>
 #include "Core/BasePath.h"
+#include "Core/NativeDialog.h"
 
 #include <atomic>
 #include <cstdio>
@@ -264,31 +265,11 @@ inline bool Relaunch(const fs::path& projectRoot) {
 
 // ---- the folder picker (async: SDL calls back from the dialog) ----------------------------------------------------
 struct FolderPick {
-    std::mutex  mutex;
-    std::string path;               // UTF-8, filled when the user picked something
-    std::atomic<bool> ready{ false };
-    std::atomic<bool> open{ false };
-
-    static void Callback(void* user, const char* const* list, int) {
-        auto* self = static_cast<FolderPick*>(user);
-        if (list && list[0]) {
-            std::lock_guard<std::mutex> lock(self->mutex);
-            self->path = list[0];
-            self->ready = true;
-        }
-        self->open = false;
-    }
-    void Show(SDL_Window* window, const fs::path& start) {
-        if (open.exchange(true)) return;
-        const std::string s = PathToUtf8(start);
-        SDL_ShowOpenFolderDialog(&FolderPick::Callback, this, window, s.c_str(), false);
-    }
-    bool Take(std::string& out) {
-        if (!ready.exchange(false)) return false;
-        std::lock_guard<std::mutex> lock(mutex);
-        out = path;
-        return true;
-    }
+    // see Core/NativeDialog.h: starts where the caller says (if that folder exists), else where the last pick was
+    void Show(SDL_Window* window, const fs::path& start) { m_picker.ShowFolder(window, start.empty() ? std::string() : PathToUtf8(start)); }
+    bool Take(std::string& out) { return m_picker.Take(out); }
+private:
+    Sage::NativeDialog::Picker m_picker;
 };
 
 } // namespace Sage::ProjectHost

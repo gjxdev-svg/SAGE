@@ -149,6 +149,60 @@ TEST(Export_OldKitKeepsTheFlatLayout) {
     CHECK(fs::exists(pkg / "Shaders" / "Sprite.spv") && fs::exists(pkg / "Game" / "project.sage") && !fs::exists(pkg / "SAGE_Data"));
 }
 
+// A minimal Windows program with one 16 px bitmap icon, built byte by byte (what the player kit's exe has, in miniature).
+static std::vector<uint8_t> MakePeWithIcon16(uint32_t& imageFileOffset) {
+    std::vector<uint8_t> f(0x800, 0);
+    auto p16 = [&](size_t at, uint32_t v) { f[at] = uint8_t(v); f[at + 1] = uint8_t(v >> 8); };
+    auto p32 = [&](size_t at, uint32_t v) { for (int i = 0; i < 4; ++i) f[at + i] = uint8_t(v >> (8 * i)); };
+    f[0] = 'M'; f[1] = 'Z'; p32(0x3C, 0x40);
+    std::memcpy(&f[0x40], "PE\0\0", 4);
+    p16(0x44, 0x8664); p16(0x46, 1); p16(0x44 + 16, 240);       // machine, one section, optional header size
+    p16(0x58, 0x20B); p32(0x58 + 108, 16);                       // PE32+, 16 data directories
+    p32(0x58 + 112 + 2 * 8, 0x1000); p32(0x58 + 112 + 2 * 8 + 4, 0x600);   // resource table: RVA, size
+    const size_t sec = 0x58 + 240;
+    std::memcpy(&f[sec], ".rsrc", 5);
+    p32(sec + 8, 0x600); p32(sec + 12, 0x1000); p32(sec + 16, 0x600); p32(sec + 20, 0x200);   // virtual size/address, raw size/offset
+    const size_t rs = 0x200;                                     // the resource table: type -> id -> language -> data
+    p16(rs + 14, 1);  p32(rs + 16, 3);      p32(rs + 20, 0x80000000u | 0x18);
+    p16(rs + 0x18 + 14, 1); p32(rs + 0x18 + 16, 1); p32(rs + 0x18 + 20, 0x80000000u | 0x30);
+    p16(rs + 0x30 + 14, 1); p32(rs + 0x30 + 16, 1033); p32(rs + 0x30 + 20, 0x48);
+    p32(rs + 0x48, 0x1000 + 0x60); p32(rs + 0x48 + 4, 1128);
+    const size_t img = rs + 0x60;
+    p32(img, 40); p32(img + 4, 16); p32(img + 8, 32); p16(img + 12, 1); p16(img + 14, 32); p32(img + 20, 1088);
+    imageFileOffset = uint32_t(img);
+    return f;
+}
+
+TEST(PeIcon_ReplacesTheBitmapInPlace) {
+    uint32_t at = 0;
+    std::vector<uint8_t> pe = MakePeWithIcon16(at);
+    const fs::path file = fs::temp_directory_path() / "sage_pe_test.exe";
+    { std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(pe.data()), std::streamsize(pe.size())); }
+    Icon::Image icon; icon.width = icon.height = 64; icon.rgba.assign(64 * 64 * 4, 0);
+    for (size_t i = 0; i < icon.rgba.size(); i += 4) { icon.rgba[i] = 10; icon.rgba[i + 1] = 200; icon.rgba[i + 2] = 30; icon.rgba[i + 3] = 255; }
+    std::string why;
+    CHECK(PeIcon::ReplaceIcons(file, icon, &why) == 1);
+    std::vector<uint8_t> after;
+    { std::ifstream in(file, std::ios::binary); after.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()); }
+    CHECK(after.size() == pe.size());                                   // nothing moved
+    CHECK(after[at + 40] == 30 && after[at + 41] == 200 && after[at + 42] == 10 && after[at + 43] == 255);   // first pixel, BGRA
+    size_t changed = 0, outside = 0;
+    for (size_t i = 0; i < pe.size(); ++i) if (pe[i] != after[i]) { ++changed; if (i < at || i >= at + 1128) ++outside; }
+    CHECK(changed > 0 && outside == 0);                                // only the icon image was touched
+    std::error_code ec; fs::remove(file, ec);
+}
+
+TEST(PeIcon_LeavesOtherFilesAlone) {
+    const fs::path file = fs::temp_directory_path() / "sage_not_a_pe.exe";
+    { std::ofstream(file, std::ios::binary) << "this is a text file, not a program"; }
+    Icon::Image icon; icon.width = icon.height = 32; icon.rgba.assign(32 * 32 * 4, 255);
+    std::string why;
+    CHECK(PeIcon::ReplaceIcons(file, icon, &why) == 0 && !why.empty());
+    std::ifstream in(file, std::ios::binary); std::string back; std::getline(in, back);
+    CHECK(back == "this is a text file, not a program");
+    in.close(); std::error_code ec; fs::remove(file, ec);
+}
+
 TEST(Export_LinuxReleaseHasOnlyRuntimeAndGame) {
     Fixture f("sage_export_linux");
     ExportResult r = GameExporter::Export(f.Options("linux-x64", false));
@@ -329,11 +383,26 @@ TEST(PlayerSettings_WindowTitleFormats) {
     CHECK(s.WindowTitle("Proj", "Linux", "Vulkan") == "Ember | SAGE | Linux - Vulkan");
 
     const PlayerSettings back = PlayerSettings::FromJson(s.ToJson());
-    CHECK(back.titleFormat == 2 && back.showSplash && back.iconPath.empty());
+    CHECK(back.titleFormat == 2 && back.showSplash && back.iconPath.empty() && back.splashIconPath.empty());
     s.splashTitle = "Ember"; s.splashSubtitle = ""; s.splashShowIcon = false;
     const PlayerSettings sp = PlayerSettings::FromJson(s.ToJson());
     CHECK(sp.splashTitle == "Ember" && sp.splashSubtitle.empty() && !sp.splashShowIcon);
     CHECK(PlayerSettings{}.splashSubtitle == "Made with the SAGE engine" && PlayerSettings{}.splashShowIcon);
     PlayerSettings odd = PlayerSettings::FromJson(nlohmann::json{ { "titleFormat", 9 }, { "splashSeconds", 99 }, { "iconPath", "a/b.png" } });
     CHECK(odd.titleFormat == 2 && odd.splashSeconds == 10.0f && odd.iconPath == "a/b.png");
+}
+
+TEST(Export_SplashIconIsAGameFileOfItsOwn) {
+    Fixture f("sage_export_splash");
+    PutPng(f.project / "icon.png", SolidImage(256, 200, 50, 50));
+    PutPng(f.project / "Assets" / "Icons" / "splash.png", SolidImage(256, 20, 20, 220));
+    ExportOptions o = f.Options("linux-x64", false);
+    EditorProject& p = o.project;
+    p.player.splashIconPath = "Assets/Icons/splash.png";
+    CHECK(GameExporter::Export(o).ok);
+    const fs::path game = f.out / "My Game" / "SAGE_Data" / "Game";
+    CHECK(fs::exists(game / "icon.png") && fs::exists(game / "splash_icon.png"));
+    CHECK(GameExporter::ResolveSplashIcon(p) == f.project / "Assets" / "Icons" / "splash.png");
+    p.player.splashIconPath = "Assets/Icons/missing.png";
+    CHECK(GameExporter::ResolveSplashIcon(p).empty());
 }

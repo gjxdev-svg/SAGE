@@ -186,31 +186,6 @@ std::string PercentEncode(const std::string& s) {
 
 } // namespace
 
-// ---- PathPick -----------------------------------------------------------------------------------------------------
-void PathPick::Callback(void* user, const char* const* list, int) {
-    auto* self = static_cast<PathPick*>(user);
-    if (list && list[0]) {
-        std::lock_guard<std::mutex> lock(self->m_mutex);
-        self->m_path = list[0];
-        self->m_ready = true;
-    }
-    self->m_open = false;
-}
-void PathPick::ShowFolder(SDL_Window* window, const std::string& start) {
-    if (m_open.exchange(true)) return;
-    SDL_ShowOpenFolderDialog(&PathPick::Callback, this, window, start.empty() ? nullptr : start.c_str(), false);
-}
-void PathPick::ShowFile(SDL_Window* window, const std::string& start) {
-    if (m_open.exchange(true)) return;
-    SDL_ShowOpenFileDialog(&PathPick::Callback, this, window, nullptr, 0, start.empty() ? nullptr : start.c_str(), false);
-}
-bool PathPick::Take(std::string& out) {
-    if (!m_ready.exchange(false)) return false;
-    std::lock_guard<std::mutex> lock(m_mutex);
-    out = m_path;
-    return true;
-}
-
 // ---- helpers ------------------------------------------------------------------------------------------------------
 std::string HostPlatformName() {
 #if defined(__APPLE__)

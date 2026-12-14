@@ -73,3 +73,16 @@ All three are in `Window > Player Settings > General` and saved in `project.sage
 * Linux x86-64 (Ubuntu 24.04, software Vulkan): export from the editor, the packaged game runs from another folder
   with its own .NET runtime and shaders; the release player contains no ImGui symbols.
 * Unit tests cover the package layout for Linux, macOS bundle, release vs development and the safe-replace rule.
+
+## Icons
+
+Player Settings has two icons, and both are copied into the game when it is built (so the game looks the same after it is moved):
+
+* **Game icon**: the window, the taskbar, Explorer/Finder, shortcuts. Windows also gets it inside the `.exe` itself (macOS in the app's `AppIcon.icns`).
+* **Splash icon**: only the splash screen (`Game/splash_icon.png`). Empty: the splash uses the game icon.
+
+An icon picked from outside the project is copied into the project's `Assets/Icons/`.
+
+The Windows `.exe` icon needs a player kit built with this version or newer (the kit's exe carries bitmap icon images that the exporter overwrites).
+Older kits still export fine, but their `.exe` keeps the SAGE icon (the export log says so). Release players have no command prompt; the
+development build keeps one for its log.

@@ -14,6 +14,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include "Core/NativeDialog.h"
 
 struct SDL_Window;
 
@@ -59,16 +60,12 @@ struct Settings {
 // A native file / folder dialog. SDL calls back from another thread, so results are handed over through Take().
 class PathPick {
 public:
-    void ShowFolder(SDL_Window* window, const std::string& start);
-    void ShowFile(SDL_Window* window, const std::string& start);
-    bool Take(std::string& out);
-    bool Busy() const { return m_open; }
+    void ShowFolder(SDL_Window* window, const std::string& start) { m_picker.ShowFolder(window, start); }
+    void ShowFile(SDL_Window* window, const std::string& start)   { m_picker.ShowFile(window, start); }
+    bool Take(std::string& out) { return m_picker.Take(out); }
+    bool Busy() const { return false; }   // a new request always goes through (Core/NativeDialog.h)
 private:
-    static void Callback(void* user, const char* const* list, int filter);
-    std::mutex        m_mutex;
-    std::string       m_path;
-    std::atomic<bool> m_ready{ false };
-    std::atomic<bool> m_open{ false };
+    Sage::NativeDialog::Picker m_picker;
 };
 
 class Store {

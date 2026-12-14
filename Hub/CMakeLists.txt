@@ -9,6 +9,9 @@ if(CMAKE_MATCH_1)
 endif()
 
 project(SAGEHub VERSION ${SAGE_HUB_VERSION} LANGUAGES C CXX)
+if(WIN32)
+    enable_language(RC)   # Resources.rc embeds hub.ico into SAGEHub.exe
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -94,8 +97,11 @@ target_compile_options(hub_stb PRIVATE ${SAGE_NOWARN})
 #  so the Hub and the editor can never disagree about what a project is.
 # ============================================================================
 set(SAGE_HUB_EXE_OPTIONS "")
+set(SAGE_HUB_RC "")
 if(WIN32)
     set(SAGE_HUB_EXE_OPTIONS WIN32)
+    set(SAGE_HUB_RC "${CMAKE_CURRENT_SOURCE_DIR}/Resources.rc")   # the exe icon: Explorer, taskbar, Alt-Tab, pinned shortcuts
+    set_source_files_properties("${SAGE_HUB_RC}" PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/hub.ico")
 endif()
 
 add_executable(SAGEHub ${SAGE_HUB_EXE_OPTIONS}
@@ -110,6 +116,7 @@ add_executable(SAGEHub ${SAGE_HUB_EXE_OPTIONS}
     src/HubApp.h
     "${SAGE_EDITOR_DIR}/UI/EditorProject.cpp"
     "${SAGE_EDITOR_DIR}/Core/Log.cpp"
+    ${SAGE_HUB_RC}
 )
 
 target_include_directories(SAGEHub PRIVATE

@@ -11,6 +11,7 @@
 #include "UI/EditorProject.h"
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>   // WinMain for the Windows GUI subsystem (a game has no command prompt)
 #include "Core/BasePath.h"
 
 #include <cstdio>

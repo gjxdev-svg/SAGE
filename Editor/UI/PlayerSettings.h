@@ -23,7 +23,8 @@ struct PlayerSettings {
     // Startup
     bool  showSplash = true;          // the engine splash before the game starts
     float splashSeconds = 2.5f;       // total time, including the fades
-    bool  splashShowIcon = true;      // the game icon beside the text
+    bool  splashShowIcon = true;      // an icon beside the text
+    std::string splashIconPath;       // the splash's own icon (PNG, square), relative to the project folder; empty: the game icon above
     std::string splashTitle;          // big line; empty: the product name
     std::string splashSubtitle = "Made with the SAGE engine";   // small line; empty: none
     int   titleFormat = 1;            // window title: 0 the product name, 1 "Name | SAGE | Platform | API", 2 "Name | SAGE | Platform - API"
@@ -79,7 +80,7 @@ struct PlayerSettings {
         j["companyName"] = companyName; j["productName"] = productName; j["version"] = version;
         j["description"] = description; j["bundleId"] = bundleId; j["iconPath"] = iconPath;
         j["showSplash"] = showSplash; j["splashSeconds"] = splashSeconds; j["titleFormat"] = titleFormat;
-        j["splashShowIcon"] = splashShowIcon; j["splashTitle"] = splashTitle; j["splashSubtitle"] = splashSubtitle;
+        j["splashShowIcon"] = splashShowIcon; j["splashIconPath"] = splashIconPath; j["splashTitle"] = splashTitle; j["splashSubtitle"] = splashSubtitle;
         j["windowMode"] = windowMode; j["width"] = width; j["height"] = height; j["resizable"] = resizable;
         j["startMaximized"] = startMaximized; j["alwaysOnTop"] = alwaysOnTop; j["runInBackground"] = runInBackground;
         j["showCursor"] = showCursor; j["confineCursor"] = confineCursor;
@@ -107,7 +108,7 @@ struct PlayerSettings {
         str("companyName", s.companyName); str("productName", s.productName); str("version", s.version);
         str("description", s.description); str("bundleId", s.bundleId); str("iconPath", s.iconPath);
         flag("showSplash", s.showSplash); num("splashSeconds", s.splashSeconds); num("titleFormat", s.titleFormat);
-        flag("splashShowIcon", s.splashShowIcon); str("splashTitle", s.splashTitle); str("splashSubtitle", s.splashSubtitle);
+        flag("splashShowIcon", s.splashShowIcon); str("splashIconPath", s.splashIconPath); str("splashTitle", s.splashTitle); str("splashSubtitle", s.splashSubtitle);
         num("windowMode", s.windowMode); num("width", s.width); num("height", s.height); flag("resizable", s.resizable);
         flag("startMaximized", s.startMaximized); flag("alwaysOnTop", s.alwaysOnTop); flag("runInBackground", s.runInBackground);
         flag("showCursor", s.showCursor); flag("confineCursor", s.confineCursor);

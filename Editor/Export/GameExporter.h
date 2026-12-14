@@ -16,6 +16,7 @@
 // No ImGui and no editor code is in a release player; a development player adds the debug overlay.
 
 #include "Export/IconWriter.h"
+#include "Export/PeIcon.h"
 #include "UI/EditorProject.h"
 
 #include <stb_image.h>
@@ -286,6 +287,18 @@ public:
             else if (icon.width != icon.height) r.log.push_back("Icon is not square (" + std::to_string(icon.width) + "x" + std::to_string(icon.height) + "): the middle is used");
             else if (icon.width < 256) r.log.push_back("Icon is small (" + std::to_string(icon.width) + " px): 1024x1024 looks best");
         }
+        // the splash screen's own icon, a second file: the game icon above is for the window, taskbar and the exe
+        const fs::path splashSource = ResolveSplashIcon(o.project);
+        if (!splashSource.empty()) {
+            if (!copyFile(splashSource, gameDir / "splash_icon.png")) return fail(r.error);
+            r.log.push_back("Splash icon (" + PathToUtf8(splashSource.filename()) + ")");
+        }
+        // Windows: the same icon goes into the .exe itself (Explorer, taskbar, shortcuts), where a PNG next to it cannot reach
+        if (win && icon.Valid() && iconSource.filename() != kDefaultIconFile) {
+            std::string why;
+            const int n = PeIcon::ReplaceIcons(exeDir / exeName, icon, &why);
+            r.log.push_back(n > 0 ? "Exe icon (" + std::to_string(n) + " sizes)" : "The .exe keeps the SAGE icon: " + why);
+        }
         if (hasScripts && !copyFile(o.gameAssembly, gameDir / "GameScripts.dll")) return fail(r.error);
         if (fs::exists(o.controlsFile, ec) && !copyFile(o.controlsFile, gameDir / "controls.input")) return fail(r.error);
         if (fs::exists(o.attachmentsFile, ec) && !copyFile(o.attachmentsFile, gameDir / "scene_scripts.json")) return fail(r.error);
@@ -371,6 +384,16 @@ public:
         if (fs::is_regular_file(p.root / "icon.png", ec)) return p.root / "icon.png";
         if (fs::is_regular_file(kitDir / kDefaultIconFile, ec)) return kitDir / kDefaultIconFile;
         return {};
+    }
+
+    // The splash's own icon: Player Settings > Splash icon. Empty when none is set (the splash then uses the game icon).
+    static std::filesystem::path ResolveSplashIcon(const EditorProject& p) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        if (p.player.splashIconPath.empty()) return {};
+        fs::path chosen = PathFromUtf8(p.player.splashIconPath);
+        if (chosen.is_relative()) chosen = p.root / chosen;
+        return fs::is_regular_file(chosen, ec) ? chosen : fs::path();
     }
 
 private:

@@ -1,0 +1,2 @@
+// Windows resource script: embeds the Hub icon into SAGEHub.exe (Explorer, taskbar, Alt-Tab, pinned shortcuts).
+1 ICON "Assets/hub.ico"
