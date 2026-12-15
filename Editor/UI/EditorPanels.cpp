@@ -9,6 +9,8 @@
 #include "Scene/VisualScript/ScriptFiles.h"
 #include "UI/ReflectionUI.h"
 #include "UI/InfiniteDrag.h"
+#include "UI/PanelIcons.h"
+#include "UI/ThumbnailCache.h"
 
 #include "imgui.h"
 #include <stb_image.h>
@@ -24,6 +26,7 @@
 #include <chrono>
 #include <ctime>
 #include <fstream>
+#include <map>
 #include <set>
 
 namespace Sage {
@@ -85,7 +88,38 @@ namespace Sage {
                 };
         }
 
+        // A UI Canvas object: it shows a UI screen while the game runs. A UI screen only appears in the game through one of these.
+        void QueueCreateCanvas(EditorContext& ctx, std::function<void()>& deferred, Guid parent, const std::string& screen) {
+            deferred = [&ctx, parent, screen] {
+                Guid created;
+                ctx.Structural("Create UI Canvas", [&] {
+                    flecs::entity p = ctx.scene->FindByGuid(parent);
+                    flecs::entity e = ctx.scene->CreateEntity(screen.empty() ? "UI Canvas" : screen.c_str(), p);
+                    if (const ComponentInfo* info = ComponentRegistry::Get().Find("Script")) {
+                        nlohmann::json fields = nlohmann::json::object();
+                        if (!screen.empty()) fields["Canvas"] = screen;
+                        info->fromJson(e, nlohmann::json{ { "className", "UICanvas" }, { "fields", fields.dump() } });
+                    }
+                    created = ctx.scene->GetGuid(e);
+                    });
+                if (created.IsValid()) ctx.selected = created;
+                };
+        }
+
+        // Accepts a .ui file dragged from the Project panel: it becomes a UI Canvas object under `parent`.
+        void AcceptUiDrop(EditorContext& ctx, std::function<void()>& deferred, Guid parent) {
+            if (!ctx.Editing() || !ImGui::BeginDragDropTarget()) return;
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SAGE_UI"))
+                QueueCreateCanvas(ctx, deferred, parent, static_cast<const char*>(payload->Data));
+            ImGui::EndDragDropTarget();
+        }
+
         void DrawCreateMenu(EditorContext& ctx, std::function<void()>& deferred, Guid parent) {
+            if (ImGui::BeginMenu("UI")) {
+                if (ImGui::MenuItem("Canvas")) QueueCreateCanvas(ctx, deferred, parent, "");
+                ImGui::TextDisabled("Or drag a .ui file from Project here.");
+                ImGui::EndMenu();
+            }
             if (ImGui::MenuItem("Create Empty")) QueueCreate(ctx, deferred, parent, "Empty", {});
             if (ImGui::BeginMenu("2D Object")) {
                 if (ImGui::MenuItem("Sprite")) QueueCreate(ctx, deferred, parent, "Sprite", { "Sprite" });
@@ -95,12 +129,43 @@ namespace Sage {
             }
         }
 
+        // What an object is, for its icon: judged from the components it has.
+        PanelIcons::EntityKind KindOfEntity(flecs::entity e, bool hasChildren) {
+            auto has = [&](const char* name) { const ComponentInfo* i = ComponentRegistry::Get().Find(name); return i && i->has(e); };
+            using K = PanelIcons::EntityKind;
+            if (const Script* sc = e.try_get<Script>(); sc && sc->className == "UICanvas") return K::Canvas;
+            if (has("RigidBody2D")) return K::Physics;
+            if (has("Sprite")) return K::Sprite;
+            if (has("AudioSource")) return K::Audio;
+            if (has("BoxCollider2D") || has("CircleCollider2D")) return K::Collider;
+            if (has("Script")) return K::Script;
+            return hasChildren ? K::Group : K::Empty;
+        }
+
+        // The icon and the name of a row, drawn over an (empty-labelled) tree node or selectable.
+        void DrawEntityLabel(flecs::entity e, bool hasChildren, bool inactive, bool showCount, int childCount, float labelX) {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+            const float fh = ImGui::GetFontSize(), s = fh * 1.05f;
+            const float x = r0.x + labelX, mid = (r0.y + r1.y) * 0.5f;
+            const PanelIcons::EntityKind kind = KindOfEntity(e, hasChildren);
+            PanelIcons::Entity(dl, ImVec2(x, mid - s * 0.5f), s, kind, inactive, true);
+            const ImU32 text = ImGui::GetColorU32(inactive ? ImGuiCol_TextDisabled : ImGuiCol_Text);
+            const char* name = DisplayName(e);
+            dl->AddText(ImVec2(x + s + 6.0f, mid - fh * 0.5f), text, name);
+            if (showCount && childCount > 0) {
+                const float nx = x + s + 6.0f + ImGui::CalcTextSize(name).x + 8.0f;
+                char n[24]; std::snprintf(n, sizeof(n), "%d", childCount);
+                dl->AddText(ImVec2(nx, mid - fh * 0.5f), IM_COL32(120, 126, 140, 255), n);
+            }
+        }
+
         void DrawHierarchyNode(EditorContext& ctx, flecs::entity e, std::function<void()>& deferred, const std::string& filter) {
             Scene& scene = *ctx.scene;
             const Guid guid = scene.GetGuid(e);
             const std::vector<flecs::entity> children = scene.Children(e);
 
-            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DrawLinesFull;
             if (std::strcmp(DisplayName(e), "Level Preview") != 0) flags |= ImGuiTreeNodeFlags_DefaultOpen;   // hundreds of tiles stay folded
             if (children.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
             if (ctx.IsSelected(guid)) flags |= ImGuiTreeNodeFlags_Selected;
@@ -132,9 +197,10 @@ namespace Sage {
             }
             else {
                 const bool inactive = !ComponentToggle::IsObjectActive(e);
-                if (inactive) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                open = ImGui::TreeNodeEx("##node", flags, "%s", DisplayName(e));
-                if (inactive) ImGui::PopStyleColor();
+                open = ImGui::TreeNodeEx("##node", flags);
+                DrawEntityLabel(e, !children.empty(), inactive, !open, static_cast<int>(children.size()), ImGui::GetTreeNodeToLabelSpacing());
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && !ImGui::IsMouseDown(0))
+                    ImGui::SetTooltip("%s", PanelIcons::NameOf(KindOfEntity(e, !children.empty())));
 
                 const bool leftClick = ImGui::IsItemClicked(ImGuiMouseButton_Left);
                 if (leftClick || ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
@@ -191,6 +257,7 @@ namespace Sage {
                     }
                     ImGui::EndDragDropTarget();
                 }
+                AcceptUiDrop(ctx, deferred, guid);
             }
 
             if (open) {
@@ -206,10 +273,11 @@ namespace Sage {
                 if (Lower(DisplayName(e)).find(filter) == std::string::npos) continue;
                 const Guid guid = scene.GetGuid(e);
                 ImGui::PushID(static_cast<int>(std::hash<Guid>{}(guid) & 0x7fffffff));
-                if (ImGui::Selectable(DisplayName(e), ctx.IsSelected(guid))) {
+                if (ImGui::Selectable("##hit", ctx.IsSelected(guid), 0, ImVec2(0, ImGui::GetFontSize() * 1.45f))) {
                     const ImGuiIO& io = ImGui::GetIO();
                     if (io.KeyCtrl || io.KeySuper) ctx.ToggleSelect(guid); else ctx.selected = guid;
                 }
+                DrawEntityLabel(e, !scene.Children(e).empty(), !ComponentToggle::IsObjectActive(e), false, 0, 4.0f);
                 ImGui::PopID();
             }
         }
@@ -370,34 +438,27 @@ namespace Sage {
         std::function<void()> deferred;   // structural changes run after the tree is drawn (the tree holds entity handles)
 
         const bool editing = ctx.Editing();
-        if (!editing) ImGui::BeginDisabled();
-        if (ImGui::Button("+ Entity")) {
-            deferred = [&ctx] {
-                Guid created;
-                ctx.Structural("Create Entity", [&] {
-                    flecs::entity parent = ctx.scene->FindByGuid(ctx.selected);
-                    created = ctx.scene->GetGuid(ctx.scene->CreateEntity("Empty", parent));   // child of the selection, or a root
-                    });
-                if (created.IsValid()) ctx.selected = created;
-                };
-        }
-        ImGui::SameLine();
         const bool hasSelection = ctx.scene->FindByGuid(ctx.selected).id() != 0;
-        if (!hasSelection) ImGui::BeginDisabled();
-        if (ImGui::Button("Delete")) {
-            deferred = [&ctx] { DeleteSelected(ctx); };
+
+        // Top bar: a "+" that opens the create menu (new objects go under the selection), then the search box.
+        if (!editing) ImGui::BeginDisabled();
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+        if (ImGui::Button("+ v")) ImGui::OpenPopup("hierarchy_plus");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Create a new object\n(inside the selected one, if any)");
+        ImGui::PopStyleVar();
+        if (ImGui::BeginPopup("hierarchy_plus")) {
+            DrawCreateMenu(ctx, deferred, hasSelection ? ctx.selected : Guid{});
+            ImGui::EndPopup();
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Duplicate")) deferred = [&ctx] { DuplicateSelected(ctx); };
-        if (!hasSelection) ImGui::EndDisabled();
         if (!editing) ImGui::EndDisabled();
 
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputTextWithHint("##filter", "Search", g_hier.filter, sizeof(g_hier.filter));
-        if (ctx.Selection().size() > 1) ImGui::TextDisabled("%zu entities, %zu selected", ctx.scene->EntityCount(), ctx.Selection().size());
-        else ImGui::TextDisabled("%zu entities", ctx.scene->EntityCount());
-        ImGui::Separator();
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+        ImGui::InputTextWithHint("##filter", "Search objects", g_hier.filter, sizeof(g_hier.filter));
+        ImGui::PopStyleVar();
+        if (ctx.Selection().size() > 1) ImGui::TextDisabled("%zu selected", ctx.Selection().size());
+        ImGui::Spacing();
 
         if (ImGui::BeginChild("tree", ImVec2(0, 0), ImGuiChildFlags_None)) {
             const std::string filter = Lower(g_hier.filter);
@@ -408,7 +469,18 @@ namespace Sage {
             else {
                 // Drop target that turns an entity back into a root.
                 if (editing) {
-                    ImGui::Selectable("(scene root)", false, ImGuiSelectableFlags_None, ImVec2(0, 0));
+                    const std::string sceneTitle = ctx.sceneName ? ctx.sceneName() : std::string("Scene");
+                    ImGui::Selectable("##sceneroot", false, ImGuiSelectableFlags_None, ImVec2(0, ImGui::GetFontSize() * 1.35f));
+                    {   // the scene itself: a small "stack" icon and its name, the objects hang under it
+                        ImDrawList* dl = ImGui::GetWindowDrawList();
+                        const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+                        const float fh = ImGui::GetFontSize(), mid = (r0.y + r1.y) * 0.5f, x = r0.x + 4.0f;
+                        const ImU32 c = IM_COL32(200, 205, 220, 255);
+                        dl->AddRect(ImVec2(x + 3, mid - fh * 0.5f), ImVec2(x + fh, mid + fh * 0.35f), c, 2.0f, 0, 1.4f);
+                        dl->AddRect(ImVec2(x, mid - fh * 0.3f), ImVec2(x + fh * 0.8f, mid + fh * 0.5f), c, 2.0f, 0, 1.4f);
+                        dl->AddText(ImVec2(x + fh + 8.0f, mid - fh * 0.5f), IM_COL32(235, 238, 248, 255), sceneTitle.c_str());
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The scene. Drop an object here to take it out of its parent.");
+                    }
                     if (ImGui::BeginDragDropTarget()) {
                         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SAGE_ENTITY")) {
                             const Guid dropped = *static_cast<const Guid*>(payload->Data);
@@ -421,8 +493,15 @@ namespace Sage {
                         }
                         ImGui::EndDragDropTarget();
                     }
+                    AcceptUiDrop(ctx, deferred, Guid{});
                 }
+                ImGui::Indent(ImGui::GetFontSize() * 0.6f);
                 for (flecs::entity root : ctx.scene->Roots()) DrawHierarchyNode(ctx, root, deferred, filter);
+                ImGui::Unindent(ImGui::GetFontSize() * 0.6f);
+                if (editing) {   // empty space under the list also takes a dropped UI screen
+                    ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, std::max(ImGui::GetFontSize() * 3.0f, ImGui::GetContentRegionAvail().y)));
+                    AcceptUiDrop(ctx, deferred, Guid{});
+                }
             }
 
             // Right-click on empty space: create something at the scene root.
@@ -587,6 +666,10 @@ namespace Sage {
 
         const char* FileKind(const std::string& ext) {
             if (ext == ".cs") return "C# script";
+            if (ext == ".ui") return "UI screen";
+            if (ext == ".prefab") return "Prefab";
+            if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg") return "Sound";
+            if (ext == ".ttf" || ext == ".otf") return "Font";
             if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga") return "Texture";
             if (ext == ".scene") return "Scene";
             if (ext == ".input") return "Input actions";
@@ -679,6 +762,29 @@ namespace Sage {
             else if (type == "bool") {
                 bool v = value.is_boolean() && value.get<bool>();
                 if (ImGui::Checkbox("##v", &v)) { next = v; changed = true; }
+            }
+            else if (type == "string" && field.contains("assetExt") && ctx.assets) {   // [AssetFile("UI", ".ui")]: pick a project file
+                const std::string folder = field.value("assetFolder", std::string()), wantExt = Lower(field.value("assetExt", std::string()));
+                const std::string current = value.is_string() ? value.get<std::string>() : std::string();
+                std::vector<std::string> choices;
+                for (const AssetInfo& a : ctx.assets->List()) {
+                    if (Lower(a.path.extension().string()) != wantExt) continue;
+                    std::string rel = a.path.generic_string();
+                    if (!folder.empty()) { if (rel.compare(0, folder.size() + 1, folder + "/") != 0) continue; rel.erase(0, folder.size() + 1); }
+                    rel.resize(rel.size() - a.path.extension().string().size());
+                    choices.push_back(rel);
+                }
+                std::sort(choices.begin(), choices.end());
+                const bool known = std::find(choices.begin(), choices.end(), current) != choices.end();
+                const std::string shown = current.empty() ? "None" : (known ? current : current + " (missing)");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo("##v", shown.c_str())) {
+                    if (ImGui::Selectable("None", current.empty())) { next = std::string(); changed = true; }
+                    for (const std::string& c : choices)
+                        if (ImGui::Selectable(c.c_str(), c == current)) { next = c; changed = true; }
+                    if (choices.empty()) ImGui::TextDisabled("No %s files yet. Make one in the UI Editor.", wantExt.c_str());
+                    ImGui::EndCombo();
+                }
             }
             else if (type == "string") {
                 char buffer[512];
@@ -790,6 +896,81 @@ namespace Sage {
             ImGui::Spacing();
         }
 
+        // A .ui file: what the screen is for, how to open it, how to put it in the game, and what it holds.
+        void DrawUiScreenInspector(EditorContext& ctx, const std::filesystem::path& file) {
+            const std::string screen = file.stem().string();
+            const float w = ImGui::GetContentRegionAvail().x - 16.0f;
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0f);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("A UI screen is drawn in the game only when a UI Canvas object in the Hierarchy points at it.");
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0f);
+            if (ImGui::Button("Open in UI Editor", ImVec2(w, 0.0f)) && ctx.openUi) ctx.openUi(screen);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0f);
+            if (!ctx.Editing()) ImGui::BeginDisabled();
+            if (ImGui::Button("Add to scene", ImVec2(w, 0.0f)) && ctx.scene) {
+                ctx.Structural("Create UI Canvas", [&] {
+                    flecs::entity e = ctx.scene->CreateEntity(screen.c_str(), flecs::entity{});
+                    if (const ComponentInfo* info = ComponentRegistry::Get().Find("Script"))
+                        info->fromJson(e, nlohmann::json{ { "className", "UICanvas" }, { "fields", nlohmann::json{ { "Canvas", screen } }.dump() } });
+                    ctx.selected = ctx.scene->GetGuid(e);
+                });
+            }
+            if (!ctx.Editing()) ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Makes a UI Canvas object in the Hierarchy that shows this screen.\nYou can also drag the file onto the Hierarchy.");
+            ImGui::Spacing();
+
+            if (SectionHeader("##fi_uiuse", "Used by", { PanelIcons::ColorOf(PanelIcons::FileKind::Ui), "U" }, true)) {
+                ImGui::Indent(8.0f);
+                bool any = false;
+                if (ctx.scene) {
+                    for (flecs::entity e : ctx.scene->AllEntities()) {
+                        const Script* sc = e.try_get<Script>();
+                        if (!sc || sc->className != "UICanvas") continue;
+                        const nlohmann::json f = nlohmann::json::parse(sc->fields.empty() ? "{}" : sc->fields, nullptr, false);
+                        if (!f.is_object() || !f.contains("Canvas") || !f["Canvas"].is_string() || f["Canvas"].get<std::string>() != screen) continue;
+                        any = true;
+                        const Guid g = ctx.scene->GetGuid(e);
+                        ImGui::PushID(static_cast<int>(std::hash<Guid>{}(g) & 0x7fffffff));
+                        if (ImGui::Selectable(DisplayName(e))) ctx.selected = g;
+                        ImGui::PopID();
+                    }
+                }
+                if (!any) { ImGui::PushTextWrapPos(0.0f); ImGui::TextDisabled("No object in this scene shows it yet. Click Add to scene, or drag this file onto the Hierarchy."); ImGui::PopTextWrapPos(); }
+                ImGui::Unindent(8.0f);
+                ImGui::Spacing();
+            }
+
+            std::ifstream in(file, std::ios::binary);
+            const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+            if (doc.is_object() && doc.contains("widgets") && doc["widgets"].is_array() &&
+                SectionHeader("##fi_uicontents", "Contains", { PanelIcons::ColorOf(PanelIcons::FileKind::Ui), "=" }, true)) {
+                ImGui::Indent(8.0f);
+                int total = 0;
+                std::function<void(const nlohmann::json&, int)> walk = [&](const nlohmann::json& list, int depth) {
+                    for (const nlohmann::json& w2 : list) {
+                        if (!w2.is_object() || total > 60) continue;
+                        ++total;
+                        std::string label = w2.value("type", "Widget");
+                        if (w2.contains("props") && w2["props"].is_object()) {
+                            const nlohmann::json& pr = w2["props"];
+                            if (pr.contains("Text") && pr["Text"].is_string()) label += "  \"" + pr["Text"].get<std::string>() + "\"";
+                            else if (pr.contains("Name") && pr["Name"].is_string()) label += "  " + pr["Name"].get<std::string>();
+                        }
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + depth * 14.0f);
+                        ImGui::TextUnformatted(label.c_str());
+                        if (w2.contains("children") && w2["children"].is_array()) walk(w2["children"], depth + 1);
+                    }
+                };
+                walk(doc["widgets"], 0);
+                if (total == 0) ImGui::TextDisabled("Empty screen. Open it in the UI Editor to add widgets.");
+                if (total > 60) ImGui::TextDisabled("...");
+                ImGui::Unindent(8.0f);
+                ImGui::Spacing();
+            }
+        }
+
         void DrawFileInspector(EditorContext& ctx) {
             const std::filesystem::path file = ctx.selectedFile;
             std::error_code ec;
@@ -799,20 +980,28 @@ namespace Sage {
             }
             const std::string ext = Lower(file.extension().string());
 
-            // Header: a big tile for the file type, the name, and the kind underneath.
+            // Header: the picture itself for an image, otherwise the same icon the Project panel uses; then the name and kind.
+            const PanelIcons::FileKind pkind = PanelIcons::KindOf(ext);
+            const bool isImage = pkind == PanelIcons::FileKind::Image;
             {
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 const ImVec2 p = ImGui::GetCursorScreenPos();
-                const float tile = 44.0f;
-                std::string tag = ext.empty() ? "?" : ext.substr(1);
-                for (char& c : tag) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-                if (tag.size() > 4) tag.resize(4);
-                const ImU32 color = ext == ".cs" ? IM_COL32(120, 100, 200, 255) : FileKind(ext) == std::string("Texture") ? IM_COL32(210, 130, 50, 255)
-                                  : ext == ".scene" ? IM_COL32(70, 130, 200, 255) : ext == ".asset" ? IM_COL32(60, 160, 120, 255) : IM_COL32(100, 100, 100, 255);
-                IconTile(dl, p, tile, color, tag.c_str());
-                dl->AddText(ImVec2(p.x + tile + 10, p.y + 4), Grey(0.95f), file.filename().string().c_str());
-                dl->AddText(ImVec2(p.x + tile + 10, p.y + 4 + ImGui::GetFontSize() + 4), Grey(0.60f), FileKind(ext));
-                ImGui::Dummy(ImVec2(0.0f, tile + 6.0f));
+                const float tile = 48.0f;
+                ThumbnailCache::Thumb thumb;
+                if (isImage && ctx.thumbs) thumb = ctx.thumbs->Get(file);
+                dl->AddRectFilled(p, ImVec2(p.x + tile, p.y + tile), IM_COL32(30, 32, 40, 255), 6.0f);
+                if (thumb.id != 0) {
+                    const float k = (tile - 8.0f) / static_cast<float>(std::max(thumb.w, thumb.h));
+                    const float dw = std::max(2.0f, thumb.w * k), dh = std::max(2.0f, thumb.h * k);
+                    const ImVec2 a(p.x + (tile - dw) * 0.5f, p.y + (tile - dh) * 0.5f);
+                    dl->AddImage(ImTextureRef(thumb.id), a, ImVec2(a.x + dw, a.y + dh));
+                } else {
+                    const float s2 = tile * 0.72f;
+                    PanelIcons::File(dl, ImVec2(p.x + (tile - s2) * 0.5f, p.y + (tile - s2) * 0.5f), s2, pkind);
+                }
+                dl->AddText(ImVec2(p.x + tile + 12, p.y + 6), Grey(0.95f), file.filename().string().c_str());
+                dl->AddText(ImVec2(p.x + tile + 12, p.y + 6 + ImGui::GetFontSize() + 4), Grey(0.60f), FileKind(ext));
+                ImGui::Dummy(ImVec2(0.0f, tile + 8.0f));
             }
 
             const bool infoOpen = SectionHeader("##fi_info", "Info", { IM_COL32(100, 100, 100, 255), "i" }, true);
@@ -840,6 +1029,22 @@ namespace Sage {
                 ImGui::Unindent(8.0f);
                 ImGui::Spacing();
             }
+
+            if (isImage && ctx.thumbs) {   // a bigger look at the picture
+                const ThumbnailCache::Thumb t = ctx.thumbs->Get(file);
+                if (t.id != 0 && SectionHeader("##fi_image", "Preview", { PanelIcons::ColorOf(pkind), "P" }, true)) {
+                    const float room = std::min(ImGui::GetContentRegionAvail().x - 16.0f, 220.0f);
+                    const float k = std::min(room / static_cast<float>(t.w), room / static_cast<float>(t.h));
+                    const float w = std::max(8.0f, t.w * k), h = std::max(8.0f, t.h * k);
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0f);
+                    const ImVec2 p = ImGui::GetCursorScreenPos();
+                    ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(30, 32, 40, 255));
+                    ImGui::Image(ImTextureRef(t.id), ImVec2(w, h));
+                    ImGui::Spacing();
+                }
+            }
+
+            if (ext == ".ui") DrawUiScreenInspector(ctx, file);
 
             if (ext == ".asset") DrawDataAssetFields(ctx, file);
 
@@ -990,8 +1195,10 @@ namespace Sage {
                 {
                     ImDrawList* dl = ImGui::GetWindowDrawList();
                     const ImVec2 ip = ImGui::GetCursorScreenPos();
-                    dl->AddRectFilled(ip, ImVec2(ip.x + tile, ip.y + tile), IM_COL32(70, 130, 200, 255), 4.0f);
-                    dl->AddRectFilled(ImVec2(ip.x + tile * 0.28f, ip.y + tile * 0.28f), ImVec2(ip.x + tile * 0.72f, ip.y + tile * 0.72f), IM_COL32(215, 230, 250, 255), 2.0f);
+                    const PanelIcons::EntityKind kind = KindOfEntity(e, false);
+                    dl->AddRectFilled(ip, ImVec2(ip.x + tile, ip.y + tile), IM_COL32(30, 32, 40, 255), 6.0f);
+                    dl->AddRect(ip, ImVec2(ip.x + tile, ip.y + tile), PanelIcons::ColorOf(kind), 6.0f, 0, 1.5f);
+                    PanelIcons::Entity(dl, ImVec2(ip.x + tile * 0.16f, ip.y + tile * 0.16f), tile * 0.68f, kind);
                 }
                 ImGui::Dummy(ImVec2(tile, tile));
                 ImGui::SameLine();
@@ -1015,7 +1222,15 @@ namespace Sage {
                 if (ImGui::IsItemDeactivatedAfterEdit()) EndEditorGesture();
             }
         }
-        ImGui::TextDisabled("GUID %s", ctx.selected.ToString().c_str());
+        {   // what kind of object this is, and its id (click to copy)
+            const std::string id = ctx.selected.ToString();
+            ImGui::TextDisabled("%s", PanelIcons::NameOf(KindOfEntity(e, false)));
+            ImGui::SameLine();
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+            ImGui::TextDisabled("ID %s...", id.substr(0, 8).c_str());
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s\nClick to copy", id.c_str()); if (ImGui::IsMouseClicked(0)) ImGui::SetClipboardText(id.c_str()); }
+        }
         ImGui::Spacing();
         ImGui::Spacing();
 
@@ -1028,7 +1243,7 @@ namespace Sage {
             std::string title = info.name;
             if (isScript) {
                 if (const Script* sc = e.try_get<Script>()) scriptClass = sc->className;
-                title = scriptClass.empty() ? "Script (none)" : scriptClass + " (Script)";   // shown as "MyScript (Script)"
+                title = scriptClass.empty() ? "Script (none)" : scriptClass == "UICanvas" ? std::string("UI Canvas") : scriptClass + " (Script)";   // shown as "MyScript (Script)"
             }
             ImGui::PushID(info.name.c_str());
 
@@ -1068,7 +1283,9 @@ namespace Sage {
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextDisabled("Script");
                 ImGui::SameLine(x0 + labelWidth);
-                const bool canOpen = ctx.openFile && !scriptClass.empty();
+                const Script* sc0 = e.try_get<Script>();
+                const bool builtIn = (scriptClass == "UICanvas");   // ships with the engine: there is no .cs file for it
+                const bool canOpen = ctx.openFile && !scriptClass.empty() && !builtIn;
                 const float openWidth = ImGui::CalcTextSize("Open").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
                 ImGui::SetNextItemWidth(-openWidth);
                 if (ImGui::BeginCombo("##scriptclass", scriptClass.empty() ? "None" : scriptClass.c_str())) {
@@ -1093,13 +1310,25 @@ namespace Sage {
                 if (!canOpen) ImGui::BeginDisabled();
                 if (ImGui::Button("Open")) ctx.openFile(ctx.scriptsDir / (scriptClass + ".cs"));
                 if (!canOpen) ImGui::EndDisabled();
-                if (ctx.warnMissingScript && !scriptClass.empty() && std::find(names.begin(), names.end(), scriptClass) == names.end())
+                if (ctx.warnMissingScript && !builtIn && !scriptClass.empty() && std::find(names.begin(), names.end(), scriptClass) == names.end())
                 {
                     ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.4f, 1.0f), "There is no script file named %s.cs", scriptClass.c_str());
                     if (!ctx.scriptsDir.empty() && ImGui::Button(("Create " + scriptClass + ".cs").c_str()))
                         ScriptFiles::Create(ctx.scriptsDir, scriptClass, 0);
                 }
+                if (builtIn) {
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextDisabled("Shows a UI screen in the game while this object is active.");
+                    ImGui::PopTextWrapPos();
+                }
                 if (!scriptClass.empty() && ctx.describeScript) DrawScriptFields(ctx, e, info, scriptClass);
+                if (builtIn && ctx.openUi) {
+                    const nlohmann::json f = nlohmann::json::parse(sc0 && !sc0->fields.empty() ? sc0->fields : "{}", nullptr, false);
+                    const std::string screen = (f.is_object() && f.contains("Canvas") && f["Canvas"].is_string()) ? f["Canvas"].get<std::string>() : std::string();
+                    if (screen.empty()) ImGui::BeginDisabled();
+                    if (ImGui::Button("Edit this screen", ImVec2(-FLT_MIN, 0.0f))) ctx.openUi(screen);
+                    if (screen.empty()) ImGui::EndDisabled();
+                }
             }
             else if (expanded) {
                 void* data = info.access(e);
@@ -1119,7 +1348,14 @@ namespace Sage {
         ImGui::Spacing();
         const float buttonWidth = std::min(ImGui::GetContentRegionAvail().x, 260.0f);
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - buttonWidth) * 0.5f);
-        if (ImGui::Button("Add Component", ImVec2(buttonWidth, ImGui::GetFrameHeight() + 6.0f))) ImGui::OpenPopup("add_component");
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.36f, 0.62f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.45f, 0.75f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.16f, 0.30f, 0.54f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+        const bool addClicked = ImGui::Button("+  Add Component", ImVec2(buttonWidth, ImGui::GetFrameHeight() + 8.0f));
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(3);
+        if (addClicked) ImGui::OpenPopup("add_component");
         if (ImGui::BeginPopup("add_component")) {
             bool any = false;
             for (const ComponentInfo& info : registry.All()) {
@@ -1193,11 +1429,63 @@ namespace Sage {
         static std::string newError;
         static int  newKind = 0;                // 1 folder, 2 script (what the name popup creates)
         static bool openNew = false;
+        static std::filesystem::path delPath;   // what the "Delete?" popup is about (absolute)
+        static bool delIsFolder = false;
+        static bool openDelete = false;
 
-        ImGui::SetNextItemWidth(220.0f);
+        static bool  gridView = false;          // false: a list with small icons, true: big tiles
+        static float tileSize = 88.0f;
+        const float fh = ImGui::GetFontSize();
+        if (ctx.thumbs) ctx.thumbs->BeginFrame();
+        std::function<void()> deferred;   // work that changes the scene, run after the lists are drawn
+
+        ImGui::SetNextItemWidth(fh * 14.0f);
         ImGui::InputTextWithHint("##assetfilter", "Search assets", filter, sizeof(filter));
         ImGui::SameLine();
-        ImGui::TextDisabled("%zu assets in %s", ctx.assets->AssetCount(), ctx.assets->Root().string().c_str());
+        for (int v = 0; v < 2; ++v) {   // List | Grid
+            const bool on = (v == 1) == gridView;
+            if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.42f, 0.78f, 1.0f)); }
+            if (ImGui::Button(v == 0 ? "List" : "Grid")) gridView = (v == 1);
+            if (on) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(v == 0 ? "One file per line, with a small picture" : "Big tiles with previews of your pictures");
+            ImGui::SameLine();
+        }
+        if (gridView) {
+            ImGui::SetNextItemWidth(fh * 7.0f);
+            ImGui::SliderFloat("##tilesize", &tileSize, 56.0f, 140.0f, "Size %.0f");
+            ImGui::SameLine();
+        }
+        ImGui::TextDisabled("%zu assets", ctx.assets->AssetCount());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ctx.assets->Root().string().c_str());
+
+        {   // where you are: Assets / Icons / ...  (click a name to go there)
+            auto crumb = [&](const std::string& text, bool here) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.10f));
+                ImGui::PushStyleColor(ImGuiCol_Text, here ? ImVec4(0.92f, 0.93f, 0.96f, 1.0f) : ImVec4(0.62f, 0.68f, 0.80f, 1.0f));
+                const bool c = ImGui::SmallButton(text.c_str());
+                ImGui::PopStyleColor(3);
+                return c && !here;
+            };
+            const bool atRoot = currentFolder.empty() && !inScripts;
+            if (crumb("Assets", atRoot)) { currentFolder.clear(); inScripts = false; }
+            if (inScripts) { ImGui::SameLine(0, 2); ImGui::TextDisabled("/"); ImGui::SameLine(0, 2); crumb("Scripts", true); }
+            else {
+                std::string acc;
+                size_t from = 0;
+                while (from < currentFolder.size()) {
+                    size_t slash = currentFolder.find('/', from);
+                    if (slash == std::string::npos) slash = currentFolder.size();
+                    const std::string seg = currentFolder.substr(from, slash - from);
+                    acc += (acc.empty() ? "" : "/") + seg;
+                    ImGui::SameLine(0, 2); ImGui::TextDisabled("/"); ImGui::SameLine(0, 2);
+                    ImGui::PushID(acc.c_str());
+                    if (crumb(seg, slash == currentFolder.size())) currentFolder = acc;
+                    ImGui::PopID();
+                    from = slash + 1;
+                }
+            }
+        }
         ImGui::Separator();
 
         const std::string needle = Lower(filter);
@@ -1208,15 +1496,90 @@ namespace Sage {
             const std::filesystem::path full = ctx.assets->Root() / a.path;
             if (ext == ".scene" && ctx.openScene) ctx.openScene(a.path);
             else if (ext == ".cs" && ctx.openFile) ctx.openFile(full);
+            else if (ext == ".ui" && ctx.openUi) ctx.openUi(a.path.stem().string());
             else OpenWithSystem(full);
             };
 
+        // ---- one entry (a row, or a tile in the grid): the clickable area plus its picture and name ----
+        const float rowH = fh * 1.75f;
+        int gridCol = 0, gridPerRow = 1;
+        struct Hit { bool clicked = false, open = false; };
+        enum Icon { IconFolder, IconBack, IconFile };
+        auto entry = [&](const std::string& label, const std::string& typeText, Icon icon, PanelIcons::FileKind kind,
+                         const std::filesystem::path& image, bool selected, bool dim) -> Hit {
+            Hit hit;
+            if (gridView) { if (gridCol % gridPerRow != 0) ImGui::SameLine(); ++gridCol; }
+            const ImVec2 size = gridView ? ImVec2(tileSize, tileSize + fh * 1.7f) : ImVec2(0.0f, rowH);
+            if (ImGui::Selectable("##entry", selected, ImGuiSelectableFlags_AllowDoubleClick, size)) {
+                hit.clicked = true;
+                hit.open = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+            }
+            const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            ImVec2 box; float bs;
+            if (gridView) { bs = tileSize - 14.0f; box = ImVec2(r0.x + 7.0f, r0.y + 6.0f); }
+            else          { bs = rowH * 0.82f;     box = ImVec2(r0.x + 6.0f, r0.y + (rowH - bs) * 0.5f); }
+            ThumbnailCache::Thumb thumb;
+            if (icon == IconFile && kind == PanelIcons::FileKind::Image && ctx.thumbs && ImGui::IsItemVisible()) thumb = ctx.thumbs->Get(image);
+            if (gridView) dl->AddRectFilled(box, ImVec2(box.x + bs, box.y + bs), IM_COL32(30, 32, 40, 255), 6.0f);
+            if (thumb.id != 0) {   // the picture itself, as large as fits
+                const float inset = gridView ? 5.0f : 0.0f;
+                const float avail = bs - inset * 2.0f, k = avail / static_cast<float>(std::max(thumb.w, thumb.h));
+                const float dw = std::max(2.0f, thumb.w * k), dh = std::max(2.0f, thumb.h * k);
+                const ImVec2 a(box.x + (bs - dw) * 0.5f, box.y + (bs - dh) * 0.5f), b(a.x + dw, a.y + dh);
+                if (!gridView) dl->AddRectFilled(box, ImVec2(box.x + bs, box.y + bs), IM_COL32(30, 32, 40, 255), 3.0f);
+                dl->AddImage(ImTextureRef(thumb.id), a, b);
+                dl->AddRect(a, b, IM_COL32(255, 255, 255, 40));
+            }
+            else if (icon == IconFolder) {
+                const float s = gridView ? bs * 0.7f : bs;
+                PanelIcons::Folder(dl, ImVec2(box.x + (bs - s) * 0.5f, box.y + (bs - s) * 0.5f), s, dim);
+            }
+            else if (icon == IconBack) {
+                const float s = gridView ? bs * 0.5f : bs;
+                PanelIcons::Back(dl, ImVec2(box.x + (bs - s) * 0.5f, box.y + (bs - s) * 0.5f), s);
+            }
+            else {
+                const float s = gridView ? bs * 0.62f : bs;
+                PanelIcons::File(dl, ImVec2(box.x + (bs - s) * 0.5f, box.y + (bs - s) * 0.5f), s, kind);
+            }
+            const ImU32 nameCol = ImGui::GetColorU32(ImGuiCol_Text);
+            if (gridView) {
+                const float tw = ImGui::CalcTextSize(label.c_str()).x, room = tileSize - 8.0f;
+                const float tx = r0.x + 4.0f + (tw < room ? (room - tw) * 0.5f : 0.0f);
+                dl->PushClipRect(ImVec2(r0.x + 3.0f, r0.y), ImVec2(r1.x - 3.0f, r1.y), true);
+                dl->AddText(ImVec2(tx, box.y + bs + 5.0f), nameCol, label.c_str());
+                dl->PopClipRect();
+            }
+            else {
+                const float tx = box.x + bs + 9.0f, ty = r0.y + (rowH - fh) * 0.5f;
+                const float typeW = typeText.empty() ? 0.0f : ImGui::CalcTextSize(typeText.c_str()).x;
+                dl->PushClipRect(ImVec2(tx, r0.y), ImVec2(r1.x - typeW - 16.0f, r1.y), true);
+                dl->AddText(ImVec2(tx, ty), nameCol, label.c_str());
+                dl->PopClipRect();
+                if (!typeText.empty()) dl->AddText(ImVec2(r1.x - typeW - 8.0f, ty), IM_COL32(125, 131, 146, 255), typeText.c_str());
+            }
+            return hit;
+            };
+
+        // Right-click menu of a row: copy its path and delete it (asks first).
+        auto askDelete = [&](const std::filesystem::path& full, bool isFolder) { delPath = full; delIsFolder = isFolder; openDelete = true; };
+        auto rowMenu = [&](const char* id, const std::filesystem::path& full, bool isFolder, const std::string& relPath) {
+            if (!ImGui::BeginPopupContextItem(id)) return;
+            if (ImGui::MenuItem("Copy path")) ImGui::SetClipboardText(relPath.c_str());
+            ImGui::Separator();
+            if (ImGui::MenuItem(isFolder ? "Delete folder..." : "Delete...", "Del")) askDelete(full, isFolder);
+            ImGui::EndPopup();
+        };
+
         auto drawFile = [&](const AssetInfo& a, const std::string& label) {
             ImGui::PushID(a.guid.ToString().c_str());
-            if (ImGui::Selectable(label.c_str(), a.guid == selectedAsset, ImGuiSelectableFlags_AllowDoubleClick)) {
+            const PanelIcons::FileKind kind = PanelIcons::KindOf(a.path.extension().string());
+            const Hit hit = entry(label, PanelIcons::NameOf(kind), IconFile, kind, ctx.assets->Root() / a.path, a.guid == selectedAsset, false);
+            if (hit.clicked) {
                 selectedAsset = a.guid;
                 ctx.SelectFile(ctx.assets->Root() / a.path, a.guid);   // the Inspector shows it
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) openAsset(a);
+                if (hit.open) openAsset(a);
             }
             if (Lower(a.path.extension().string()) == ".prefab") {
                 const std::string rel = a.path.generic_string();
@@ -1227,12 +1590,34 @@ namespace Sage {
                 }
                 if (ImGui::BeginPopupContextItem("prefab_menu")) {
                     if (ImGui::MenuItem("Instantiate in Scene", nullptr, false, ctx.Editing())) InstantiatePrefabAsset(ctx, a.path, 0, 0, false);
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Copy path")) ImGui::SetClipboardText(a.path.generic_string().c_str());
+                    if (ImGui::MenuItem("Delete...", "Del")) askDelete(ctx.assets->Root() / a.path, false);
                     ImGui::EndPopup();
                 }
             }
+            else if (Lower(a.path.extension().string()) == ".ui") {
+                const std::string screen = a.path.stem().string();
+                if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {   // drop it on the Hierarchy to show it in the game
+                    ImGui::SetDragDropPayload("SAGE_UI", screen.c_str(), screen.size() + 1);
+                    ImGui::Text("UI screen: %s", screen.c_str());
+                    ImGui::TextDisabled("Drop on the Hierarchy to show it in the game");
+                    ImGui::EndDragDropSource();
+                }
+                if (ImGui::BeginPopupContextItem("ui_menu")) {
+                    if (ImGui::MenuItem("Open in UI Editor", nullptr, false, static_cast<bool>(ctx.openUi))) ctx.openUi(screen);
+                    if (ImGui::MenuItem("Add to Scene", nullptr, false, ctx.Editing())) QueueCreateCanvas(ctx, deferred, Guid{}, screen);
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Copy path")) ImGui::SetClipboardText(a.path.generic_string().c_str());
+                    if (ImGui::MenuItem("Delete...", "Del")) askDelete(ctx.assets->Root() / a.path, false);
+                    ImGui::EndPopup();
+                }
+            }
+            else rowMenu("file_menu", ctx.assets->Root() / a.path, false, a.path.generic_string());
             if (ImGui::IsItemHovered()) {
                 ImGui::BeginTooltip();
                 ImGui::Text("%s", a.path.generic_string().c_str());
+                ImGui::TextDisabled("%s", PanelIcons::NameOf(kind));
                 ImGui::TextDisabled("GUID %s", a.guid.ToString().c_str());
                 if (Lower(a.path.extension().string()) == ".scene") ImGui::TextDisabled("Double click to open");
                 ImGui::EndTooltip();
@@ -1241,28 +1626,34 @@ namespace Sage {
             };
 
         if (ImGui::BeginChild("assets", ImVec2(0, 0), ImGuiChildFlags_None)) {
+            if (gridView) {
+                const float spacing = ImGui::GetStyle().ItemSpacing.x;
+                gridPerRow = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + spacing) / (tileSize + spacing)));
+            }
             if (!needle.empty()) {
+                int shown = 0;
                 for (const AssetInfo& a : all) {
                     const std::string path = a.path.generic_string();
-                    if (Lower(path).find(needle) != std::string::npos) drawFile(a, path);
+                    if (Lower(path).find(needle) != std::string::npos) { drawFile(a, gridView ? a.path.filename().generic_string() : path); ++shown; }
                 }
+                if (shown == 0) ImGui::TextDisabled("Nothing matches \"%s\".", filter);
             }
             else if (inScripts) {
-                if (ImGui::Selectable("[..]  Scripts")) inScripts = false;
+                if (entry("Back", "", IconBack, PanelIcons::FileKind::Other, {}, false, false).clicked) inScripts = false;
                 const std::vector<std::string> names = ctx.listScripts ? ctx.listScripts() : std::vector<std::string>();
                 for (const std::string& n : names) {
                     ImGui::PushID(n.c_str());
-                    if (ImGui::Selectable((n + ".cs").c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
-                        ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ctx.openFile)
-                        ctx.openFile(ctx.scriptsDir / (n + ".cs"));
+                    const Hit hit = entry(n + ".cs", "Script", IconFile, PanelIcons::FileKind::Script, {}, false, false);
+                    if (hit.clicked && hit.open && ctx.openFile) ctx.openFile(ctx.scriptsDir / (n + ".cs"));
                     if (ImGui::IsItemHovered()) { ImGui::BeginTooltip(); ImGui::TextDisabled("Double click to open"); ImGui::EndTooltip(); }
+                    rowMenu("script_menu", ScriptFiles::CodePath(ctx.scriptsDir, n), false, n + ".cs");
                     ImGui::PopID();
                 }
                 if (names.empty()) ImGui::TextDisabled("No scripts yet. Right-click > Create > Script.");
             }
             else {
                 if (!currentFolder.empty()) {
-                    if (ImGui::Selectable(("[..]  " + currentFolder).c_str())) {
+                    if (entry("Back", "", IconBack, PanelIcons::FileKind::Other, {}, false, false).clicked) {
                         const size_t slash = currentFolder.find_last_of('/');
                         currentFolder = (slash == std::string::npos) ? std::string() : currentFolder.substr(0, slash);
                     }
@@ -1270,6 +1661,7 @@ namespace Sage {
 
                 const std::string prefix = currentFolder.empty() ? std::string() : currentFolder + "/";
                 std::set<std::string> folders;
+                std::map<std::string, int> inside;   // how many assets each folder holds
                 std::vector<const AssetInfo*> files;
                 for (const AssetInfo& a : all) {
                     const std::string path = a.path.generic_string();
@@ -1277,7 +1669,7 @@ namespace Sage {
                     const std::string rest = path.substr(prefix.size());
                     const size_t slash = rest.find('/');
                     if (slash == std::string::npos) files.push_back(&a);
-                    else folders.insert(rest.substr(0, slash));
+                    else { folders.insert(rest.substr(0, slash)); ++inside[rest.substr(0, slash)]; }
                 }
 
                 {   // folders that hold no asset yet still show
@@ -1287,15 +1679,34 @@ namespace Sage {
                         if (de.is_directory(ec) && !nm.empty() && nm[0] != '.') folders.insert(nm);
                     }
                 }
-                if (currentFolder.empty() && !ctx.scriptsDir.empty() && ImGui::Selectable("[+]  Scripts")) inScripts = true;
+                auto countText = [](int n) { return n == 1 ? std::string("1 item") : std::to_string(n) + " items"; };
+                if (currentFolder.empty() && !ctx.scriptsDir.empty()) {
+                    ImGui::PushID("##scripts");
+                    const size_t n = ctx.listScripts ? ctx.listScripts().size() : 0;
+                    if (entry("Scripts", countText(static_cast<int>(n)), IconFolder, PanelIcons::FileKind::Other, {}, false, false).clicked) inScripts = true;
+                    ImGui::PopID();
+                }
                 for (const std::string& folder : folders) {
-                    if (ImGui::Selectable(("[+]  " + folder).c_str())) currentFolder = prefix + folder;
+                    ImGui::PushID(folder.c_str());
+                    const auto found = inside.find(folder);
+                    if (entry(folder, countText(found == inside.end() ? 0 : found->second), IconFolder, PanelIcons::FileKind::Other, {}, false, found == inside.end()).clicked)
+                        currentFolder = prefix + folder;
+                    rowMenu("folder_menu", ctx.assets->Root() / (prefix + folder), true, prefix + folder);
+                    ImGui::PopID();
                 }
                 for (const AssetInfo* a : files) drawFile(*a, a->path.filename().generic_string());
+                if (folders.empty() && files.empty()) ImGui::TextDisabled("This folder is empty. Right-click > Create to add something.");
+            }
+
+            // Delete key removes the selected file (after asking)
+            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && selectedAsset.IsValid() &&
+                ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+                for (const AssetInfo& a : all)
+                    if (a.guid == selectedAsset) { askDelete(ctx.assets->Root() / a.path, false); break; }
             }
 
             // Right-click: Create > Data Asset > <a DataAsset class from the scripts>
-            if (ImGui::BeginPopupContextWindow("assets_create", ImGuiPopupFlags_MouseButtonRight)) {
+            if (ImGui::BeginPopupContextWindow("assets_create", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
                 if (ImGui::BeginMenu("Create")) {
                     if (ImGui::MenuItem("Folder", nullptr, false, !inScripts)) { newKind = 1; newName[0] = 0; newError.clear(); openNew = true; }
                     if (ImGui::MenuItem("Script", nullptr, false, !ctx.scriptsDir.empty())) { newKind = 2; newName[0] = 0; newError.clear(); openNew = true; }
@@ -1363,6 +1774,30 @@ namespace Sage {
             }
             ImGui::EndPopup();
         }
+
+        // "Delete?" : the file (and its .meta), or a folder with everything in it
+        if (openDelete) { ImGui::OpenPopup("Delete?##projectdelete"); openDelete = false; }
+        if (ImGui::BeginPopupModal("Delete?##projectdelete", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("Delete \"%s\"?", delPath.filename().string().c_str());
+            ImGui::TextDisabled(delIsFolder ? "The folder and everything inside it will be deleted." : "The file will be deleted.");
+            ImGui::TextDisabled("This cannot be undone.");
+            ImGui::Spacing();
+            if (ImGui::Button("Delete", ImVec2(fh * 7.0f, 0))) {
+                std::error_code ec;
+                std::filesystem::path meta = delPath; meta += ".meta";
+                if (delIsFolder) std::filesystem::remove_all(delPath, ec); else std::filesystem::remove(delPath, ec);
+                std::filesystem::remove(meta, ec);
+                if (ctx.selectedFile == delPath || (delIsFolder && ctx.selectedFile.string().rfind(delPath.string(), 0) == 0)) ctx.selectedFile.clear();
+                selectedAsset = Guid{};
+                if (delIsFolder && currentFolder == std::filesystem::relative(delPath, ctx.assets->Root(), ec).generic_string()) currentFolder.clear();
+                ctx.assets->Poll();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(fh * 7.0f, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        if (deferred) deferred();
     }
 
 } // namespace Sage

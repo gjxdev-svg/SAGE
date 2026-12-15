@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -80,6 +81,7 @@ namespace Sage::UiEdit {
                 P("Order", Kind::Int, 0, "State"),
                 P("Tooltip", Kind::Str, "", "State"),
                 P("BlocksPointer", Kind::Bool, false, "State"),
+                P("Script", Kind::Str, "", "Script"),
             };
         }
         inline std::vector<PropDef> Specific(const std::string& t) {
@@ -507,6 +509,115 @@ namespace Sage::UiEdit {
 
     inline json NewCanvas(const std::string& name) {
         return { { "name", name }, { "sortOrder", 0 }, { "widgets", json::array() } };
+    }
+
+    // ---- editing helpers (used by the UI editor's scene view and hierarchy) ----
+
+    // Where the anchor sits inside the parent, 0..1 on each axis; a widget's pivot is its anchor. Stretch: not a point.
+    inline bool AnchorFactors(const std::string& anchor, float& ax, float& ay) {
+        static const struct { const char* name; float x, y; } k[] = {
+            { "TopLeft", 0, 0 }, { "Top", 0.5f, 0 }, { "TopRight", 1, 0 }, { "Left", 0, 0.5f }, { "Center", 0.5f, 0.5f },
+            { "Right", 1, 0.5f }, { "BottomLeft", 0, 1 }, { "Bottom", 0.5f, 1 }, { "BottomRight", 1, 1 } };
+        for (const auto& a : k) if (anchor == a.name) { ax = a.x; ay = a.y; return true; }
+        return false;
+    }
+
+    // Resize handles: which edges move.
+    enum HandleBits { HandleLeft = 1, HandleRight = 2, HandleTop = 4, HandleBottom = 8 };
+
+    // Drags the edges named by `handle` of a widget currently laid out at `bounds` by `delta` (canvas units). The widget's
+    // Size becomes the new size and its Offset is corrected so the opposite edges stay where they are, whatever the anchor.
+    // `snap` > 0 rounds the moved edges to that grid. Returns false for a stretched widget (its Offset is a margin: use the Inspector).
+    inline bool ResizeWidget(json& w, const std::string& type, const R& bounds, int handle, V2 delta, float snap = 0.0f, float minSize = 4.0f) {
+        float ax = 0, ay = 0;
+        if (!AnchorFactors(Str(w, type, "Anchor"), ax, ay)) return false;
+        float L = bounds.x, T = bounds.y, Rr = bounds.Right(), B = bounds.Bottom();
+        auto sn = [&](float v) { return snap > 0.0f ? std::round(v / snap) * snap : std::round(v); };
+        if (handle & HandleLeft)   L  = sn(L + delta.x);
+        if (handle & HandleRight)  Rr = sn(Rr + delta.x);
+        if (handle & HandleTop)    T  = sn(T + delta.y);
+        if (handle & HandleBottom) B  = sn(B + delta.y);
+        if (Rr - L < minSize) { if (handle & HandleLeft) L = Rr - minSize; else Rr = L + minSize; }
+        if (B - T < minSize)  { if (handle & HandleTop)  T = B - minSize;  else B = T + minSize; }
+        const float nw = Rr - L, nh = B - T;
+        V2 off = Vec(w, type, "Offset");
+        off.x += (L - bounds.x) + ax * (nw - bounds.w);
+        off.y += (T - bounds.y) + ay * (nh - bounds.h);
+        SetProp(w, type, "Size", json::array({ nw, nh }));
+        SetProp(w, type, "Offset", json::array({ off.x, off.y }));
+        return true;
+    }
+
+    // Moves the widget at `from` to be the last child of the widget at `into` (an empty `into`: the end of the canvas list).
+    // Refuses to move a widget into itself or its own children. Returns the widget's new path (empty when refused).
+    inline std::vector<int> ReparentWidget(json& canvas, const std::vector<int>& from, const std::vector<int>& into) {
+        if (from.empty()) return {};
+        if (into.size() >= from.size() && std::equal(from.begin(), from.end(), into.begin())) return {};   // into itself or a descendant
+        json* src = Resolve(canvas, from);
+        json* list = SiblingList(canvas, from);
+        if (!src || !list) return {};
+        json moving = *src;
+        // `into` may pass through the list we remove from: later siblings shift up by one
+        std::vector<int> target = into;
+        if (target.size() >= from.size()) {
+            const size_t level = from.size() - 1;
+            if (std::equal(from.begin(), from.begin() + static_cast<long>(level), target.begin()) && target[level] > from.back()) --target[level];
+        }
+        list->erase(list->begin() + from.back());
+        json* dest = nullptr;
+        if (target.empty()) dest = &canvas["widgets"];
+        else { json* parent = Resolve(canvas, target); if (!parent) return {}; dest = &(*parent)["children"]; }
+        if (!dest->is_array()) *dest = json::array();
+        dest->push_back(std::move(moving));
+        std::vector<int> now = target;
+        now.push_back(static_cast<int>(dest->size()) - 1);
+        return now;
+    }
+
+    // True when the widget (or anything inside it) has `needle` in its type or Name. Case-insensitive; an empty needle matches.
+    inline bool WidgetMatches(const json& w, const std::string& needle) {
+        if (needle.empty()) return true;
+        auto lower = [](std::string v) { for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return v; };
+        const std::string type = w.value("type", std::string("Panel"));
+        const std::string name = w.contains("props") && w["props"].contains("Name") && w["props"]["Name"].is_string() ? w["props"]["Name"].get<std::string>() : std::string();
+        const std::string n = lower(needle);
+        if (lower(type).find(n) != std::string::npos || lower(name).find(n) != std::string::npos) return true;
+        if (w.contains("children") && w["children"].is_array())
+            for (const json& c : w["children"]) if (WidgetMatches(c, n)) return true;
+        return false;
+    }
+
+    // The class names that derive from UiScript in the given C# source text (for the Script picker in the Inspector).
+    inline std::vector<std::string> FindUiScripts(const std::string& source) {
+        std::vector<std::string> out;
+        size_t at = 0;
+        while ((at = source.find("class ", at)) != std::string::npos) {
+            const bool wordStart = at == 0 || !(std::isalnum(static_cast<unsigned char>(source[at - 1])) || source[at - 1] == '_');
+            at += 6;
+            if (!wordStart) continue;
+            size_t e = at;
+            while (e < source.size() && (std::isalnum(static_cast<unsigned char>(source[e])) || source[e] == '_')) ++e;
+            const std::string name = source.substr(at, e - at);
+            while (e < source.size() && std::isspace(static_cast<unsigned char>(source[e]))) ++e;
+            if (!name.empty() && e < source.size() && source[e] == ':') {
+                ++e;
+                while (e < source.size() && std::isspace(static_cast<unsigned char>(source[e]))) ++e;
+                if (source.compare(e, 8, "UiScript") == 0 && (e + 8 >= source.size() || !(std::isalnum(static_cast<unsigned char>(source[e + 8])) || source[e + 8] == '_')))
+                    out.push_back(name);
+            }
+        }
+        return out;
+    }
+
+    // The C# file a new widget script starts from.
+    inline std::string NewUiScriptSource(const std::string& className) {
+        return "// Runs on one widget: write this class name in the widget's Script field (UI editor, Inspector).\n"
+               "// `Widget` is the widget it sits on; Find<T>(\"name\") finds the others on the same canvas.\n"
+               "public class " + className + " : UiScript\n{\n"
+               "    public override void OnStart()\n    {\n"
+               "        if (Widget is Button button) button.OnClick = () => Print(\"" + className + ": clicked\");\n"
+               "    }\n\n"
+               "    public override void OnUpdate(float dt)\n    {\n    }\n}\n";
     }
 
 } // namespace Sage::UiEdit

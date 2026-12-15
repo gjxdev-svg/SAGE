@@ -32,3 +32,11 @@ public sealed class TooltipAttribute(string text) : Attribute { public string Te
 /// <summary>A heading above the field.</summary>
 [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
 public sealed class HeaderAttribute(string text) : Attribute { public string Text { get; } = text; }
+
+/// <summary>Makes a text field pick a project file from a list: [AssetFile("UI", ".ui")] public string Canvas;</summary>
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
+public sealed class AssetFileAttribute(string folder, string extension) : Attribute
+{
+    public string Folder { get; } = folder;
+    public string Extension { get; } = extension;
+}

@@ -43,6 +43,9 @@ public class Widget
 {
     // ---- identity and tree ----
     public string Name { get; set; } = "";
+    /// <summary>The class name of a <see cref="UiScript"/> to run on this widget (set in the UI editor; used when the canvas is loaded).</summary>
+    public string Script { get; set; } = "";
+    internal UiScript? ScriptInstance;
     public Widget? Parent { get; internal set; }
     public Canvas? Canvas { get; internal set; }
     readonly List<Widget> _children = [];
@@ -327,6 +330,11 @@ public class Widget
             if (t >= 1f) FadeDuration = -1f;
         }
         Tick(dt);
+        if (ScriptInstance != null)
+        {
+            try { ScriptInstance.OnUpdate(dt); }
+            catch (Exception e) { Api.PrintError($"UI: {ScriptInstance.GetType().Name}.OnUpdate on '{Name}': {e.Message}"); ScriptInstance = null; }
+        }
         for (int i = 0; i < _children.Count; i++) _children[i].TickAll(dt);
     }
 

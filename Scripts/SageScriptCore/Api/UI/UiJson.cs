@@ -26,7 +26,7 @@ internal static class UiJson
     }
 
     /// <summary>Forget the type table (the game assembly was reloaded).</summary>
-    public static void Reset() => s_types = null;
+    public static void Reset() { s_types = null; UiScript.ResetTypes(); }
 
     static IEnumerable<PropertyInfo> Props(Type t) =>
         t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
@@ -134,6 +134,7 @@ internal static class UiJson
         if (o["referenceHeight"] is { } rh) c.ReferenceHeight = (float)rh.GetValue<double>();
         if (o["widgets"] is JsonArray ws)
             foreach (var w in ws) if (w is JsonObject wo) c.Add(ReadWidget(wo));
+        UiScript.Attach(c.Root);   // widgets that name a script get it now that the whole canvas exists
         return c;
     }
 }

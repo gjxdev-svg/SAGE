@@ -46,6 +46,11 @@ Without a sound device the mixer still runs, so scripts behave the same; nothing
 
 ## UI
 
+**A UI screen only shows up in the game when it is in the Hierarchy.** Make a `.ui` file in the UI Editor, then put it in your scene: drag the `.ui` file from the Project panel onto the Hierarchy, or right-click the Hierarchy > Create > UI > Canvas and pick the screen in the Inspector. That object (a `UICanvas`) draws the screen while it is active and removes it when it is destroyed. Reach its widgets from a script with `Self.GetScript<UICanvas>().Screen`.
+
+You can also make or load a screen from code (below), which is handy for menus that appear on demand. Every canvas is an object in the Hierarchy while the game runs, including the ones code makes: `Canvas.Create("Hud")` adds an object named Hud, and `Destroy()` (or deleting the object) removes it.
+
+
 A `Canvas` holds widgets. Make one in code, load one from `Assets/UI/Name.ui`, or both: load it, then find widgets by name and hook up behavior.
 Add `using Sage.UI;` (new projects already include it).
 
@@ -68,7 +73,9 @@ menu.Save();                                               // writes the canvas 
 * **Helpers** — `Ui.Toast("text")`, `Ui.Confirm(...)`, `Ui.Message(...)`, `Ui.Dialog(...)`, `Ui.Theme` (colors and font size for every canvas), `Ui.PointerOverUi` (skip game clicks when true), `Ui.WantsKeyboard` (a text field is being edited).
 * **Your own widgets** — derive from `Widget` and override `Render`, `ContentSize`, `PointerDown`... .
 
-**UI Editor** (Window > UI Editor) edits the `.ui` files visually: a widget tree, a preview that lays widgets out with the same rules as the game, and a property list for the selected widget. Click or drag in the preview to select and move; right-click the tree to add, duplicate, reorder or delete. Save writes `Assets/UI/Name.ui`, which scripts load with `Canvas.Load("Name")`.
+**UI Editor** (Window > UI Editor; press **?** in its toolbar for a short guide) edits the `.ui` files visually: the Hierarchy lists the widgets (right-click to add inside one, drag a row onto another to move it in, eye and lock icons hide or protect a widget while you work), the middle view shows the screen laid out with the same rules as the game (drag to move, drag the squares to resize, wheel to zoom, Space + drag to pan, **Snap** for a grid), and the Inspector changes the selected widget (hover a name for a tooltip). Ctrl+Z undoes, Ctrl+S saves. Save writes `Assets/UI/Name.ui`, which scripts load with `Canvas.Load("Name")`.
+
+**Scripts on widgets.** Give a widget a **Name**, then in the Inspector's Script section pick a class or type a new name and press Create (it writes `Scripts/<Name>.cs`). The class derives from `UiScript` and runs on that widget when the canvas loads: `OnStart()` once, `OnUpdate(dt)` every frame, `Widget` is the widget, `Find<Button>("name")` finds others on the canvas.
 
 UI units are points with the origin at the top-left. Canvases are cleared when the game stops or the scripts reload.
 

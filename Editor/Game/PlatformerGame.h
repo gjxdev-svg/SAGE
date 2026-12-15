@@ -34,6 +34,7 @@
 #include "UI/ScriptBuild.h"
 #include "UI/ExportPanel.h"
 #include "UI/PlayerSettingsPanel.h"
+#include "UI/ThumbnailCache.h"
 #include "UI/UiCanvasPanel.h"
 #include "UI/ScriptingPanel.h"
 
@@ -251,10 +252,27 @@ public:
         m_editorCtx.listDataTypes = [this] { return m_scripts ? m_scripts->ListDataTypes() : std::string("[]"); };
         m_editorCtx.describeScript = [this](const std::string& cls) { return m_scripts ? m_scripts->DescribeScript(cls) : std::string(); };
         m_editorCtx.listScripts = [this] { return m_scripting->ScriptNames(); };
+        m_thumbs.upload = [this](const uint8_t* rgba, int w, int h) -> ImTextureID {   // previews for the Project panel
+            RHI::TextureDesc td;
+            td.width = static_cast<uint32_t>(w); td.height = static_cast<uint32_t>(h);
+            td.format = RHI::Format::RGBA8_UNorm; td.usage = RHI::TextureUsage::Sampled; td.name = "AssetPreview";
+            RHI::TexturePtr tex = GetApp().GetDevice().CreateTexture(td, rgba);
+            if (!tex) return 0;
+            const ImTextureID id = TextureId(tex.get());
+            m_thumbTextures.push_back(std::move(tex));   // kept until the editor closes: a frame in flight may still be drawing it
+            return id;
+            };
+        m_editorCtx.thumbs = &m_thumbs;
         m_editorCtx.openFile = [this](const std::filesystem::path& file) {
             m_editor->OpenPanel("Scripting", "Console");
             m_scripting->Open(file);
             ImGui::SetWindowFocus("Scripting");
+            };
+        m_editorCtx.sceneName = [this] { return m_scenePath.stem().string(); };
+        m_editorCtx.openUi = [this](const std::string& name) {
+            m_editor->OpenPanel("UI Editor", "Inspector");
+            m_uiCanvas->Open(name);
+            ImGui::SetWindowFocus("UI Editor");
             };
         m_scripting->onBuild = [this] { BuildScripts(); };
         m_scripting->isBuilding = [this] { return m_build.IsRunning(); };
@@ -284,11 +302,13 @@ public:
         m_editor->RegisterPanel("Game", [this] { DrawGameView(); }, true, kViewFlags | ImGuiWindowFlags_NoNavInputs,
             /*noPadding=*/true);
         m_playerSettings = std::make_unique<Sage::PlayerSettingsPanel>(m_project, [this] { ApplyPlayerSettings(); });
+        m_playerSettings->SetThumbnails(&m_thumbs);
         m_uiCanvas = std::make_unique<Sage::UiCanvasPanel>([this] { return GetApp().GetAssets().Root(); });
         m_editor->RegisterPanel("UI Editor", [this] { m_uiCanvas->Draw(); }, false);
         m_editor->RegisterPanel("Player Settings", [this] { m_playerSettings->Draw(); }, false);
         m_exportPanel = std::make_unique<Sage::ExportPanel>(m_project, GetApp().GetWindow(), [this] { SaveEditors(); });
         m_editor->RegisterPanel("Build Game", [this] { m_exportPanel->Draw(); }, false);
+        m_editor->HideFromWindowMenu("Build Game");   // it is in the File menu
         ApplyPlayerSettings();
         m_editor->RegisterPanel("Scripting", [this] { m_scripting->Draw(); }, true, ImGuiWindowFlags_NoScrollbar);
         if (m_hasLevel) m_editor->RegisterPanel("Platformer", [this] { DrawGameInfo(); }, true);
@@ -1800,6 +1820,8 @@ private:
 
     Sage::EditorProject              m_project;
     std::unique_ptr<Sage::PlayerSettingsPanel> m_playerSettings;
+    Sage::ThumbnailCache m_thumbs;
+    std::vector<RHI::TexturePtr> m_thumbTextures;
     std::unique_ptr<Sage::ExportPanel> m_exportPanel;
     std::unique_ptr<Sage::UiCanvasPanel> m_uiCanvas;
     bool                             m_hasLevel = false;   // the project ships Assets/Levels/level1.txt (Platformer sample)

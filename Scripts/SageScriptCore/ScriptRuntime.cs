@@ -88,7 +88,7 @@ internal sealed class ScriptLoadContext : AssemblyLoadContext
 internal static unsafe class ScriptRuntime
 {
     static ScriptLoadContext? s_context;
-    static readonly Dictionary<string, Type> s_types = [];
+    static readonly Dictionary<string, Type> s_types = new() { ["UICanvas"] = typeof(Sage.UI.UICanvas) };   // built-in scripts are always there
     static readonly Dictionary<string, Type> s_dataTypes = [];
     internal static IReadOnlyDictionary<string, Type> DataTypes => s_dataTypes;
     static readonly Dictionary<ulong, Instance> s_byEntity = [];
@@ -168,6 +168,7 @@ internal static unsafe class ScriptRuntime
         s_list.Clear();
         s_byEntity.Clear();
         s_types.Clear();
+        s_types["UICanvas"] = typeof(Sage.UI.UICanvas);
         s_dataTypes.Clear();
         s_touching.Clear();
         s_overlapping.Clear();

@@ -7,6 +7,7 @@
 #include "UI/EditorProject.h"
 #include "UI/PlayerSettings.h"
 #include "Core/NativeDialog.h"
+#include "UI/ThumbnailCache.h"
 
 #include "imgui.h"
 
@@ -29,6 +30,9 @@ namespace Sage {
         PlayerSettingsPanel(EditorProject& project, std::function<void()> onChanged)
             : m_project(project), m_onChanged(std::move(onChanged)) {}
 
+        // Lets the icon rows show a small picture of the chosen file.
+        void SetThumbnails(ThumbnailCache* thumbs) { m_thumbs = thumbs; }
+
         void Draw() {
             PlayerSettings& s = m_project.player;
             bool changed = false;
@@ -40,28 +44,61 @@ namespace Sage {
                 ImGui::SetWindowPos(ImVec2(vp->Pos.x + (vp->Size.x - size.x) * 0.5f, vp->Pos.y + (vp->Size.y - size.y) * 0.4f));
             }
 
+            if (m_thumbs) m_thumbs->BeginFrame();
+            const float fh = ImGui::GetFontSize();
+
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::InputTextWithHint("##psfilter", "Search settings", m_filter, sizeof(m_filter));
+            ImGui::InputTextWithHint("##psfilter", "Search settings (try \"icon\" or \"volume\")", m_filter, sizeof(m_filter));
             m_needle = Lower(m_filter);
-            ImGui::TextDisabled("Applies:");
-            ImGui::SameLine(); ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.52f, 1.0f), "now");
-            ImGui::SameLine(); ImGui::TextDisabled("in the editor,");
-            ImGui::SameLine(); ImGui::TextColored(ImVec4(0.90f, 0.72f, 0.38f, 1.0f), "launch");
-            ImGui::SameLine(); ImGui::TextDisabled("next start,");
-            ImGui::SameLine(); ImGui::TextColored(ImVec4(0.55f, 0.55f, 0.58f, 1.0f), "game");
-            ImGui::SameLine(); ImGui::TextDisabled("in the exported game");
-            ImGui::Separator();
+            {   // what the little tags mean
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("Each setting takes effect:");
+                ImGui::SameLine(); Pill("now", ImVec4(0.45f, 0.78f, 0.52f, 1.0f)); ImGui::SameLine(); ImGui::TextDisabled("in the editor right away");
+                ImGui::SameLine(); Pill("launch", ImVec4(0.90f, 0.72f, 0.38f, 1.0f)); ImGui::SameLine(); ImGui::TextDisabled("after a restart");
+                ImGui::SameLine(); Pill("game", ImVec4(0.62f, 0.66f, 0.76f, 1.0f)); ImGui::SameLine(); ImGui::TextDisabled("in the exported game");
+            }
+            ImGui::Spacing();
 
             static const char* kPages[] = { "General", "Window", "Graphics", "Physics", "Audio", "Scripting", "Editor" };
-            const float listWidth = ImGui::GetFontSize() * 9.0f;
+            static const char* kSubtitle[] = { "Your game's name, icon and startup screen", "How the game window opens and behaves", "Frame rate, image quality and colours",
+                                               "Gravity, and how often the world updates", "How loud things are", "How your C# scripts are built and run", "How this editor behaves while you work" };
+            const float listWidth = fh * 9.5f;
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 3.0f));
             ImGui::BeginChild("##pspages", ImVec2(listWidth, 0), ImGuiChildFlags_Borders);
-            for (int i = 0; i < 7; ++i)
-                if (ImGui::Selectable(kPages[i], m_page == i && m_needle.empty())) { m_page = i; m_filter[0] = 0; m_needle.clear(); }
+            for (int i = 0; i < 7; ++i) {
+                const bool on = m_page == i && m_needle.empty();
+                const float rowH = fh * 1.9f;
+                if (ImGui::Selectable(("##page" + std::to_string(i)).c_str(), on, 0, ImVec2(0, rowH))) { m_page = i; m_filter[0] = 0; m_needle.clear(); }
+                const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const float s = fh * 1.35f;
+                if (on) dl->AddRectFilled(r0, ImVec2(r0.x + 3.0f, r1.y), IM_COL32(90, 160, 240, 255));
+                PageIcon(dl, ImVec2(r0.x + 10.0f, r0.y + (rowH - s) * 0.5f), s, i);
+                dl->AddText(ImVec2(r0.x + 10.0f + s + 8.0f, r0.y + (rowH - fh) * 0.5f), ImGui::GetColorU32(on ? ImGuiCol_Text : ImGuiCol_TextDisabled), kPages[i]);
+            }
             ImGui::EndChild();
+            ImGui::PopStyleVar();
             ImGui::SameLine();
             ImGui::BeginChild("##pscontent", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, ImGui::GetFontSize() * 0.5f));
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, ImGui::GetFontSize() * 0.25f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, fh * 0.5f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, fh * 0.25f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.160f, 0.165f, 0.200f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.230f, 0.240f, 0.290f, 1.0f));
+
+            if (m_needle.empty()) {   // the page's title, with its Reset button on the right
+                const float x0 = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
+                ImGui::PushFont(nullptr, fh * 1.45f);
+                ImGui::TextUnformatted(kPages[m_page]);
+                ImGui::PopFont();
+                const float bw = ImGui::CalcTextSize("Reset this page").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                ImGui::SameLine(x0 + avail - bw);
+                if (ImGui::Button("Reset this page")) { ResetPage(m_page, s); changed = true; }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Put every setting on this page back to its default");
+                ImGui::TextDisabled("%s", kSubtitle[m_page]);
+                ImGui::Dummy(ImVec2(0, fh * 0.2f));
+            }
+            else if (m_needle.size() > 0) ImGui::TextDisabled("Results from every page");
 
             // With a search term every page is shown, filtered; otherwise just the selected page.
             for (int page = 0; page < 7; ++page) {
@@ -70,12 +107,12 @@ namespace Sage {
                 if (!m_needle.empty()) ImGui::PushID(page);
                 ImGui::PushID(page);
                 changed |= Page(page, s);
+                EndCard();
                 ImGui::PopID();
                 if (!m_needle.empty()) ImGui::PopID();
-                if (m_needle.empty()) ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.4f));
-                if (m_needle.empty() && ImGui::Button("Reset this page")) { ResetPage(page, s); changed = true; }
             }
-            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor(2);
+            ImGui::PopStyleVar(3);
             ImGui::EndChild();
 
             if (changed) m_dirty = true;
@@ -99,23 +136,77 @@ namespace Sage {
             const float x0 = ImGui::GetCursorPosX();
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(label);
-            ImGui::SameLine(x0 + ImGui::GetFontSize() * 21.0f);
+            ImGui::SameLine(x0 + std::min(ImGui::GetFontSize() * 21.0f, ImGui::GetContentRegionAvail().x * 0.46f + 0.0f));
+        }
+        // how wide a text box is: roomy, but it leaves space for the tag on its right
+        static float TextWidth() { return std::clamp(ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 6.0f, ImGui::GetFontSize() * 10.0f, ImGui::GetFontSize() * 26.0f); }
+        // a grey explanation under a row, wrapped to the card
+        void Hint(const char* text) {
+            Row("");
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("%s", text);
+            ImGui::PopTextWrapPos();
         }
         static std::string Id(const char* label) { return std::string("##") + label; }
 
+        // a small rounded label: "now" / "launch" / "game"
+        static void Pill(const char* text, ImVec4 color) {
+            const ImVec2 ts = ImGui::CalcTextSize(text), pad(7.0f, 1.0f);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float y = p.y + ImGui::GetStyle().FramePadding.y - 1.0f;
+            dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + ts.x + pad.x * 2, y + ts.y + pad.y * 2), ImGui::ColorConvertFloat4ToU32(ImVec4(color.x, color.y, color.z, 0.17f)), 9.0f);
+            dl->AddText(ImVec2(p.x + pad.x, y + pad.y), ImGui::ColorConvertFloat4ToU32(color), text);
+            ImGui::Dummy(ImVec2(ts.x + pad.x * 2, ts.y + pad.y * 2));
+        }
+
         void Tag(const char* when) {
             ImGui::SameLine();
-            ImVec4 color = ImVec4(0.55f, 0.55f, 0.58f, 1.0f);                                  // game: saved for the exported game
-            if (std::strcmp(when, "now") == 0)         color = ImVec4(0.45f, 0.78f, 0.52f, 1.0f);
-            else if (std::strcmp(when, "launch") == 0) color = ImVec4(0.90f, 0.72f, 0.38f, 1.0f);
-            ImGui::TextColored(color, "%s", when);
+            ImVec4 color = ImVec4(0.62f, 0.66f, 0.76f, 1.0f);                                  // game: saved for the exported game
+            const char* tip = "Saved into the exported game. The editor itself doesn't use it.";
+            if (std::strcmp(when, "now") == 0)         { color = ImVec4(0.45f, 0.78f, 0.52f, 1.0f); tip = "The editor uses this right away."; }
+            else if (std::strcmp(when, "launch") == 0) { color = ImVec4(0.90f, 0.72f, 0.38f, 1.0f); tip = "Takes effect the next time the editor or the game starts."; }
+            Pill(when, color);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+        }
+
+        // A section is a rounded card with its title on top. Heading() closes the previous card and opens the next.
+        void EndCard() {
+            if (!m_cardOpen) return;
+            ImGui::EndChild();
+            m_cardOpen = false;
         }
         void Heading(const char* text) {
             if (!m_needle.empty()) return;
-            if (m_rows++ > 0) ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.6f));
-            ImGui::TextColored(ImVec4(0.62f, 0.72f, 0.95f, 1.0f), "%s", text);
-            ImGui::Separator();
-            ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.15f));
+            EndCard();
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ImGui::GetFontSize() * 0.8f, ImGui::GetFontSize() * 0.6f));
+            ImGui::BeginChild(text, ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+            ImGui::PopStyleVar();
+            m_cardOpen = true;
+            m_rows++;
+            ImGui::TextColored(ImVec4(0.62f, 0.74f, 0.98f, 1.0f), "%s", text);
+            ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.05f));
+        }
+
+        // A small coloured picture for each page of the list on the left.
+        static void PageIcon(ImDrawList* dl, ImVec2 p, float s, int page) {
+            static const ImU32 colors[] = { IM_COL32(86, 150, 232, 255), IM_COL32(120, 130, 150, 255), IM_COL32(70, 165, 120, 255), IM_COL32(215, 135, 55, 255),
+                                            IM_COL32(158, 112, 222, 255), IM_COL32(90, 170, 90, 255), IM_COL32(190, 90, 140, 255) };
+            const ImU32 w = IM_COL32(255, 255, 255, 235);
+            auto P = [&](float x, float y) { return ImVec2(p.x + s * x, p.y + s * y); };
+            const float th = std::max(1.0f, s * 0.09f);
+            dl->AddRectFilled(p, ImVec2(p.x + s, p.y + s), colors[page], s * 0.22f);
+            switch (page) {
+            case 0: dl->AddCircle(P(.5f, .5f), s * 0.28f, w, 0, th); dl->AddLine(P(.5f, .46f), P(.5f, .68f), w, th); dl->AddCircleFilled(P(.5f, .35f), s * 0.05f, w); break;
+            case 1: dl->AddRect(P(.2f, .24f), P(.8f, .76f), w, s * 0.04f, 0, th); dl->AddLine(P(.2f, .38f), P(.8f, .38f), w, th); break;
+            case 2: dl->AddRect(P(.2f, .26f), P(.8f, .72f), w, s * 0.04f, 0, th); dl->AddTriangleFilled(P(.28f, .64f), P(.44f, .42f), P(.6f, .64f), w); dl->AddCircleFilled(P(.66f, .4f), s * 0.05f, w); break;
+            case 3: dl->AddCircle(P(.5f, .4f), s * 0.18f, w, 0, th); dl->AddLine(P(.5f, .64f), P(.5f, .82f), w, th); dl->AddLine(P(.5f, .82f), P(.4f, .72f), w, th); dl->AddLine(P(.5f, .82f), P(.6f, .72f), w, th); break;
+            case 4: dl->AddRectFilled(P(.22f, .4f), P(.38f, .6f), w); dl->AddTriangleFilled(P(.38f, .4f), P(.38f, .6f), P(.56f, .76f), w); dl->AddTriangleFilled(P(.38f, .4f), P(.56f, .24f), P(.56f, .76f), w); dl->AddBezierQuadratic(P(.66f, .38f), P(.76f, .5f), P(.66f, .62f), w, th); break;
+            case 5: dl->AddLine(P(.42f, .3f), P(.26f, .5f), w, th * 1.2f); dl->AddLine(P(.26f, .5f), P(.42f, .7f), w, th * 1.2f); dl->AddLine(P(.58f, .3f), P(.74f, .5f), w, th * 1.2f); dl->AddLine(P(.74f, .5f), P(.58f, .7f), w, th * 1.2f); break;
+            default:
+                for (int i = 0; i < 3; ++i) { const float y = .3f + i * .2f; dl->AddLine(P(.22f, y), P(.78f, y), w, th); dl->AddCircleFilled(P(.3f + i * .2f, y), s * 0.07f, w); }
+                break;
+            }
         }
 
         bool Text(const char* label, std::string& v, const char* hint, const char* when) {
@@ -123,7 +214,7 @@ namespace Sage {
             char buf[128];
             std::snprintf(buf, sizeof(buf), "%s", v.c_str());
             Row(label);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+            ImGui::SetNextItemWidth(TextWidth());
             const bool c = ImGui::InputTextWithHint(Id(label).c_str(), hint, buf, sizeof(buf));
             if (c) v = buf;
             Tag(when);
@@ -173,7 +264,7 @@ namespace Sage {
             bool c = false;
             switch (page) {
             case 0:
-                Heading("General");
+                Heading("About the game");
                 c |= Text("Company", s.companyName, "Your studio", "game");
                 c |= Text("Product name", s.productName, m_project.name.c_str(), "launch");
                 c |= Text("Version", s.version, "0.1.0", "game");
@@ -191,8 +282,7 @@ namespace Sage {
                     if (s.splashShowIcon) c |= SplashIconRow(s);
                     c |= Text("Splash title", s.splashTitle, s.productName.empty() ? m_project.name.c_str() : s.productName.c_str(), "game");
                     c |= Text("Splash subtitle", s.splashSubtitle, "Leave empty for no second line", "game");
-                    Row("");
-                    ImGui::TextDisabled("Splash text uses plain ASCII letters, digits and punctuation.");
+                    Hint("Splash text uses plain ASCII letters, digits and punctuation.");
                 }
                 static const char* titles[] = { "Product name only", "Name | SAGE | Platform | Graphics API", "Name | SAGE | Platform - Graphics API" };
                 c |= Choice("Window title", s.titleFormat, titles, 3, "game");
@@ -316,7 +406,7 @@ namespace Sage {
                 Row(label);
                 char buf[512];
                 std::snprintf(buf, sizeof(buf), "%s", path.c_str());
-                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+                ImGui::SetNextItemWidth(TextWidth() - ImGui::GetFontSize() * 9.0f);
                 const std::string id = std::string("##") + label;
                 if (ImGui::InputTextWithHint(id.c_str(), hint, buf, sizeof(buf))) { path = buf; c = true; }
                 ImGui::SameLine();
@@ -333,9 +423,27 @@ namespace Sage {
                 std::filesystem::path chosen = path.empty() ? m_project.root / "icon.png" : PathFromUtf8(path);
                 if (chosen.is_relative()) chosen = m_project.root / chosen;
                 const bool found = std::filesystem::is_regular_file(chosen, ec) && (gameIcon || !path.empty());
-                if (found) ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.52f, 1.0f), "Using %s", PathToUtf8(chosen.filename()).c_str());
-                else if (!path.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f), "File not found: %s", noneText);
-                else ImGui::TextDisabled("None set: %s", noneText);
+                {   // a little preview of the picture, then what is being used
+                    const float box = ImGui::GetFontSize() * 2.8f;
+                    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    dl->AddRectFilled(p0, ImVec2(p0.x + box, p0.y + box), IM_COL32(26, 27, 34, 255), 8.0f);
+                    ThumbnailCache::Thumb t;
+                    if (found && m_thumbs) t = m_thumbs->Get(chosen);
+                    if (t.id != 0) {
+                        const float k = (box - 8.0f) / static_cast<float>(std::max(t.w, t.h)), dw = t.w * k, dh = t.h * k;
+                        dl->AddImage(ImTextureRef(t.id), ImVec2(p0.x + (box - dw) * 0.5f, p0.y + (box - dh) * 0.5f), ImVec2(p0.x + (box + dw) * 0.5f, p0.y + (box + dh) * 0.5f));
+                    }
+                    else dl->AddText(ImVec2(p0.x + box * 0.5f - 4.0f, p0.y + box * 0.5f - ImGui::GetFontSize() * 0.5f), IM_COL32(90, 96, 112, 255), "?");
+                    ImGui::Dummy(ImVec2(box, box));
+                    ImGui::SameLine();
+                    ImGui::BeginGroup();
+                    ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.35f));
+                    if (found) ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.52f, 1.0f), "Using %s", PathToUtf8(chosen.filename()).c_str());
+                    else if (!path.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f), "File not found: %s", noneText);
+                    else ImGui::TextDisabled("None set: %s", noneText);
+                    ImGui::EndGroup();
+                }
             }
             return c;
         }
@@ -343,8 +451,7 @@ namespace Sage {
         bool IconRow(PlayerSettings& s) {
             bool c = IconField("Game icon", s.iconPath, m_pick, "icon.png in the project folder", "the SAGE icon is used", true);
             if (Match("Game icon")) {
-                Row("");
-                ImGui::TextDisabled("The taskbar, window, Explorer/Finder and shortcuts. Square PNG, 1024 px is best.");
+                Hint("The taskbar, window, Explorer/Finder and shortcuts. Square PNG, 1024 px is best.");
             }
             return c;
         }
@@ -352,8 +459,7 @@ namespace Sage {
         bool SplashIconRow(PlayerSettings& s) {
             bool c = IconField("Splash icon", s.splashIconPath, m_splashPick, "empty: the game icon", "the game icon is used", false);
             if (Match("Splash icon")) {
-                Row("");
-                ImGui::TextDisabled("Only the splash screen. Both icons are copied into the game when it is built.");
+                Hint("Only the splash screen. Both icons are copied into the game when it is built.");
             }
             return c;
         }
@@ -365,6 +471,8 @@ namespace Sage {
         std::string           m_needle;
         int                   m_page = 0;
         int                   m_rows = 0;
+        bool                  m_cardOpen = false;
+        ThumbnailCache*       m_thumbs = nullptr;
         bool                  m_dirty = false;
     };
 

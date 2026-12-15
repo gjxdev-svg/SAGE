@@ -56,10 +56,44 @@ public sealed class Canvas
     {
         if (s_byName.TryGetValue(name, out var old)) old.Destroy();
         var c = new Canvas(name) { SortOrder = sortOrder };
+        // Every canvas is an object in the Hierarchy while the game runs (that is what a UI Canvas object is). One made from
+        // code gets its own; one made by a UI Canvas object already has it.
+        if (s_owner != 0) c.Adopt(s_owner, false); else c.MakeObject();
         s_all.Add(c);
         s_byName[name] = c;
         s_all.Sort((a, b) => a.SortOrder.CompareTo(b.SortOrder));
         return c;
+    }
+
+    // ---- the object that stands for this canvas in the Hierarchy ----
+    static readonly Dictionary<ulong, Canvas> s_byObject = [];
+    static ulong s_owner;
+    internal ulong ObjectId;
+    bool _ownsObject;
+
+    internal static Canvas? ForObject(ulong id) => s_byObject.GetValueOrDefault(id);
+
+    void MakeObject()
+    {
+        ulong id = Native.CreateSprite(Name, default, new Vector2(1f, 1f), 0, 0);   // an object; its sprite is not wanted
+        if (id == 0) return;
+        Native.RemoveComponent(id, "Sprite");
+        Native.AddScript(id, "UICanvas");
+        Adopt(id, true);
+    }
+
+    void Adopt(ulong id, bool owns)
+    {
+        ObjectId = id; _ownsObject = owns;
+        s_byObject[id] = this;
+    }
+
+    /// <summary>Loads a screen on behalf of an object that is already in the Hierarchy (no second object is made).</summary>
+    internal static Canvas? LoadFor(ulong owner, string assetName, int sortOrder)
+    {
+        s_owner = owner;
+        try { return Load(assetName, sortOrder); }
+        finally { s_owner = 0; }
     }
 
     public static Canvas? Find(string name) => s_byName.GetValueOrDefault(name);
@@ -75,6 +109,12 @@ public sealed class Canvas
     public void Destroy()
     {
         s_all.Remove(this);
+        if (ObjectId != 0)
+        {
+            s_byObject.Remove(ObjectId);
+            if (_ownsObject) Native.Destroy(ObjectId);
+            ObjectId = 0;
+        }
         if (s_byName.TryGetValue(Name, out var c) && c == this) s_byName.Remove(Name);
         Root.Clear();
         if (Ui.Focused?.Canvas == this) Ui.Focused = null;

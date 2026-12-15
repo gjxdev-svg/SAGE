@@ -209,3 +209,90 @@ TEST(UiEditor_StretchAndHiddenWidgets) {
     CHECK(std::abs(items[0].bounds.w - 384.0f) < 1e-3f);
     CHECK(std::abs(items[0].bounds.h - 284.0f) < 1e-3f);
 }
+
+// ---- UI editor: resize handles, reparenting, filter, widget scripts ----
+
+TEST(UiEditor_ResizeHandlesKeepTheOppositeEdgesPut) {
+    for (const char* anchor : { "TopLeft", "Top", "TopRight", "Left", "Center", "Right", "BottomLeft", "Bottom", "BottomRight" }) {
+        json canvas = ui::NewCanvas("T");
+        json box = ui::NewWidget("Panel");
+        box["props"]["Anchor"] = anchor;
+        box["props"]["Offset"] = json::array({ 13, -7 });
+        box["props"]["Size"] = json::array({ 120, 80 });
+        canvas["widgets"].push_back(box);
+        ui::Layouter layout(FixedText);
+        std::vector<ui::Item> items;
+        layout.Run(canvas, { 800, 600 }, items);
+        const ui::R before = items[0].bounds;
+
+        // drag the right and bottom edges out
+        CHECK(ui::ResizeWidget(canvas["widgets"][0], "Panel", before, ui::HandleRight | ui::HandleBottom, { 30, 20 }));
+        layout.Run(canvas, { 800, 600 }, items);
+        ui::R after = items[0].bounds;
+        CHECK(std::abs(after.x - before.x) < 1e-3f && std::abs(after.y - before.y) < 1e-3f);      // top-left stays
+        CHECK(std::abs(after.w - 150.0f) < 1e-3f && std::abs(after.h - 100.0f) < 1e-3f);
+
+        // drag the left and top edges in
+        CHECK(ui::ResizeWidget(canvas["widgets"][0], "Panel", after, ui::HandleLeft | ui::HandleTop, { 10, 5 }));
+        layout.Run(canvas, { 800, 600 }, items);
+        const ui::R last = items[0].bounds;
+        CHECK(std::abs(last.Right() - after.Right()) < 1e-3f && std::abs(last.Bottom() - after.Bottom()) < 1e-3f);   // bottom-right stays
+        CHECK(std::abs(last.x - (after.x + 10)) < 1e-3f && std::abs(last.y - (after.y + 5)) < 1e-3f);
+    }
+}
+
+TEST(UiEditor_ResizeSnapsAndNeverCollapses) {
+    json canvas = ui::NewCanvas("T");
+    json box = ui::NewWidget("Panel");
+    box["props"]["Size"] = json::array({ 100, 100 });
+    canvas["widgets"].push_back(box);
+    ui::Layouter layout(FixedText);
+    std::vector<ui::Item> items;
+    layout.Run(canvas, { 800, 600 }, items);
+    CHECK(ui::ResizeWidget(canvas["widgets"][0], "Panel", items[0].bounds, ui::HandleRight, { 13, 0 }, 8.0f));
+    layout.Run(canvas, { 800, 600 }, items);
+    CHECK(std::abs(items[0].bounds.Right() - 112.0f) < 1e-3f);                                   // 113 snapped to the 8 grid
+    CHECK(ui::ResizeWidget(canvas["widgets"][0], "Panel", items[0].bounds, ui::HandleRight, { -500, 0 }));
+    layout.Run(canvas, { 800, 600 }, items);
+    CHECK(items[0].bounds.w >= 4.0f);
+    json stretched = ui::NewWidget("Panel");
+    stretched["props"]["Anchor"] = "Stretch";
+    CHECK(!ui::ResizeWidget(stretched, "Panel", { 0, 0, 10, 10 }, ui::HandleRight, { 5, 0 }));
+}
+
+TEST(UiEditor_ReparentWidgets) {
+    json canvas = ui::NewCanvas("T");
+    for (const char* n : { "a", "b", "c" }) { json w = ui::NewWidget("Panel"); w["props"]["Name"] = n; canvas["widgets"].push_back(w); }
+    json kid = ui::NewWidget("Button"); kid["props"]["Name"] = "kid";
+    canvas["widgets"][2]["children"].push_back(kid);
+    // a (index 0) into c (index 2): c shifts to index 1
+    const std::vector<int> now = ui::ReparentWidget(canvas, { 0 }, { 2 });
+    CHECK(now == std::vector<int>({ 1, 1 }));
+    CHECK(canvas["widgets"].size() == 2);
+    CHECK(canvas["widgets"][1]["children"].size() == 2 && canvas["widgets"][1]["children"][1]["props"]["Name"] == "a");
+    // not into itself or its own child
+    CHECK(ui::ReparentWidget(canvas, { 1 }, { 1 }).empty());
+    CHECK(ui::ReparentWidget(canvas, { 1 }, { 1, 0 }).empty());
+    // a child out to the canvas
+    const std::vector<int> out = ui::ReparentWidget(canvas, { 1, 0 }, {});
+    CHECK(out == std::vector<int>({ 2 }) && canvas["widgets"][2]["props"]["Name"] == "kid");
+}
+
+TEST(UiEditor_HierarchySearchAndScripts) {
+    json panel = ui::NewWidget("Panel");
+    json button = ui::NewWidget("Button"); button["props"]["Name"] = "PlayButton";
+    panel["children"].push_back(button);
+    CHECK(ui::WidgetMatches(panel, ""));
+    CHECK(ui::WidgetMatches(panel, "play"));          // a child's name matches its parent too, so the path stays visible
+    CHECK(ui::WidgetMatches(button, "BUTTON"));
+    CHECK(!ui::WidgetMatches(button, "slider"));
+    const std::string src = "using System;\npublic class Foo : UiScript { }\nclass Bar:UiScript{}\nclass Baz : Widget {}\nclass NotUiScriptX : UiScriptHelper {}\n// subclass Qux : UiScript\n";
+    const std::vector<std::string> found = ui::FindUiScripts(src);
+    CHECK(found.size() == 2 && found[0] == "Foo" && found[1] == "Bar");
+    const std::string made = ui::NewUiScriptSource("Menu_Play");
+    CHECK(ui::FindUiScripts(made) == std::vector<std::string>({ "Menu_Play" }));
+    json w = ui::NewWidget("Button");
+    CHECK(ui::Str(w, "Button", "Script").empty());
+    ui::SetProp(w, "Button", "Script", "Menu_Play");
+    CHECK(ui::Str(w, "Button", "Script") == "Menu_Play");
+}

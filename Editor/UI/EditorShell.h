@@ -32,6 +32,9 @@ namespace Sage {
         // A finished panel. `draw` is called between ImGui::Begin / End every frame while the panel is open.
         // If the panel was declared as planned before, this replaces the placeholder.
         // windowFlags are ImGuiWindowFlags; noPadding removes the window padding (viewports that show an image edge to edge).
+        // A panel that another menu opens (File > Build Game): it stays out of the Window menu. OpenPanel still finds it.
+        void HideFromWindowMenu(const std::string& name) { if (Panel* p = Find(name)) p->inWindowMenu = false; }
+
         void RegisterPanel(const std::string& name, std::function<void()> draw, bool openByDefault = false,
             int windowFlags = 0, bool noPadding = false);
 
@@ -74,6 +77,7 @@ namespace Sage {
             bool                  planned = false;
             int                   flags = 0;
             bool                  noPadding = false;
+            bool                  inWindowMenu = true;   // false: reached from another menu (Build Game is under File)
         };
 
         Panel* Find(const std::string& name);

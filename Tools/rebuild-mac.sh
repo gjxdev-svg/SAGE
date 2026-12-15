@@ -19,10 +19,10 @@ say "Checking tools"
 xcode-select -p >/dev/null 2>&1 || die "Install Apple's developer tools first:  xcode-select --install   (then run this again)"
 command -v cmake >/dev/null 2>&1 || die "CMake is missing. Install it with:  brew install cmake   (Homebrew: https://brew.sh)"
 command -v curl  >/dev/null 2>&1 || die "curl is missing."
-if ! xcrun -sdk macosx -f metal >/dev/null 2>&1; then
+if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then   # --version really runs the compiler: -f only finds a stub that fails later
   echo "The Metal shader compiler is missing; asking Xcode for it (needs the full Xcode app from the App Store) ..."
   xcodebuild -downloadComponent MetalToolchain || die "Install Xcode from the App Store, open it once, then run:  xcodebuild -downloadComponent MetalToolchain"
-  xcrun -sdk macosx -f metal >/dev/null 2>&1 || die "Metal compiler still not found. Open Xcode once and accept the license, then run this again."
+  xcrun -sdk macosx metal --version >/dev/null 2>&1 || die "Metal compiler still not found. Open Xcode once and accept the license, then run this again."
 fi
 
 # ---- 2. Slang (shader compiler), downloaded once into Library/Tools ------------------------------------------------------

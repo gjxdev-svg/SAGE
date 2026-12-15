@@ -19,6 +19,8 @@
 
 namespace Sage {
 
+class ThumbnailCache;
+
 enum class EditorMode { Edit, Play };
 
 struct EditorContext {
@@ -71,6 +73,9 @@ struct EditorContext {
     std::function<std::string()>                      listDataTypes;    // JSON array of the DataAsset class names (Project > Create)
     std::function<std::string(const std::string&)>    describeScript;   // class name -> fields JSON (Script fields in the Inspector)
     std::function<std::vector<std::string>()>         listScripts;   // script class names (one per .cs file)
+    std::function<std::string()>                      sceneName;     // name of the scene being edited, for the Hierarchy header
+    std::function<void(const std::string&)>           openUi;        // open a UI screen (name without .ui) in the UI Editor
+    ThumbnailCache*       thumbs = nullptr;           // small previews of image files (Project panel); null = icons only
 
     void SelectFile(const std::filesystem::path& file, const Guid& guid = Guid{}) {
         selectedFile = file;

@@ -217,6 +217,7 @@ namespace Sage {
 
             if (ImGui::BeginMenu("Window")) {
                 for (Panel& p : m_panels) {
+                    if (!p.inWindowMenu) continue;
                     const std::string label = p.planned ? p.name + "  (not built yet)" : p.name;
                     if (ImGui::MenuItem(label.c_str(), nullptr, p.open)) {
                         if (p.open && !p.planned) p.open = false;

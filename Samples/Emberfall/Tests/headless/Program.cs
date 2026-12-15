@@ -21,6 +21,9 @@ unsafe class Fake
     [UnmanagedCallersOnly] static void LogAt(int l, byte* c, byte* m, byte* f, int line) { if (Verbose || l >= 2) Console.WriteLine($"   [engine log {l}] " + Marshal.PtrToStringUTF8((nint)m)); }
     public static int StatsCalls;
     [UnmanagedCallersOnly] static void Stats(int a, int b, int c, float d) => StatsCalls++;
+    static ulong s_nextObject = 5000;
+    public static int ObjectsMade => (int)(s_nextObject - 5000);
+    [UnmanagedCallersOnly] static ulong NewObject(byte* name, float a, float b, float c, float d, int e, int f) => ++s_nextObject;   // CreateSprite: a canvas asks for its Hierarchy object
     [UnmanagedCallersOnly] static int One(ulong id) => 1;
     [UnmanagedCallersOnly] static int One2(ulong id, int a) => 1;
     [UnmanagedCallersOnly] static int One3(ulong id, int a, int b) => 1;
@@ -46,6 +49,7 @@ unsafe class Fake
         var api = (nint*)NativeMemory.AllocZeroed((nuint)size);
         for (int i = 0; i < size / 8; i++) api[i] = stub;
         void Set(string field, nint fn) => api[(int)Marshal.OffsetOf<NativeApi>(field) / 8] = fn;
+        Set("CreateSprite", (nint)(delegate* unmanaged<byte*, float, float, float, float, int, int, ulong>)&NewObject);
         Set("Log", (nint)(delegate* unmanaged<int, byte*, void>)&Log);
         Set("LogAt", (nint)(delegate* unmanaged<int, byte*, byte*, byte*, int, void>)&LogAt);
         Set("IsAlive", (nint)(delegate* unmanaged<ulong, int>)&One);
@@ -131,6 +135,16 @@ static unsafe class Prog
         Check(game is not null && game.State.ToString() == "Title", "game starts on the title screen");
         Check(Canvas.Find("Title") is not null, "title canvas is up");
 
+        // A "UI Canvas" object placed in the Hierarchy shows its screen by itself (no script code).
+        Check(types.ContainsKey("UICanvas"), "UICanvas is a built-in script");
+        Check(Canvas.Find("Pause") is null, "pause screen is not up before the UI Canvas object exists");
+        fixed (byte* cls = "UICanvas\0"u8) fixed (byte* fields = "{\"Canvas\": \"Pause\", \"SortOrder\": 7}\0"u8) create(2, cls, fields);
+        Frame(3);
+        Check(Fake.ObjectsMade > 0, "canvases made by code ask for an object in the Hierarchy");
+        Canvas? placed = Canvas.Find("Pause");
+        Check(placed is not null && placed.SortOrder == 7 && placed.Visible, "a UI Canvas object shows the screen it points at");
+        placed?.Destroy();
+
         string[] expectNext = { "Hollow Mines", "Ashen Spire", "" };
         dynamic? stage = game.Settings.FirstStage;
         Func<int, object> StageAt = i => ((System.Collections.IList)menusType.GetMethod("AllStages")!.Invoke(null, new object[] { (object)game })!)[i]!;
@@ -179,11 +193,37 @@ static unsafe class Prog
                 stage = null;
             }
         }
+        UiScriptChecks();
         Summary();
         Console.WriteLine(s_fail == 0 ? $"RESULT {label}: ALL {s_checks} CHECKS PASSED" : $"RESULT {label}: {s_fail} OF {s_checks} CHECKS FAILED");
         return s_fail == 0 ? 0 : 1;
     }
     static void Summary() { }
+
+    // a widget that names a UiScript in its .ui file gets that script when the canvas is loaded
+    static void UiScriptChecks()
+    {
+        const string json = """
+            { "name": "ScriptProbe", "widgets": [
+                { "type": "Panel", "props": { "Name": "box" }, "children": [
+                    { "type": "Button", "props": { "Name": "go", "Text": "Go", "Script": "HeadlessProbe" } },
+                    { "type": "Label",  "props": { "Name": "msg", "Script": "NoSuchScript" } } ] } ] }
+            """;
+        HeadlessProbe.Started = 0; HeadlessProbe.Updates = 0; HeadlessProbe.SawSibling = false;
+        Canvas? c = Canvas.FromJson(json);
+        Check(c is not null, "a canvas with Script properties loads");
+        if (c is null) return;
+        Check(HeadlessProbe.Started == 1, "the named UiScript is created and started once");
+        Check(HeadlessProbe.SawSibling, "OnStart can already find the other widgets by name");
+        Button go = c.FindWidget<Button>("go")!;
+        Check(go.Script == "HeadlessProbe", "the Script name survives loading");
+        c.Update(1280, 720, 1f, 0.016f); c.Update(1280, 720, 1f, 0.016f);
+        Check(HeadlessProbe.Updates == 2, "OnUpdate runs every frame");
+        go.Click();
+        Check(HeadlessProbe.Clicked, "the script set the button's OnClick");
+        Check(c.ToJson().Contains("\"Script\": \"HeadlessProbe\""), "Script is written back to the .ui file");
+        c.Destroy();
+    }
 
     // put the director into "playing this stage" without needing the physics engine
     static void Enter(object g, object stage)
@@ -193,4 +233,16 @@ static unsafe class Prog
         t.Assembly.GetType("Menus")!.GetMethod("CloseAll")!.Invoke(null, null);
         P("Stage", stage); P("State", Enum.Parse(t.GetProperty("State")!.PropertyType, "Playing")); P("StageTime", 41.5f); P("CoinsTotal", 20); P("Coins", 20);
     }
+}
+
+public class HeadlessProbe : UiScript
+{
+    public static int Started, Updates; public static bool SawSibling, Clicked;
+    public override void OnStart()
+    {
+        Started++;
+        SawSibling = Find<Label>("msg") is not null;
+        if (Widget is Button b) b.OnClick = () => Clicked = true;
+    }
+    public override void OnUpdate(float dt) => Updates++;
 }

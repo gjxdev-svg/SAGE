@@ -104,6 +104,7 @@ internal static class ScriptFields
             else if (m.Info.GetCustomAttribute<MinAttribute>() is { } mn) entry["min"] = mn.Value;
             if (m.Info.GetCustomAttribute<TooltipAttribute>() is { } tt) entry["tooltip"] = tt.Text;
             if (m.Info.GetCustomAttribute<HeaderAttribute>() is { } hd) entry["header"] = hd.Text;
+            if (m.Info.GetCustomAttribute<AssetFileAttribute>() is { } af) { entry["assetFolder"] = af.Folder; entry["assetExt"] = af.Extension; }
             if (isAsset)   // which saved assets the field accepts: its own type and every data asset class derived from it
             {
                 var accepts = new JsonArray();
