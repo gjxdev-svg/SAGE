@@ -36,7 +36,7 @@
 #define SAGE_DOTNET_ROOT ""
 #endif
 #ifndef SAGE_SCRIPT_TARGET_FRAMEWORK
-#define SAGE_SCRIPT_TARGET_FRAMEWORK "net10.0"
+#define SAGE_SCRIPT_TARGET_FRAMEWORK "net11.0"   // CMake passes the real value (read from SageScriptCore.csproj)
 #endif
 
 namespace Sage::ProjectHost {

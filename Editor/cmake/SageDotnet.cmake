@@ -150,7 +150,17 @@ function(sage_link_dotnet target)
         target_compile_definitions(${target} PRIVATE NETHOST_USE_AS_STATIC)
     endif()
 
+    # New projects must target the same .NET as SageScriptCore (a game built for an older one cannot reference it:
+    # error CS1705). Read it from SageScriptCore.csproj so there is only one place to change.
+    file(READ "${SAGE_ROOT}/Scripts/SageScriptCore/SageScriptCore.csproj" _core_csproj)
+    string(REGEX MATCH "<TargetFramework>([^<]+)</TargetFramework>" _ "${_core_csproj}")
+    set(_core_tfm "${CMAKE_MATCH_1}")
+    if(NOT _core_tfm)
+        message(FATAL_ERROR "Could not read <TargetFramework> from SageScriptCore.csproj")
+    endif()
+
     target_compile_definitions(${target} PRIVATE
+        SAGE_SCRIPT_TARGET_FRAMEWORK="${_core_tfm}"
         SAGE_SCRIPT_DIR="${CMAKE_CURRENT_BINARY_DIR}/Scripts"
         SAGE_SCRIPTCORE_SRC="${SAGE_ROOT}/Scripts/SageScriptCore"
         SAGE_CONTROLS_TARGETS="${SAGE_ROOT}/Scripts/Sage.Controls.targets"   # found even when the app runs from /Applications

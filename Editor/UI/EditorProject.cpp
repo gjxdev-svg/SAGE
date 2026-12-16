@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace Sage {
@@ -117,6 +118,26 @@ void EditorProject::WriteMachineFiles(const fs::path& scriptCoreDll, const fs::p
             "</Project>\n";
         WriteIfChanged(ScriptsDir() / "Sage.user.props", props);
     }
+
+#ifdef SAGE_SCRIPT_TARGET_FRAMEWORK
+    // A project made by an older editor may target an older .NET than SageScriptCore (error CS1705 when building scripts).
+    // Bring its GameScripts.csproj to the engine's .NET; nothing else in the file is touched.
+    if (HasScripts()) {
+        std::ifstream in(ScriptsProject(), std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        const std::string open = "<TargetFramework>", close = "</TargetFramework>";
+        const size_t a = text.find(open), b = a == std::string::npos ? a : text.find(close, a);
+        if (b != std::string::npos) {
+            const std::string current = text.substr(a + open.size(), b - a - open.size());
+            if (current.rfind("net", 0) == 0 && current != SAGE_SCRIPT_TARGET_FRAMEWORK) {
+                text.replace(a + open.size(), current.size(), SAGE_SCRIPT_TARGET_FRAMEWORK);
+                std::ofstream out(ScriptsProject(), std::ios::binary | std::ios::trunc);
+                out << text;
+            }
+        }
+    }
+#endif
 
     if (HasScripts() && !dotnetRoot.empty()) {
         json sdk = json::object();
