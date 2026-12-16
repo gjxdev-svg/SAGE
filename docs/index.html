@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAGE: a 2D game engine</title>
+<meta name="description" content="SAGE is a 2D game engine with a visual editor, a project launcher, C# scripting and one-click export for Windows, macOS and Linux. Beta downloads.">
+<style>
+  /* Colours are the editor's own: neutral greys, one blue accent, and the per-kind colours used in its panels. */
+  :root {
+    --bg: #212121; --panel: #282828; --panel2: #383838; --field: #2a2a2a; --line: #181818; --edge: #404040;
+    --text: #d2d2d2; --strong: #f1f1f1; --muted: #808080; --accent: #3a79ad; --accent-d: #2c5d87; --link: #6aaee6;
+    --script: #7d69cd; --image: #cd8a45; --ui: #3fa6a6; --canvas: #cd5f8c; --ok: #5ec98b; --warn: #e6b450;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f3f3f3; --panel: #ffffff; --panel2: #e8e8e8; --field: #f7f7f7; --line: #d6d6d6; --edge: #cfcfcf;
+            --text: #2b2b2b; --strong: #111; --muted: #707070; --accent: #2c5d87; --accent-d: #234a6c; --link: #1f6aa8; }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--sans); }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .page { max-width: 820px; margin: 0 auto; padding: 0 16px 80px; }
+
+  /* top bar: the logo, then plain text links, like a docs site */
+  .bar { display: flex; align-items: center; gap: 22px; padding: 16px 0; border-bottom: 1px solid var(--edge); flex-wrap: wrap; }
+  .logo { display: flex; align-items: center; gap: 10px; color: var(--strong); font-weight: 700; letter-spacing: .06em; font-size: 18px; }
+  .logo:hover { text-decoration: none; }
+  .logo svg { display: block; }
+  .bar nav { display: flex; gap: 18px; flex-wrap: wrap; font-family: var(--mono); font-size: 13.5px; margin-left: auto; }
+  .bar nav a { color: var(--muted); }
+  .bar nav a:hover { color: var(--strong); text-decoration: none; }
+
+  h1 { font-size: clamp(30px, 5vw, 42px); line-height: 1.15; color: var(--strong); margin: 40px 0 14px; letter-spacing: -.01em; }
+  .tagline { font-size: 18px; margin: 0 0 18px; }
+  .links { font-family: var(--mono); font-size: 14px; margin: 0 0 16px; }
+  .links span { color: var(--muted); margin: 0 8px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 26px; }
+  .badge { display: inline-flex; font: 12px/1 var(--mono); border: 1px solid var(--edge); border-radius: 3px; overflow: hidden; }
+  .badge b, .badge i { padding: 5px 8px; font-style: normal; font-weight: 400; }
+  .badge b { background: var(--panel2); color: var(--text); }
+  .badge i { background: var(--field); color: var(--text); }
+  .badge i.ok { color: var(--ok); } .badge i.warn { color: var(--warn); }
+
+  /* a button row styled like the editor's buttons */
+  .btn { display: inline-flex; align-items: center; gap: 8px; font: 600 15px var(--sans); padding: 9px 18px; border-radius: 3px; border: 1px solid var(--accent-d); background: var(--accent); color: #fff; }
+  .btn:hover { background: #4687bd; text-decoration: none; }
+  .btn.plain { background: var(--panel2); border-color: var(--edge); color: var(--text); }
+  .btn.plain:hover { background: #484848; }
+  .sub { font-size: 13.5px; color: var(--muted); margin-top: 10px; min-height: 1.5em; font-family: var(--mono); }
+
+  .toc { background: var(--panel); border: 1px solid var(--edge); border-radius: 3px; padding: 14px 18px; margin: 34px 0 10px; }
+  .toc b { font: 12px var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+  .toc ol { margin: 8px 0 0; padding-left: 22px; columns: 2; column-gap: 28px; font-size: 15px; }
+  @media (max-width: 600px) { .toc ol { columns: 1; } }
+
+  /* section headers look like the editor's panel headers: a flat bar with a coloured edge */
+  h2 { margin: 56px 0 14px; font-size: 22px; color: var(--strong); padding: 8px 12px; background: var(--panel); border: 1px solid var(--edge); border-left: 4px solid var(--accent); border-radius: 3px; }
+  h2.s2 { border-left-color: var(--script); } h2.s3 { border-left-color: var(--ui); } h2.s4 { border-left-color: var(--image); } h2.s5 { border-left-color: var(--canvas); }
+  h3 { margin: 26px 0 4px; font-size: 17px; color: var(--strong); }
+  p { margin: 8px 0 12px; }
+
+  pre { background: #1a1a1a; border: 1px solid var(--edge); border-radius: 3px; padding: 14px 16px; overflow-x: auto; font: 13.5px/1.55 var(--mono); position: relative; margin: 12px 0 16px; color: #d6d6d6; }
+  @media (prefers-color-scheme: light) { pre { background: #f7f7f7; color: #222; } }
+  code { font-family: var(--mono); font-size: .92em; background: var(--panel2); padding: 1px 5px; border-radius: 3px; }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  .k { color: #c586c0; } .t { color: #4ec9b0; } .s { color: #ce9178; } .c { color: #6a9955; } .n { color: #dcdcaa; }
+  .copy { position: absolute; top: 8px; right: 8px; font: 11px var(--mono); background: var(--panel2); color: var(--muted); border: 1px solid var(--edge); border-radius: 3px; padding: 2px 8px; cursor: pointer; }
+  .copy:hover { color: var(--strong); }
+
+  table { width: 100%; border-collapse: collapse; margin: 12px 0 8px; font-size: 15px; }
+  th, td { text-align: left; padding: 9px 12px; border: 1px solid var(--edge); }
+  th { background: var(--panel); font: 12px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 400; }
+  td { background: var(--bg); }
+  td .ok { color: var(--ok); } td .warn { color: var(--warn); }
+  tr.rec td { background: var(--panel); }
+  .scroll { overflow-x: auto; }
+
+  .note { border-left: 3px solid var(--warn); background: var(--panel); padding: 10px 14px; margin: 14px 0; border-radius: 0 3px 3px 0; }
+  ul.plain { padding-left: 20px; } ul.plain li { margin: 4px 0; }
+  footer { margin-top: 70px; padding-top: 18px; border-top: 1px solid var(--edge); color: var(--muted); font: 13px var(--mono); }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="bar">
+    <a class="logo" href="#top" id="top">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="5" fill="#3a79ad"/><rect x="7" y="7" width="12" height="12" rx="2" fill="#dbe8f5"/></svg>
+      SAGE
+    </a>
+    <nav>
+      <a href="#download">Download</a><a href="#install">Install</a><a href="#inside">What's inside</a><a href="#script">Scripting</a><a href="#limits">Limitations</a><a id="gh" href="#">GitHub</a>
+    </nav>
+  </div>
+
+  <h1>The SAGE game engine</h1>
+  <p class="tagline">SAGE (Sol Advanced Game Engine) is a 2D game engine with a visual editor, a project launcher, C# scripting and one-click export. Download a release, open the Hub, make a game, and send people a version they can double-click.</p>
+  <p class="links"><a href="#download">Download</a><span>·</span><a href="#install">Install</a><span>·</span><a href="#inside">What's inside</a><span>·</span><a href="#limits">Limitations</a><span>·</span><a id="rel" href="#">All releases</a></p>
+  <div class="badges">
+    <span class="badge"><b>status</b><i class="warn" id="verBadge">beta</i></span>
+    <span class="badge"><b>macOS</b><i class="ok">tested</i></span>
+    <span class="badge"><b>Windows</b><i class="ok">tested</i></span>
+    <span class="badge"><b>Linux</b><i class="warn">untested</i></span>
+  </div>
+  <a class="btn" id="mainDownload" href="#download">Download</a> <a class="btn plain" href="#install">How to install</a>
+  <div class="sub" id="mainSub"></div>
+
+  <div class="toc"><b>Contents</b>
+    <ol>
+      <li><a href="#why">Why SAGE</a></li>
+      <li><a href="#download">Download</a></li>
+      <li><a href="#install">Install and first project</a></li>
+      <li><a href="#inside">What's inside</a></li>
+      <li><a href="#script">What a script looks like</a></li>
+      <li><a href="#export">Exporting a game</a></li>
+      <li><a href="#limits">Limitations</a></li>
+      <li><a href="#status">Status</a></li>
+    </ol>
+  </div>
+
+  <h2 id="why">Why SAGE</h2>
+  <p>SAGE is built to be understandable from the first click. Everything you need to make and ship a small 2D game is in one download, and it works the same way for everyone: there is no source code to compile and no separate tools to find.</p>
+  <h3>One download per system</h3>
+  <p>The editor, the Hub, the Emberfall sample game and the players used to export games are all in one zip.</p>
+  <h3>Scripts are plain C#</h3>
+  <p>A new project gets the same scripting setup as the sample game. The .NET runtime and compiler are inside the download.</p>
+  <h3>Anyone can play what you make</h3>
+  <p>File &gt; Build Game produces a folder or app that runs by double-clicking, with nothing to install.</p>
+
+  <h2 id="download" class="s2">Download</h2>
+  <p>Beta <span id="verInline">v0.0.1</span>. Each file is about half a gigabyte, because every system's player is included, so a game can be exported for any system from any download.</p>
+  <div class="scroll"><table>
+    <tr><th>System</th><th>Status</th><th>File</th><th>Size</th></tr>
+    <tr data-os="mac"><td>macOS (Apple silicon)</td><td><span class="ok">tested</span></td><td><a data-file="SAGE-macOS.zip" href="#">SAGE-macOS.zip</a></td><td data-size="SAGE-macOS.zip">-</td></tr>
+    <tr data-os="win"><td>Windows (64-bit)</td><td><span class="ok">tested</span></td><td><a data-file="SAGE-Windows.zip" href="#">SAGE-Windows.zip</a></td><td data-size="SAGE-Windows.zip">-</td></tr>
+    <tr data-os="linux"><td>Linux (64-bit)</td><td><span class="warn">untested</span></td><td><a data-file="SAGE-Linux.zip" href="#">SAGE-Linux.zip</a></td><td data-size="SAGE-Linux.zip">-</td></tr>
+  </table></div>
+  <div class="note">The beta is not signed. If your system warns that the app can't be verified: on a Mac, right-click the app, choose Open, then Open again. On Windows, click "More info" then "Run anyway".</div>
+
+  <h2 id="install" class="s3">Install and first project</h2>
+  <ol class="plain">
+    <li>Unzip the download and keep the folder somewhere permanent, such as Documents.</li>
+    <li>Open <b>SAGE Hub</b>. It lists your projects and creates new ones.</li>
+    <li>Create a project, or open <code>Sample/Emberfall</code> to look at a finished game.</li>
+    <li>Add objects in the Hierarchy, write scripts, design screens in the UI Editor, then press <b>Play</b>.</li>
+  </ol>
+
+  <h2 id="inside" class="s4">What's inside</h2>
+  <h3>The editor</h3>
+  <p>Hierarchy, Inspector, Project panel, Scene view, console, 2D profiler and Player Settings. Project files show previews, and scenes and objects have their own icons.</p>
+  <h3>The UI Editor</h3>
+  <p>Design screens visually, with rulers, snapping and anchors. A screen is shown in the game by a <b>UI Canvas</b> object in the Hierarchy: drag a <code>.ui</code> file in, or use Create &gt; UI &gt; Canvas. Buttons can run scripts.</p>
+  <h3>Scripting</h3>
+  <p>Attach C# scripts to objects, edit their fields in the Inspector, and reload them while the game runs.</p>
+  <h3>Physics, audio and input</h3>
+  <p>2D physics, sound playback and input actions that work with keyboard and gamepad.</p>
+  <h3>The Hub</h3>
+  <p>A launcher for projects and engine installs, so you can keep several projects and open each in the editor.</p>
+  <h3>The sample game</h3>
+  <p>Emberfall is a complete game made only with the tools in the editor. Open it to see how scenes, scripts and UI fit together.</p>
+
+  <h2 id="script" class="s2">What a script looks like</h2>
+  <p>A script is a C# class. The editor finds it by name and lets you add it to any object.</p>
+<pre><button class="copy" type="button">copy</button><code><span class="c">// Scripts/Hello.cs</span>
+<span class="k">public sealed class</span> <span class="t">Hello</span> : <span class="t">Script</span>
+{
+    <span class="k">public int</span> Lives = <span class="n">3</span>;      <span class="c">// shows up as a field in the Inspector</span>
+
+    <span class="k">void</span> <span class="n">Start</span>()  =&gt; <span class="n">Print</span>(<span class="s">"Hello from SAGE"</span>);
+
+    <span class="k">void</span> <span class="n">Update</span>()
+    {
+        <span class="k">if</span> (Actions.Jump.Pressed) <span class="n">Print</span>(<span class="s">"Jump!"</span>);
+    }
+}</code></pre>
+  <p>Actions such as <code>Jump</code> come from the project's Input Actions panel, so the same script works with a keyboard or a gamepad.</p>
+
+  <h2 id="export" class="s3">Exporting a game</h2>
+  <p>Choose <b>File &gt; Build Game</b>, pick Windows, macOS or Linux, and SAGE writes a finished game next to your project. It includes your scenes, scripts, assets and the .NET runtime, so a player only has to double-click it. You can export for another system than the one you are on.</p>
+
+  <h2 id="limits" class="s5">Limitations</h2>
+  <ul class="plain">
+    <li>This is an early beta. Expect rough edges and save your projects often.</li>
+    <li>Linux builds are produced but not tested yet.</li>
+    <li>The apps are not signed, so macOS and Windows show a warning the first time.</li>
+    <li>2D only.</li>
+    <li>The downloads are large, because every system's player is included.</li>
+  </ul>
+
+  <h2 id="status">Status</h2>
+  <p>SAGE is made by one person and changes often. The current version is <span id="verInline2">v0.0.1</span>. To report a problem, open an issue and say which system you are on and what you clicked.</p>
+  <p><a id="issues" href="#">Report a problem</a> · <a id="rel2" href="#">Releases</a></p>
+
+  <footer>SAGE by Rogueflame Studios.</footer>
+</div>
+
+<script>
+// ---- the only line to change if the releases live somewhere else -------------------------------------------------
+const REPO = "gjxdev-svg/SAGE";
+// ------------------------------------------------------------------------------------------------------------------
+const base = `https://github.com/${REPO}/releases/latest/download/`;
+document.querySelectorAll("[data-file]").forEach(a => a.href = base + a.dataset.file);
+for (const id of ["rel", "rel2"]) document.getElementById(id).href = `https://github.com/${REPO}/releases`;
+document.getElementById("issues").href = `https://github.com/${REPO}/issues`;
+document.getElementById("gh").href = `https://github.com/${REPO}`;
+
+// highlight the visitor's own system
+const ua = navigator.userAgent + " " + (navigator.platform || "");
+const os = /Win/i.test(ua) ? "win" : /Mac/i.test(ua) ? "mac" : /Linux|X11/i.test(ua) ? "linux" : "";
+const names = { win: "Windows", mac: "macOS", linux: "Linux" };
+const fileFor = { win: "SAGE-Windows.zip", mac: "SAGE-macOS.zip", linux: "SAGE-Linux.zip" };
+const main = document.getElementById("mainDownload");
+if (os) {
+  main.textContent = "Download for " + names[os];
+  main.href = base + fileFor[os];
+  document.getElementById("mainSub").textContent = fileFor[os];
+  document.querySelector(`tr[data-os="${os}"]`)?.classList.add("rec");
+}
+
+// version and file sizes from the latest release (the page works without it)
+const mb = n => n >= 1073741824 ? (n / 1073741824).toFixed(2) + " GB" : Math.round(n / 1048576) + " MB";
+fetch(`https://api.github.com/repos/${REPO}/releases?per_page=1`)
+  .then(r => r.ok ? r.json() : Promise.reject())
+  .then(list => {
+    const rel = list[0]; if (!rel) return;
+    const tag = rel.tag_name;
+    document.getElementById("verBadge").textContent = "beta " + tag;
+    document.getElementById("verInline").textContent = tag;
+    document.getElementById("verInline2").textContent = tag;
+    document.title = `SAGE ${tag}: a 2D game engine`;
+    rel.assets.forEach(a => {
+      const el = document.querySelector(`[data-size="${a.name}"]`);
+      if (el) el.textContent = mb(a.size);
+    });
+    const sub = document.getElementById("mainSub");
+    if (os && sub.textContent) sub.textContent += `, ${mb((rel.assets.find(a => a.name === fileFor[os]) || {}).size || 0)}`;
+  })
+  .catch(() => {});
+
+// copy buttons on code samples
+document.querySelectorAll("pre .copy").forEach(b => b.addEventListener("click", () => {
+  const text = b.parentElement.querySelector("code").innerText;
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => { b.textContent = "copied"; setTimeout(() => b.textContent = "copy", 1500); }).catch(() => {});
+}));
+</script>
+</body>
+</html>
