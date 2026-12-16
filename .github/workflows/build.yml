@@ -6,6 +6,11 @@ on:
   push:
     tags: [ "v*" ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publish the result as this release (created if missing, files replaced if it exists). Leave empty to only build."
+        default: "v0.0.1"
+        required: false
 
 env:
   SLANG_VERSION: "2026.22"
@@ -328,7 +333,7 @@ jobs:
   # after all three build jobs pass:  git tag v0.1.0 && git push origin v0.1.0
   release:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -347,17 +352,18 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
         run: |
           # the release holds the three SAGE-<Platform>.zip files and nothing else
           ls release
           [ "$(ls release | wc -l)" = "3" ] || { echo "expected exactly 3 zips"; exit 1; }
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "SAGE $GITHUB_REF_NAME" --prerelease --generate-notes
-          gh release upload "$GITHUB_REF_NAME" release/SAGE-Windows.zip release/SAGE-macOS.zip release/SAGE-Linux.zip --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "SAGE $TAG" --prerelease --generate-notes --target "$GITHUB_SHA"
+          gh release upload "$TAG" release/SAGE-Windows.zip release/SAGE-macOS.zip release/SAGE-Linux.zip --repo "$GITHUB_REPOSITORY" --clobber
           # remove anything else an earlier run attached to this release (PlayerKit zips, Emberfall zips ...)
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | while read -r a; do
-            case "$a" in SAGE-Windows.zip|SAGE-macOS.zip|SAGE-Linux.zip) ;; *) gh release delete-asset "$GITHUB_REF_NAME" "$a" --repo "$GITHUB_REPOSITORY" --yes ;; esac
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | while read -r a; do
+            case "$a" in SAGE-Windows.zip|SAGE-macOS.zip|SAGE-Linux.zip) ;; *) gh release delete-asset "$TAG" "$a" --repo "$GITHUB_REPOSITORY" --yes ;; esac
           done
           # a release made by the API can stay a draft, and drafts do not show on the repo page: publish it explicitly
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets --jq '{url, isDraft, files: [.assets[].name]}'
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets --jq '{url, isDraft, files: [.assets[].name]}'
