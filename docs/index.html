@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAGE: a 2D game engine</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="description" content="SAGE is a 2D game engine with a visual editor, a project launcher, C# scripting and one-click export for Windows, macOS and Linux. Beta downloads.">
 <style>
   /* Colours are the editor's own: neutral greys, one blue accent, and the per-kind colours used in its panels. */
@@ -50,6 +53,24 @@
   .btn:hover { background: #4687bd; text-decoration: none; }
   .btn.plain { background: var(--panel2); border-color: var(--edge); color: var(--text); }
   .btn.plain:hover { background: #484848; }
+  /* "Download for macOS | Windows | Linux": the visitor's system first and filled in */
+  .dl { display: inline-flex; flex-wrap: wrap; align-items: stretch; }
+  .dl .btn { border-radius: 0; margin-left: -1px; }
+  .dl .btn:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
+  .dl .btn:last-child { border-radius: 0 3px 3px 0; }
+  .dl .btn:only-child { border-radius: 3px; }
+  .dl .lead { font-size: 13px; font-family: var(--mono); color: var(--muted); display: flex; align-items: center; padding: 0 12px; background: var(--panel); border: 1px solid var(--edge); border-radius: 3px 0 0 3px; }
+  .dl .lead + .btn { border-radius: 0; }
+  .dl .lead + .btn:last-child { border-radius: 0 3px 3px 0; }
+  .btn.alt { background: var(--panel2); border-color: var(--edge); color: var(--text); font-weight: 500; }
+  .btn.alt:hover { background: #484848; }
+  @media (prefers-color-scheme: light) { .btn.alt:hover, .btn.plain:hover { background: #d9d9d9; } }
+  .soon { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin: 14px 0; }
+  @media (max-width: 600px) { .soon { grid-template-columns: 1fr; } }
+  .soon .card { background: var(--panel); border: 1px solid var(--edge); border-radius: 3px; padding: 12px 16px 6px; }
+  .soon h3 { margin: 0 0 4px; font-size: 16px; }
+  .soon h3 small { font: 11px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-left: 6px; font-weight: 400; }
+  .soon ul { margin: 6px 0 8px; padding-left: 18px; font-size: 15px; } .soon li { margin: 2px 0; }
   .sub { font-size: 13.5px; color: var(--muted); margin-top: 10px; min-height: 1.5em; font-family: var(--mono); }
 
   .toc { background: var(--panel); border: 1px solid var(--edge); border-radius: 3px; padding: 14px 18px; margin: 34px 0 10px; }
@@ -89,24 +110,30 @@
 
   <div class="bar">
     <a class="logo" href="#top" id="top">
-      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="5" fill="#3a79ad"/><rect x="7" y="7" width="12" height="12" rx="2" fill="#dbe8f5"/></svg>
+      <img src="logo.png" width="30" height="30" alt="" style="border-radius:7px">
       SAGE
     </a>
     <nav>
-      <a href="#download">Download</a><a href="#install">Install</a><a href="#inside">What's inside</a><a href="#script">Scripting</a><a href="#limits">Limitations</a><a id="gh" href="#">GitHub</a>
+      <a href="#download">Download</a><a href="#install">Install</a><a href="#inside">What's inside</a><a href="#script">Scripting</a><a href="#next">What's next</a><a href="#limits">Limitations</a><a id="gh" href="#">GitHub</a>
     </nav>
   </div>
 
   <h1>The SAGE game engine</h1>
   <p class="tagline">SAGE (Sol Advanced Game Engine) is a 2D game engine with a visual editor, a project launcher, C# scripting and one-click export. Download a release, open the Hub, make a game, and send people a version they can double-click.</p>
-  <p class="links"><a href="#download">Download</a><span>·</span><a href="#install">Install</a><span>·</span><a href="#inside">What's inside</a><span>·</span><a href="#limits">Limitations</a><span>·</span><a id="rel" href="#">All releases</a></p>
+  <p class="links"><a href="#download">Download</a><span>·</span><a href="#install">Install</a><span>·</span><a href="#inside">What's inside</a><span>·</span><a href="#next">What's next</a><span>·</span><a href="#limits">Limitations</a><span>·</span><a id="rel" href="#">All releases</a></p>
   <div class="badges">
     <span class="badge"><b>status</b><i class="warn" id="verBadge">beta</i></span>
     <span class="badge"><b>macOS</b><i class="ok">tested</i></span>
     <span class="badge"><b>Windows</b><i class="ok">tested</i></span>
     <span class="badge"><b>Linux</b><i class="warn">untested</i></span>
   </div>
-  <a class="btn" id="mainDownload" href="#download">Download</a> <a class="btn plain" href="#install">How to install</a>
+  <div class="dl" id="dl">
+    <span class="lead">Download for</span>
+    <a class="btn alt" data-os="mac" href="#download">macOS</a>
+    <a class="btn alt" data-os="win" href="#download">Windows</a>
+    <a class="btn alt" data-os="linux" href="#download">Linux</a>
+  </div>
+  <a class="btn plain" href="#install" style="margin:6px 0 0 6px">How to install</a>
   <div class="sub" id="mainSub"></div>
 
   <div class="toc"><b>Contents</b>
@@ -117,6 +144,7 @@
       <li><a href="#inside">What's inside</a></li>
       <li><a href="#script">What a script looks like</a></li>
       <li><a href="#export">Exporting a game</a></li>
+      <li><a href="#next">What's coming next</a></li>
       <li><a href="#limits">Limitations</a></li>
       <li><a href="#status">Status</a></li>
     </ol>
@@ -182,6 +210,35 @@
   <h2 id="export" class="s3">Exporting a game</h2>
   <p>Choose <b>File &gt; Build Game</b>, pick Windows, macOS or Linux, and SAGE writes a finished game next to your project. It includes your scenes, scripts, assets and the .NET runtime, so a player only has to double-click it. You can export for another system than the one you are on.</p>
 
+  <h2 id="next" class="s4">What's coming next</h2>
+  <p>This is the plan, not a promise. There are no dates, and the order can change. SAGE is made by one person, so things are added a piece at a time.</p>
+  <div class="soon">
+    <div class="card"><h3>3D <small>big</small></h3><ul>
+      <li>3D objects, cameras and lights next to the 2D tools</li>
+      <li>Importing 3D models</li>
+      <li>A 3D Scene view in the editor</li></ul></div>
+    <div class="card"><h3>More scripting <small>soon</small></h3><ul>
+      <li>More built-in helpers for animation, timers and saving</li>
+      <li>Better errors that point at the line to fix</li>
+      <li>Easier ways to find things in the scripting guide</li></ul></div>
+    <div class="card"><h3>Better UI <small>soon</small></h3><ul>
+      <li>More widgets: sliders, toggles, lists and text boxes</li>
+      <li>Layouts that arrange buttons and text for you</li>
+      <li>Animated screens and nicer fonts</li></ul></div>
+    <div class="card"><h3>Make games faster <small>planned</small></h3><ul>
+      <li>An animation editor and a tilemap editor</li>
+      <li>Particles for fire, smoke and sparks</li>
+      <li>More sample games to learn from</li></ul></div>
+    <div class="card"><h3>Polish <small>always</small></h3><ul>
+      <li>Linux testing, then signed apps and real installers</li>
+      <li>Smaller downloads</li>
+      <li>Undo that covers more of the editor</li></ul></div>
+    <div class="card"><h3>More places to play <small>later</small></h3><ul>
+      <li>Export to the web</li>
+      <li>Export to phones and tablets</li></ul></div>
+  </div>
+  <p>Something you want here? Open an issue and say what you were trying to make.</p>
+
   <h2 id="limits" class="s5">Limitations</h2>
   <ul class="plain">
     <li>This is an early beta. Expect rough edges and save your projects often.</li>
@@ -210,13 +267,16 @@ document.getElementById("gh").href = `https://github.com/${REPO}`;
 
 // highlight the visitor's own system
 const ua = navigator.userAgent + " " + (navigator.platform || "");
-const os = /Win/i.test(ua) ? "win" : /Mac/i.test(ua) ? "mac" : /Linux|X11/i.test(ua) ? "linux" : "";
+const os = /iPhone|iPad|Android/i.test(ua) ? "" : /Win/i.test(ua) ? "win" : /Mac/i.test(ua) ? "mac" : /Linux|X11/i.test(ua) ? "linux" : "";
 const names = { win: "Windows", mac: "macOS", linux: "Linux" };
 const fileFor = { win: "SAGE-Windows.zip", mac: "SAGE-macOS.zip", linux: "SAGE-Linux.zip" };
-const main = document.getElementById("mainDownload");
+const dl = document.getElementById("dl");
+const btns = {}; dl.querySelectorAll("a[data-os]").forEach(a => { btns[a.dataset.os] = a; a.href = base + fileFor[a.dataset.os]; });
 if (os) {
-  main.textContent = "Download for " + names[os];
-  main.href = base + fileFor[os];
+  // "Download for macOS | Windows | Linux" with the visitor's own system first, as one big button
+  const lead = dl.querySelector(".lead"); lead.remove();
+  const mine = btns[os]; mine.classList.remove("alt"); mine.textContent = "Download for " + names[os];
+  dl.prepend(mine);
   document.getElementById("mainSub").textContent = fileFor[os];
   document.querySelector(`tr[data-os="${os}"]`)?.classList.add("rec");
 }
